@@ -1,0 +1,467 @@
+import React, { useState } from 'react';
+import {
+  Play,
+  Pause,
+  SkipForward,
+  Dices,
+  BookOpen,
+  UserPlus,
+  Users,
+  Wrench,
+  ShieldAlert,
+  Crosshair,
+  Heart,
+  Flame,
+  Coffee,
+  Moon,
+  Trash2,
+  CheckCircle2,
+  XCircle,
+  Send,
+  Sparkles,
+} from 'lucide-react';
+import { useAppStore } from '../../store/useAppStore';
+import { getHealthStatusLabel } from '../../obr/metadata';
+
+export const ActionPopover: React.FC = () => {
+  const perspective = useAppStore((s) => s.perspective);
+  const settings = useAppStore((s) => s.settings);
+  const tokens = useAppStore((s) => s.tokens);
+  const actors = useAppStore((s) => s.actors);
+  const combat = useAppStore((s) => s.combat);
+  const logs = useAppStore((s) => s.logs);
+  const pendingPrompts = useAppStore((s) => s.pendingPrompts);
+
+  const togglePause = useAppStore((s) => s.togglePause);
+  const rollInitiativeAll = useAppStore((s) => s.rollInitiativeAll);
+  const nextTurn = useAppStore((s) => s.nextTurn);
+  const shortRestAll = useAppStore((s) => s.shortRestAll);
+  const longRestAll = useAppStore((s) => s.longRestAll);
+  const toggleTokenTarget = useAppStore((s) => s.toggleTokenTarget);
+  const setActiveSheetTokenId = useAppStore((s) => s.setActiveSheetTokenId);
+  const setActiveModalTab = useAppStore((s) => s.setActiveModalTab);
+  const rollAvrae = useAppStore((s) => s.rollAvrae);
+  const applyAttackDamageFromLog = useAppStore((s) => s.applyAttackDamageFromLog);
+  const rollPromptTarget = useAppStore((s) => s.rollPromptTarget);
+  const rollAllPromptTargets = useAppStore((s) => s.rollAllPromptTargets);
+  const applyPromptResults = useAppStore((s) => s.applyPromptResults);
+  const dismissPrompt = useAppStore((s) => s.dismissPrompt);
+  const clearLogs = useAppStore((s) => s.clearLogs);
+
+  const [tab, setTab] = useState<'combat' | 'log' | 'dice'>('combat');
+  const [diceCmd, setDiceCmd] = useState('!r 4d6kh3');
+  const myTargets = combat.targetsByPlayer[perspective] || [];
+  const isGm = perspective === 'GM';
+  const activePromptCount = pendingPrompts.filter((p) => !p.resolved).length;
+  const brandLabel = settings.streamerMode ? 'SRD Companion' : 'Plutonium OBR';
+
+  const handleDiceSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!diceCmd.trim()) return;
+    const myTok = tokens.find((t) => t.metadata.ownerPlayerId === perspective) || tokens[0];
+    rollAvrae(diceCmd, myTok?.id);
+  };
+
+  return (
+    <div className="flex h-full flex-col bg-slate-900 text-slate-100 border border-slate-700/80 rounded-xl overflow-hidden shadow-2xl">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/90 px-3 py-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 text-xs font-black">
+            5e
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-xs font-bold leading-tight">{brandLabel}</div>
+            <div className="text-[10px] text-slate-400">
+              Round {combat.round} • กฎ {settings.ruleset === 'both' ? '2014+2024' : settings.ruleset}
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center gap-1">
+          {isGm && (
+            <button
+              onClick={togglePause}
+              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition cursor-pointer ${
+                settings.paused
+                  ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                  : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+              }`}
+              title="Pause / Freeze เกมแบบ Foundry VTT"
+            >
+              {settings.paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+              {settings.paused ? 'Resume' : 'Pause'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Quick Feature Launchers */}
+      <div className="grid grid-cols-5 gap-1 border-b border-slate-800 bg-slate-950/50 p-1.5 text-[10px]">
+        <button
+          onClick={() => setActiveModalTab('compendium')}
+          className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-sky-300 cursor-pointer"
+        >
+          <BookOpen className="h-3.5 w-3.5" />
+          <span>{settings.streamerMode ? 'SRD' : '5e.tools'}</span>
+        </button>
+        <button
+          onClick={() => setActiveModalTab('charactermancer')}
+          className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-emerald-300 cursor-pointer"
+        >
+          <UserPlus className="h-3.5 w-3.5" />
+          <span>สร้าง PC</span>
+        </button>
+        <button
+          onClick={() => setActiveModalTab('vault')}
+          className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-purple-300 cursor-pointer"
+        >
+          <Users className="h-3.5 w-3.5" />
+          <span>คลัง PC</span>
+        </button>
+        <button
+          onClick={() => setActiveModalTab('blocklist')}
+          className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-amber-300 cursor-pointer"
+        >
+          <ShieldAlert className="h-3.5 w-3.5" />
+          <span>Blocklist</span>
+        </button>
+        <button
+          onClick={() => setActiveModalTab('dm_tools')}
+          className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-rose-300 cursor-pointer"
+        >
+          <Wrench className="h-3.5 w-3.5" />
+          <span>DM Tools</span>
+        </button>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex border-b border-slate-800 bg-slate-900 text-xs font-semibold">
+        <button
+          onClick={() => setTab('combat')}
+          className={`flex-1 py-2 border-b-2 transition cursor-pointer ${
+            tab === 'combat' ? 'border-sky-400 text-sky-300' : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          ⚔️ Combat ({tokens.length})
+          {activePromptCount > 0 && (
+            <span className="ml-1 rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
+              {activePromptCount}
+            </span>
+          )}
+        </button>
+        <button
+          onClick={() => setTab('log')}
+          className={`flex-1 py-2 border-b-2 transition cursor-pointer ${
+            tab === 'log' ? 'border-sky-400 text-sky-300' : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          📜 Log ({logs.length})
+        </button>
+        <button
+          onClick={() => setTab('dice')}
+          className={`flex-1 py-2 border-b-2 transition cursor-pointer ${
+            tab === 'dice' ? 'border-sky-400 text-sky-300' : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          🎲 Avrae
+        </button>
+      </div>
+
+      {/* Main Content */}
+      <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
+        {/* Pending Auto-Triggered Saves / Ability Checks ALWAYS surface prominently */}
+        {pendingPrompts.filter((p) => !p.resolved).map((prompt) => (
+          <div
+            key={prompt.id}
+            className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-2.5 space-y-1.5"
+          >
+            <div className="flex items-start justify-between gap-1">
+              <div className="text-[11px] font-bold text-amber-200 flex items-center gap-1">
+                <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                <span>{prompt.title}</span>
+              </div>
+              <button
+                onClick={() => dismissPrompt(prompt.id)}
+                className="text-[10px] text-slate-400 hover:text-white cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="space-y-1">
+              {prompt.targets.map((t) => (
+                <div
+                  key={t.tokenId}
+                  className="flex items-center justify-between gap-1 rounded bg-slate-950/70 px-2 py-1 text-[11px]"
+                >
+                  <span className="font-medium truncate">{t.tokenName}</span>
+                  {t.rolled ? (
+                    <span className={`inline-flex items-center gap-1 font-mono font-bold ${t.passed ? 'text-emerald-300' : 'text-rose-300'}`}>
+                      {t.passed ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
+                      {t.total} {t.passed ? 'PASS' : 'FAIL'}
+                      {t.damageToApply ? ` (-${t.damageToApply})` : ''}
+                      {t.conditionToApply && !t.passed ? ` +${t.conditionToApply}` : ''}
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => rollPromptTarget(prompt.id, t.tokenId)}
+                      className="rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-sky-500 cursor-pointer"
+                    >
+                      ทอย {t.skill ? t.skill : t.ability.toUpperCase()}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-1.5 pt-1">
+              <button
+                onClick={() => rollAllPromptTargets(prompt.id)}
+                className="flex-1 rounded bg-amber-500 py-1 text-[10px] font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
+              >
+                ทอยทั้งหมดอัตโนมัติ
+              </button>
+              <button
+                onClick={() => applyPromptResults(prompt.id)}
+                className="flex-1 rounded bg-emerald-600 py-1 text-[10px] font-bold text-white hover:bg-emerald-500 cursor-pointer"
+              >
+                Apply ผลทั้งหมด
+              </button>
+            </div>
+          </div>
+        ))}
+
+        {tab === 'combat' && (
+          <>
+            {/* Combat controls */}
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={rollInitiativeAll}
+                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-slate-800 py-1.5 text-[11px] font-semibold hover:bg-slate-700 cursor-pointer"
+              >
+                <Dices className="h-3.5 w-3.5 text-sky-400" />
+                Init ทั้งหมด
+              </button>
+              <button
+                onClick={nextTurn}
+                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-sky-600 py-1.5 text-[11px] font-bold text-white hover:bg-sky-500 cursor-pointer"
+              >
+                <SkipForward className="h-3.5 w-3.5" />
+                Next Turn
+              </button>
+            </div>
+
+            {/* Initiative List */}
+            <div className="space-y-1.5">
+              {combat.order.map((entry, idx) => {
+                const tok = tokens.find((t) => t.id === entry.tokenId);
+                const actor = tok ? actors[tok.metadata.actorId as string] : undefined;
+                if (!tok || !actor) return null;
+                const isTurn = idx === combat.turnIndex;
+                const isTargeted = myTargets.includes(tok.id);
+                const hpStatus = getHealthStatusLabel(actor.hp, actor.maxHp);
+                const canSeeFull = isGm || actor.kind === 'pc' || settings.playerVisibilityMode === 'full';
+
+                return (
+                  <div
+                    key={tok.id}
+                    className={`rounded-lg border p-2 transition ${
+                      isTurn
+                        ? 'border-sky-400 bg-sky-500/10'
+                        : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <button
+                        onClick={() => setActiveSheetTokenId(tok.id)}
+                        className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+                      >
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-slate-800 font-mono text-[11px] font-bold text-sky-300">
+                          {entry.initiative}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-bold flex items-center gap-1">
+                            {isTurn && <span className="text-sky-400">▶</span>}
+                            <span>{actor.name}</span>
+                            {actor.concentratingOn && (
+                              <span className="rounded bg-indigo-500/30 px-1 text-[9px] text-indigo-200">
+                                CON
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-400 flex items-center gap-1.5">
+                            <span>AC {actor.ac}</span>
+                            {actor.conditions.length > 0 && (
+                              <span className="text-amber-300 truncate">
+                                {actor.conditions.map((c) => c.name).join(', ')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="font-mono text-[11px] font-bold" style={{ color: hpStatus.color }}>
+                          {canSeeFull
+                            ? `${actor.hp}${actor.tempHp ? `+${actor.tempHp}` : ''}/${actor.maxHp}`
+                            : settings.playerVisibilityMode === 'missing_health'
+                              ? `-${actor.maxHp - actor.hp}`
+                              : hpStatus.label}
+                        </span>
+                        <button
+                          onClick={() => toggleTokenTarget(tok.id)}
+                          className={`rounded p-1 transition cursor-pointer ${
+                            isTargeted
+                              ? 'bg-rose-500 text-white'
+                              : 'bg-slate-800 text-slate-400 hover:text-white'
+                          }`}
+                          title="เล็งเป้า (Target)"
+                        >
+                          <Crosshair className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Mini HP bar */}
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800 flex">
+                      <div
+                        className="h-full transition-all duration-300"
+                        style={{ width: `${hpStatus.pct}%`, backgroundColor: hpStatus.color }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Rest buttons */}
+            <div className="flex gap-1.5 pt-1 border-t border-slate-800">
+              <button
+                onClick={shortRestAll}
+                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-slate-800 py-1.5 text-[11px] hover:bg-slate-700 cursor-pointer"
+              >
+                <Coffee className="h-3.5 w-3.5 text-amber-300" />
+                Short Rest
+              </button>
+              <button
+                onClick={longRestAll}
+                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-slate-800 py-1.5 text-[11px] hover:bg-slate-700 cursor-pointer"
+              >
+                <Moon className="h-3.5 w-3.5 text-indigo-300" />
+                Long Rest
+              </button>
+            </div>
+          </>
+        )}
+
+        {tab === 'log' && (
+          <div className="space-y-2">
+            <div className="flex justify-end">
+              <button
+                onClick={clearLogs}
+                className="inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-rose-300 cursor-pointer"
+              >
+                <Trash2 className="h-3 w-3" /> ล้าง Log
+              </button>
+            </div>
+            {logs.map((log) => (
+              <div
+                key={log.id}
+                className="rounded-lg border border-slate-800 bg-slate-950/75 p-2 text-xs space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-100 truncate">{log.title}</span>
+                  <span className="text-[9px] uppercase text-slate-500">{log.kind}</span>
+                </div>
+                <div className="text-[11px] text-slate-300 leading-relaxed">{log.body}</div>
+                {log.attackSummary && log.attackSummary.hit && !log.attackSummary.applied && (
+                  <div className="flex gap-1 pt-1">
+                    <button
+                      onClick={() => applyAttackDamageFromLog(log.id, 1)}
+                      className="flex-1 rounded bg-rose-600 py-1 text-[10px] font-bold text-white hover:bg-rose-500 cursor-pointer"
+                    >
+                      Apply -{log.attackSummary.damageTotal}
+                    </button>
+                    <button
+                      onClick={() => applyAttackDamageFromLog(log.id, 0.5)}
+                      className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] hover:bg-slate-700 cursor-pointer"
+                    >
+                      Half
+                    </button>
+                    <button
+                      onClick={() => applyAttackDamageFromLog(log.id, 2)}
+                      className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] hover:bg-slate-700 cursor-pointer"
+                    >
+                      ×2
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {tab === 'dice' && (
+          <div className="space-y-3">
+            <div className="text-[11px] text-slate-400">
+              รองรับคำสั่งสไตล์ <strong className="text-sky-300">Avrae Discord Bot</strong> ในตัว (ไม่ต้องพึ่ง Extension ภายนอก)
+            </div>
+            {/* Dice Tray Buttons */}
+            <div className="grid grid-cols-4 gap-1.5">
+              {['1d4', '1d6', '1d8', '1d10', '1d12', '1d20', '1d100', '2d20kh1'].map((die) => (
+                <button
+                  key={die}
+                  onClick={() => rollAvrae(`!r ${die}`)}
+                  className="rounded-lg border border-slate-700 bg-slate-950 py-2 font-mono text-xs font-bold text-sky-300 hover:border-sky-500 hover:bg-slate-800 cursor-pointer"
+                >
+                  {die === '2d20kh1' ? 'ADV' : die}
+                </button>
+              ))}
+            </div>
+            {/* Example Commands */}
+            <div className="space-y-1">
+              <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">ตัวอย่างคำสั่ง Avrae</div>
+              {[
+                { cmd: '!r 4d6kh3', desc: 'ทอยสเตตัส 4d6 เก็บ 3 ลูกสูง' },
+                { cmd: '!c perception adv -b 1d4 -dc 14', desc: 'Perception Check + Bless' },
+                { cmd: '!s dex -dc 15', desc: 'DEX Save เทียบ DC 15' },
+                { cmd: '!r 8d6[fire] + 2d6[necrotic]', desc: 'ดาเมจหลายธาตุ' },
+                { cmd: '!r 2d8+4 crit', desc: 'Critical Hit (เบิ้ลเต๋า)' },
+              ].map((ex) => (
+                <button
+                  key={ex.cmd}
+                  onClick={() => {
+                    setDiceCmd(ex.cmd);
+                    const myTok = tokens.find((t) => t.metadata.ownerPlayerId === perspective) || tokens[0];
+                    rollAvrae(ex.cmd, myTok?.id);
+                  }}
+                  className="flex w-full items-center justify-between rounded-md border border-slate-800 bg-slate-950/70 px-2 py-1.5 text-left hover:border-sky-500/50 cursor-pointer"
+                >
+                  <code className="text-[11px] text-sky-300">{ex.cmd}</code>
+                  <span className="text-[10px] text-slate-400">{ex.desc}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Persistent Bottom Avrae Quick Roll Bar */}
+      <form onSubmit={handleDiceSubmit} className="flex items-center gap-1.5 border-t border-slate-800 bg-slate-950 p-2">
+        <div className="relative flex-1">
+          <input
+            value={diceCmd}
+            onChange={(e) => setDiceCmd(e.target.value)}
+            placeholder="!r 1d20+5 adv -dc 15"
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+          />
+        </div>
+        <button
+          type="submit"
+          className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-sky-500 cursor-pointer"
+          title="ทอยเต๋าด้วย Avrae Parser"
+        >
+          <Send className="h-3.5 w-3.5" />
+        </button>
+      </form>
+    </div>
+  );
+};

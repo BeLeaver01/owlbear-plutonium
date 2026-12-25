@@ -1,0 +1,334 @@
+import { describe, it, expect } from 'vitest';
+import {
+  BLOCK_2024_PRESET,
+  BLOCK_2014_PRESET,
+  filterEntitiesByRulesAndBlocklist,
+  parseBlocklistJson,
+  serializeBlocklistJson,
+} from '../data/blocklist';
+import { parse5eToolsTags, convertFeetToMeters, convertLbToKg } from '../data/tagParser';
+import { ALL_SRD_ENTITIES, SRD_BACKGROUNDS, SRD_CLASSES, SRD_FEATS, SRD_ITEMS, SRD_MONSTERS, SRD_RACES, SRD_SPELLS } from '../data/srd';
+import { evaluateSpellsForActor, grantSpellAsDm, getSpellSlotsForClassLevels } from '../rules/spellClassRules';
+import { evaluateFeatPrerequisites, applyFeatToActor } from '../rules/featPrereqRules';
+import { item5eToInventory, purchaseItem, toggleAttuneItem, toggleEquipItem, spendChargeOrConsume } from '../rules/inventoryEngine';
+import { executeAvraeCommand, parseAvraeCommand, rollDiceExpression } from '../features/dice/avraeParser';
+import {
+  applyDamageToActor,
+  applyHealToActor,
+  buildTurnTransitionChecks,
+  resolveAttackAction,
+  resolveSpellCast,
+  rollTargetInPrompt,
+} from '../features/combat/combatEngine';
+import { applyPolymorph, buildCharacterFromWizard, calculatePointBuySpent, monsterToActorSheet, restoreTransformation } from '../rules/characterBuilders';
+import { togglePauseState, canUserAct } from '../obr/pauseManager';
+import { encodeActorMetadata, decodeActorMetadata, SAFE_METADATA_BYTES } from '../obr/metadata';
+import { DEFAULT_ROOM_SETTINGS } from '../obr/metadata';
+import type { SceneTokenItem } from '../types/dnd';
+
+function makeDeterministicRng(sequence: number[]) {
+  let idx = 0;
+  return (sides: number) => {
+    const val = sequence[idx % sequence.length];
+    idx++;
+    return ((val - 1) % sides) + 1;
+  };
+}
+
+function makeFighterLv1() {
+  return buildCharacterFromWizard({
+    name: 'Test Fighter',
+    level: 1,
+    classDef: SRD_CLASSES.find((c) => c.className === 'Fighter')!,
+    raceDef: SRD_RACES.find((r) => r.name === 'Human')!,
+    bgDef: SRD_BACKGROUNDS.find((b) => b.name === 'Soldier')!,
+    abilities: { str: 16, dex: 12, con: 14, int: 10, wis: 10, cha: 10 },
+    selectedSpellDefs: [],
+    selectedFeatDefs: [],
+    selectedItemDefs: [
+      SRD_ITEMS.find((i) => i.name === 'Chain Mail')!,
+      SRD_ITEMS.find((i) => i.name === 'Shield')!,
+      SRD_ITEMS.find((i) => i.name === 'Longsword')!,
+    ],
+    startingGoldGp: 100,
+    edition: '2024',
+  });
+}
+
+function makeWizardLv5() {
+  return buildCharacterFromWizard({
+    name: 'Test Wizard',
+    level: 5,
+    classDef: SRD_CLASSES.find((c) => c.className === 'Wizard')!,
+    raceDef: SRD_RACES.find((r) => r.name === 'Elf')!,
+    bgDef: SRD_BACKGROUNDS.find((b) => b.name === 'Sage')!,
+    abilities: { str: 8, dex: 14, con: 14, int: 18, wis: 12, cha: 10 },
+    selectedSpellDefs: [SRD_SPELLS.find((s) => s.name === 'Fireball')!],
+    selectedFeatDefs: [],
+    selectedItemDefs: [],
+    startingGoldGp: 200,
+    edition: '2024',
+  });
+}
+
+describe('5e.tools Blocklist & Tag Parser', () => {
+  it('filters 2024 sources cleanly with exact Plutonium preset', () => {
+    const json = serializeBlocklistJson(BLOCK_2024_PRESET);
+    const parsed = parseBlocklistJson(json);
+    const remaining = filterEntitiesByRulesAndBlocklist(ALL_SRD_ENTITIES, parsed, 'both');
+    expect(remaining.some((e) => e.source === 'XPHB' || e.source === 'XMM' || e.source === 'XDMG')).toBe(false);
+    expect(remaining.some((e) => e.source === 'PHB' || e.source === 'MM')).toBe(true);
+  });
+
+  it('filters 2014 sources cleanly', () => {
+    const remaining = filterEntitiesByRulesAndBlocklist(ALL_SRD_ENTITIES, BLOCK_2014_PRESET, 'both');
+    expect(remaining.some((e) => e.source === 'PHB' || e.source === 'MM' || e.source === 'DMG')).toBe(false);
+    expect(remaining.some((e) => e.source === 'XPHB')).toBe(true);
+  });
+
+  it('parses 5e.tools inline tags and converts metric units', () => {
+    const tokens = parse5eToolsTags('{@atk mw} {@hit 5} to hit, {@damage 2d6+3} slashing, {@dc 13} {@condition Prone}');
+    expect(tokens.some((t) => t.type === 'roll' && t.value === '1d20+5')).toBe(true);
+    expect(tokens.some((t) => t.type === 'roll' && t.value === '2d6+3')).toBe(true);
+    expect(tokens.some((t) => t.type === 'dc' && t.value === '13')).toBe(true);
+    expect(tokens.some((t) => t.type === 'condition' && t.value === 'Prone')).toBe(true);
+    expect(convertFeetToMeters(30)).toBe('9 m');
+    expect(convertLbToKg(10)).toBe('4.5 kg');
+  });
+});
+
+describe('Strict Class Spells & DM Grant Override', () => {
+  it('blocks Fighter from learning Wizard spells and Wizard from Cleric-only spells', () => {
+    const fighter = makeFighterLv1();
+    const wizard = makeWizardLv5();
+    const fEval = evaluateSpellsForActor(fighter, SRD_SPELLS);
+    expect(fEval.every((r) => !r.eligible)).toBe(true);
+
+    const wEval = evaluateSpellsForActor(wizard, SRD_SPELLS);
+    const fireball = wEval.find((r) => r.spell.name === 'Fireball')!;
+    const sacredFlame = wEval.find((r) => r.spell.name === 'Sacred Flame')!;
+    const wish = wEval.find((r) => r.spell.name === 'Wish')!;
+    expect(fireball.eligible).toBe(true);
+    expect(sacredFlame.eligible).toBe(false); // Cleric only
+    expect(wish.eligible).toBe(false); // Level 9 exceeds Lv5 Wizard max slot Lv3
+  });
+
+  it('allows DM to grant ANY spell regardless of class or level', () => {
+    const fighter = makeFighterLv1();
+    const fireball = SRD_SPELLS.find((s) => s.name === 'Fireball')!;
+    const granted = grantSpellAsDm(fighter, fireball, { alwaysPrepared: true, freeUsesMax: 1 });
+    expect(granted.spells.some((s) => s.name === 'Fireball' && s.grantedByDm === true)).toBe(true);
+  });
+
+  it('computes accurate spell slot pools for casters', () => {
+    expect(getSpellSlotsForClassLevels([{ className: 'Wizard', level: 5, hitDie: 6 }])).toEqual([
+      { level: 1, max: 4, current: 4 },
+      { level: 2, max: 3, current: 3 },
+      { level: 3, max: 2, current: 2 },
+    ]);
+  });
+});
+
+describe('Strict Feat Prerequisites & DM Grant Override', () => {
+  it('validates level, ability, spellcasting, and race prerequisites', () => {
+    const fighterLv1 = makeFighterLv1();
+    const wizardLv5 = makeWizardLv5();
+    const warCaster2024 = SRD_FEATS.find((f) => f.id === 'feat-war-caster-2024')!;
+    const elvenAcc = SRD_FEATS.find((f) => f.id === 'feat-elven-accuracy')!;
+    const epicBoon = SRD_FEATS.find((f) => f.id === 'feat-boon-combat-prowess')!;
+
+    expect(evaluateFeatPrerequisites(fighterLv1, warCaster2024).eligible).toBe(false);
+    expect(evaluateFeatPrerequisites(wizardLv5, warCaster2024).eligible).toBe(true);
+    expect(evaluateFeatPrerequisites(wizardLv5, elvenAcc).eligible).toBe(true);
+    expect(evaluateFeatPrerequisites(fighterLv1, elvenAcc).eligible).toBe(false);
+    expect(evaluateFeatPrerequisites(wizardLv5, epicBoon).eligible).toBe(false);
+  });
+
+  it('DM Grant bypasses prerequisites and applies mechanical bonuses (Tough +2 HP/lvl)', () => {
+    const fighterLv1 = makeFighterLv1();
+    const tough = SRD_FEATS.find((f) => f.id === 'feat-tough-2024')!;
+    const withTough = applyFeatToActor(fighterLv1, tough, { grantedByDm: true });
+    expect(withTough.maxHp).toBe(fighterLv1.maxHp + 2 * fighterLv1.level);
+
+    const boon = SRD_FEATS.find((f) => f.id === 'feat-boon-combat-prowess')!;
+    const granted = applyFeatToActor(fighterLv1, boon, { grantedByDm: true });
+    expect(granted.feats.some((f) => f.name === boon.name && f.grantedByDm === true)).toBe(true);
+    expect(granted.abilities.str).toBe(fighterLv1.abilities.str + 1);
+  });
+});
+
+describe('Inventory, AC, Attunement & Shop', () => {
+  it('computes AC from armor + shield + attuned Cloak of Protection and enforces 3 attunement slots', () => {
+    let fighter = makeFighterLv1();
+    expect(fighter.ac).toBe(18); // Chain Mail 16 + Shield 2
+
+    const cloak = item5eToInventory(SRD_ITEMS.find((i) => i.name === 'Cloak of Protection')!);
+    fighter = { ...fighter, inventory: [...fighter.inventory, cloak] };
+    const attunedRes = toggleAttuneItem(fighter, cloak.instanceId);
+    expect(attunedRes.error).toBeUndefined();
+    expect(attunedRes.actor.ac).toBe(19);
+
+    // Fill 3rd attunement slot and ensure 4th is rejected
+    const ring = item5eToInventory(SRD_ITEMS.find((i) => i.name === 'Ring of Protection')!);
+    const gauntlets = item5eToInventory(SRD_ITEMS.find((i) => i.name === 'Gauntlets of Ogre Power')!);
+    const amulet = item5eToInventory(SRD_ITEMS.find((i) => i.name === 'Amulet of Health')!);
+    let a = { ...attunedRes.actor, inventory: [...attunedRes.actor.inventory, ring, gauntlets, amulet] };
+    a = toggleAttuneItem(a, ring.instanceId).actor;
+    a = toggleAttuneItem(a, gauntlets.instanceId).actor;
+    const fourth = toggleAttuneItem(a, amulet.instanceId);
+    expect(fourth.error).toBeTruthy();
+
+    // Unequipping shield drops AC by 2
+    const shieldItem = a.inventory.find((i) => i.name === 'Shield')!;
+    const noShield = toggleEquipItem(a, shieldItem.instanceId);
+    expect(noShield.ac).toBe(a.ac - 2);
+  });
+
+  it('handles Equipment Shop purchase and consumable charge spending', () => {
+    const fighter = makeFighterLv1();
+    const potion = SRD_ITEMS.find((i) => i.name === 'Potion of Healing')!;
+    const bought = purchaseItem(fighter, potion, 1);
+    expect(bought.error).toBeUndefined();
+    expect(bought.actor.currency.gp).toBe(50);
+
+    const invPot = bought.actor.inventory.find((i) => i.name === 'Potion of Healing')!;
+    const spent = spendChargeOrConsume(bought.actor, invPot.instanceId, 1);
+    expect(spent.actor.inventory.some((i) => i.instanceId === invPot.instanceId)).toBe(false);
+  });
+});
+
+describe('Avrae Virtual Dice Engine', () => {
+  it('supports kh, adv, dis, damage types, flags -b/-dc/-d', () => {
+    const parsed = parseAvraeCommand('!c perception adv -b 1d4 -dc 15 -t Goblin');
+    expect(parsed.commandType).toBe('check');
+    expect(parsed.mode).toBe('adv');
+    expect(parsed.bonus).toBe('1d4');
+    expect(parsed.dc).toBe(15);
+    expect(parsed.targetName).toBe('Goblin');
+
+    const roll = rollDiceExpression('4d6kh3', { rng: makeDeterministicRng([1, 5, 6, 4]) });
+    expect(roll.total).toBe(15); // drops 1
+
+    const dmgRoll = rollDiceExpression('2d6[fire]+1d4[cold]', { rng: makeDeterministicRng([4, 3, 2]) });
+    expect(dmgRoll.damageByType.fire).toBe(7);
+    expect(dmgRoll.damageByType.cold).toBe(2);
+    expect(dmgRoll.total).toBe(9);
+
+    const fighter = makeFighterLv1();
+    const saveRoll = executeAvraeCommand('!s str -dc 15', fighter, makeDeterministicRng([12]));
+    expect(saveRoll.total).toBe(17); // 12 + STR(3) + PB(2)
+    expect(saveRoll.passed).toBe(true);
+  });
+});
+
+describe('Combat Automation & Auto-Triggered Saves/Checks', () => {
+  it('handles Resistance, Immunity, Temp HP absorption, and auto Concentration prompt', () => {
+    const dragon = monsterToActorSheet(SRD_MONSTERS.find((m) => m.name === 'Young Red Dragon')!);
+    const fireHit = applyDamageToActor(dragon, 40, 'fire');
+    expect(fireHit.calc.final).toBe(0); // Immune to fire
+
+    const wiz = {
+      ...makeWizardLv5(),
+      tempHp: 5,
+      hp: 30,
+      concentratingOn: { spellName: 'Hold Person' },
+    };
+    const res = applyDamageToActor(wiz, 27, 'slashing');
+    expect(res.calc.tempHpAbsorbed).toBe(5);
+    expect(res.calc.newHp).toBe(8);
+    expect(res.concentrationPrompt).toBeDefined();
+    expect(res.concentrationPrompt!.dc).toBe(13); // max(10, floor(27/2))
+  });
+
+  it('auto-triggers Saving Throw after Dire Wolf Bite lands', () => {
+    const wolf = monsterToActorSheet(SRD_MONSTERS.find((m) => m.name === 'Dire Wolf')!);
+    const fighter = makeFighterLv1();
+    const bite = wolf.actions.find((a) => a.name === 'Bite')!;
+    const res = resolveAttackAction(wolf, fighter, 'tok-f', bite, { rng: makeDeterministicRng([16, 4, 3]) });
+    expect(res.log.attackSummary?.hit).toBe(true);
+    expect(res.autoPrompts.length).toBe(1);
+    expect(res.autoPrompts[0].ability).toBe('str');
+    expect(res.autoPrompts[0].dc).toBe(13);
+    expect(res.autoPrompts[0].conditionOnFail).toBe('Prone');
+
+    const rolled = rollTargetInPrompt(res.autoPrompts[0], 'tok-f', fighter, makeDeterministicRng([3]));
+    expect(rolled.targets[0].passed).toBe(false);
+    expect(rolled.targets[0].conditionToApply).toBe('Prone');
+  });
+
+  it('auto-triggers AoE Spell Save with half damage on success', () => {
+    const wizard = makeWizardLv5();
+    const goblin = monsterToActorSheet(SRD_MONSTERS.find((m) => m.name === 'Goblin')!);
+    const fireball = wizard.spells.find((s) => s.name === 'Fireball')!;
+    const res = resolveSpellCast(wizard, fireball, [{ tokenId: 'tok-g', actor: goblin }], {
+      rng: makeDeterministicRng([4, 4, 4, 4, 4, 4, 4, 4]), // 32 dmg
+    });
+    expect(res.pendingPrompt).toBeDefined();
+    expect(res.pendingPrompt!.rolledDamage).toBe(32);
+
+    const saved = rollTargetInPrompt(res.pendingPrompt!, 'tok-g', goblin, makeDeterministicRng([19]));
+    expect(saved.targets[0].passed).toBe(true);
+    expect(saved.targets[0].damageToApply).toBe(16); // half on save
+  });
+
+  it('generates recharge & death save prompts on turn transition', () => {
+    const dragon = monsterToActorSheet(SRD_MONSTERS.find((m) => m.name === 'Young Red Dragon')!);
+    const breath = dragon.actions.find((a) => a.name === 'Fire Breath')!;
+    breath.uses = { current: 0, max: 1, reset: 'recharge' };
+    const startRes = buildTurnTransitionChecks(dragon, 'tok-d', 'start_of_turn', () => 6);
+    expect(startRes.rechargedActions.length).toBe(1);
+
+    const downedPc = { ...makeFighterLv1(), hp: 0 };
+    const deathRes = buildTurnTransitionChecks(downedPc, 'tok-f', 'start_of_turn');
+    expect(deathRes.prompts.some((p) => p.checkType === 'death_save')).toBe(true);
+  });
+
+  it('heals cleanly and clears Unconscious at >0 HP', () => {
+    const downed = { ...makeFighterLv1(), hp: 0, conditions: [{ name: 'Unconscious' }] };
+    const healed = applyHealToActor(downed, 10);
+    expect(healed.hp).toBe(10);
+    expect(healed.conditions.some((c) => c.name === 'Unconscious')).toBe(false);
+  });
+});
+
+describe('Charactermancer, Polymorph, Pause & Metadata Budget', () => {
+  it('calculates Point Buy costs and transforms/restores via Polymorpher', () => {
+    expect(calculatePointBuySpent({ str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 })).toBe(27);
+    const wiz = makeWizardLv5();
+    const bear = SRD_MONSTERS.find((m) => m.name === 'Brown Bear')!;
+    const poly = applyPolymorph(wiz, bear, 'wild_shape');
+    expect(poly.abilities.str).toBe(bear.abilities.str);
+    expect(poly.abilities.int).toBe(wiz.abilities.int); // Wild Shape keeps mental stats
+    const restored = restoreTransformation(poly);
+    expect(restored.name).toBe(wiz.name);
+    expect(restored.abilities.str).toBe(wiz.abilities.str);
+  });
+
+  it('Foundry-style Pause locks player tokens, blocks player actions, and restores prior lock states', () => {
+    const tokens: SceneTokenItem[] = [
+      { id: 'pc1', name: 'Aldric', imageUrl: '', position: { x: 0, y: 0 }, scale: { x: 1, y: 1 }, width: 50, height: 50, layer: 'CHARACTER', visible: true, locked: false, metadata: { kind: 'pc', ownerPlayerId: 'p1' } },
+      { id: 'pc2', name: 'AlreadyLocked', imageUrl: '', position: { x: 0, y: 0 }, scale: { x: 1, y: 1 }, width: 50, height: 50, layer: 'CHARACTER', visible: true, locked: true, metadata: { kind: 'pc', ownerPlayerId: 'p2' } },
+      { id: 'npc1', name: 'Goblin', imageUrl: '', position: { x: 0, y: 0 }, scale: { x: 1, y: 1 }, width: 50, height: 50, layer: 'CHARACTER', visible: true, locked: false, metadata: { kind: 'npc' } },
+    ];
+    const paused = togglePauseState(DEFAULT_ROOM_SETTINGS, tokens, 'GM');
+    expect(paused.settings.paused).toBe(true);
+    expect(paused.tokens.find((t) => t.id === 'pc1')?.locked).toBe(true);
+    expect(paused.tokens.find((t) => t.id === 'npc1')?.locked).toBe(false);
+    expect(canUserAct(paused.settings, 'PLAYER')).toBe(false);
+    expect(canUserAct(paused.settings, 'GM')).toBe(true);
+
+    const resumed = togglePauseState(paused.settings, paused.tokens, 'GM');
+    expect(resumed.settings.paused).toBe(false);
+    expect(resumed.tokens.find((t) => t.id === 'pc1')?.locked).toBe(false);
+    expect(resumed.tokens.find((t) => t.id === 'pc2')?.locked).toBe(true);
+  });
+
+  it('compresses ActorSheet with LZ-String safely under 14KB OBR metadata budget', () => {
+    const wiz = makeWizardLv5();
+    const { payload, byteSize } = encodeActorMetadata(wiz);
+    expect(byteSize).toBeLessThan(SAFE_METADATA_BYTES);
+    const decoded = decodeActorMetadata(payload);
+    expect(decoded?.name).toBe(wiz.name);
+    expect(decoded?.spells[0].name).toBe('Fireball');
+  });
+});

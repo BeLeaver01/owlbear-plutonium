@@ -1,0 +1,815 @@
+export type RulesetMode = 'both' | '2014' | '2024';
+export type SourceEdition = '2014' | '2024' | 'homebrew';
+
+export type AbilityKey = 'str' | 'dex' | 'con' | 'int' | 'wis' | 'cha';
+
+export type SkillKey =
+  | 'acrobatics'
+  | 'animal handling'
+  | 'arcana'
+  | 'athletics'
+  | 'deception'
+  | 'history'
+  | 'insight'
+  | 'intimidation'
+  | 'investigation'
+  | 'medicine'
+  | 'nature'
+  | 'perception'
+  | 'performance'
+  | 'persuasion'
+  | 'religion'
+  | 'sleight of hand'
+  | 'stealth'
+  | 'survival';
+
+export type ClassName =
+  | 'Barbarian'
+  | 'Bard'
+  | 'Cleric'
+  | 'Druid'
+  | 'Fighter'
+  | 'Monk'
+  | 'Paladin'
+  | 'Ranger'
+  | 'Rogue'
+  | 'Sorcerer'
+  | 'Warlock'
+  | 'Wizard';
+
+export type DamageType =
+  | 'acid'
+  | 'bludgeoning'
+  | 'cold'
+  | 'fire'
+  | 'force'
+  | 'lightning'
+  | 'necrotic'
+  | 'piercing'
+  | 'poison'
+  | 'psychic'
+  | 'radiant'
+  | 'slashing'
+  | 'thunder';
+
+export type CreatureSize = 'T' | 'S' | 'M' | 'L' | 'H' | 'G';
+
+export type AoeShape = 'sphere' | 'cone' | 'line' | 'cube' | 'cylinder';
+
+export type PlayerVisibilityMode = 'bar_only' | 'missing_health' | 'status_label' | 'full';
+
+export type EntityCategory =
+  | 'monster'
+  | 'spell'
+  | 'item'
+  | 'class'
+  | 'race'
+  | 'background'
+  | 'feat'
+  | 'condition'
+  | 'table';
+
+export interface BaseEntity5e {
+  id: string;
+  name: string;
+  source: string;
+  edition: SourceEdition;
+  page?: number;
+  isHomebrew?: boolean;
+}
+
+export interface AbilityScores {
+  str: number;
+  dex: number;
+  con: number;
+  int: number;
+  wis: number;
+  cha: number;
+}
+
+export interface AutoTriggerEffect {
+  id: string;
+  name: string;
+  timing: 'on_hit' | 'on_cast' | 'start_of_turn' | 'end_of_turn';
+  checkType: 'save' | 'ability_check' | 'contested_check';
+  ability: AbilityKey;
+  skill?: SkillKey;
+  contestedBy?: {
+    ability: AbilityKey;
+    skill?: SkillKey;
+  };
+  dc: number;
+  damageDice?: string;
+  damageType?: DamageType;
+  halfOnSuccess?: boolean;
+  conditionOnFail?: string;
+  conditionDuration?: number;
+  repeatSaveEndOfTurn?: boolean;
+  escapeActionCheck?: {
+    ability: AbilityKey;
+    skill?: SkillKey;
+    dc: number;
+  };
+  notes?: string;
+}
+
+export interface MonsterAction {
+  id: string;
+  name: string;
+  category: 'action' | 'bonus' | 'reaction' | 'legendary' | 'trait';
+  description: string;
+  attackBonus?: number;
+  attackType?: 'melee' | 'ranged' | 'spell';
+  reachOrRange?: string;
+  damageDice?: string;
+  damageType?: DamageType;
+  secondaryDamageDice?: string;
+  secondaryDamageType?: DamageType;
+  recharge?: string; // e.g., "5-6"
+  multiattackRefs?: string[]; // names of actions rolled automatically
+  saveAbility?: AbilityKey;
+  saveDc?: number;
+  halfOnSave?: boolean;
+  aoe?: {
+    shape: AoeShape;
+    sizeFt: number;
+  };
+  autoTriggers?: AutoTriggerEffect[];
+  uses?: {
+    current: number;
+    max: number;
+    reset: 'short' | 'long' | 'turn' | 'recharge';
+  };
+}
+
+export interface Monster5e extends BaseEntity5e {
+  category: 'monster';
+  size: CreatureSize;
+  type: string;
+  alignment: string;
+  ac: number;
+  acNotes?: string;
+  hp: number;
+  hpFormula: string;
+  speed: string;
+  abilities: AbilityScores;
+  saves?: Partial<Record<AbilityKey, number>>;
+  skills?: Partial<Record<SkillKey, number>>;
+  senses?: string;
+  languages?: string;
+  cr: string;
+  xp: number;
+  resist?: DamageType[];
+  immune?: DamageType[];
+  vulnerable?: DamageType[];
+  conditionImmune?: string[];
+  legendaryMax?: number;
+  tokenUrl?: string;
+  traits: MonsterAction[];
+  actions: MonsterAction[];
+  bonusActions?: MonsterAction[];
+  reactions?: MonsterAction[];
+  legendaryActions?: MonsterAction[];
+  spellcasting?: {
+    ability: AbilityKey;
+    dc: number;
+    attackBonus: number;
+    spells: string[]; // spell names
+  };
+}
+
+export interface Spell5e extends BaseEntity5e {
+  category: 'spell';
+  level: number; // 0 = cantrip
+  school: 'Abjuration' | 'Conjuration' | 'Divination' | 'Enchantment' | 'Evocation' | 'Illusion' | 'Necromancy' | 'Transmutation';
+  castingTime: string;
+  range: string;
+  components: string;
+  duration: string;
+  concentration: boolean;
+  ritual: boolean;
+  classes: ClassName[];
+  subclassAccess?: string[]; // e.g. ["Light Domain", "Fiend Patron"]
+  description: string;
+  higherLevel?: string;
+  attackType?: 'melee' | 'ranged';
+  saveAbility?: AbilityKey;
+  halfOnSave?: boolean;
+  damageDice?: string;
+  damageType?: DamageType;
+  healDice?: string;
+  upcastDice?: string;
+  aoe?: {
+    shape: AoeShape;
+    sizeFt: number;
+  };
+  conditionOnFail?: string;
+  conditionDuration?: number;
+  autoTriggers?: AutoTriggerEffect[];
+}
+
+export type ItemCategory =
+  | 'weapon'
+  | 'armor'
+  | 'shield'
+  | 'gear'
+  | 'consumable'
+  | 'magic_item'
+  | 'wondrous'
+  | 'ring'
+  | 'wand'
+  | 'staff'
+  | 'potion'
+  | 'scroll'
+  | 'tool';
+
+export type ItemRarity = 'none' | 'common' | 'uncommon' | 'rare' | 'very rare' | 'legendary' | 'artifact';
+
+export interface ActiveEffectModifier {
+  target:
+    | 'ac'
+    | 'ac_set'
+    | 'attack_bonus'
+    | 'damage_bonus'
+    | 'save_bonus'
+    | 'check_bonus'
+    | 'initiative'
+    | 'speed'
+    | 'hp_max_per_level'
+    | 'str_set'
+    | 'dex_set'
+    | 'con_set'
+    | 'int_set'
+    | 'wis_set'
+    | 'cha_set'
+    | 'str_add'
+    | 'dex_add'
+    | 'con_add'
+    | 'int_add'
+    | 'wis_add'
+    | 'cha_add'
+    | 'damage_reduction'
+    | 'concentration_adv';
+  value: number | string; // supports numbers or formulas like "+1d4"
+}
+
+export interface Item5e extends BaseEntity5e {
+  category: 'item';
+  itemType: ItemCategory;
+  rarity: ItemRarity;
+  costGp: number;
+  weightLb: number;
+  reqAttune?: boolean;
+  description: string;
+  weapon?: {
+    kind: 'simple' | 'martial';
+    range: 'melee' | 'ranged';
+    damageDice: string;
+    damageType: DamageType;
+    properties: string[]; // e.g., ["Finesse", "Light", "Versatile (1d10)"]
+    magicBonus?: number;
+    extraDamageDice?: string;
+    extraDamageType?: DamageType;
+  };
+  armor?: {
+    kind: 'light' | 'medium' | 'heavy' | 'shield';
+    baseAc: number;
+    dexCap?: number; // undefined = full dex, 0 = no dex, 2 = max +2
+    strReq?: number;
+    stealthDisadv?: boolean;
+    magicBonus?: number;
+  };
+  charges?: {
+    max: number;
+    recharge: string; // e.g. "1d6+1 dawn"
+    linkedSpell?: string;
+    costPerUse?: number;
+  };
+  consumableEffect?: {
+    healDice?: string;
+    damageDice?: string;
+    damageType?: DamageType;
+    linkedSpell?: string;
+    condition?: string;
+  };
+  modifiers?: ActiveEffectModifier[];
+}
+
+export interface Subclass5e {
+  name: string;
+  source: string;
+  edition: SourceEdition;
+  level: number;
+  description: string;
+  expandedSpells?: Record<number, string[]>;
+  features: { level: number; name: string; description: string }[];
+}
+
+export interface Class5e extends BaseEntity5e {
+  category: 'class';
+  className: ClassName;
+  hitDie: number; // 6, 8, 10, 12
+  primaryAbility: AbilityKey[];
+  savingThrows: AbilityKey[];
+  armorProficiencies: string[];
+  weaponProficiencies: string[];
+  skillChoices: { count: number; from: SkillKey[] };
+  spellcastingType: 'none' | 'full' | 'half' | 'pact';
+  spellcastingAbility?: AbilityKey;
+  description: string;
+  features: { level: number; name: string; description: string }[];
+  subclasses: Subclass5e[];
+  startingEquipment: { label: string; items: string[]; goldGp?: number }[];
+}
+
+export interface Race5e extends BaseEntity5e {
+  category: 'race';
+  size: CreatureSize;
+  speed: number;
+  abilityBonuses?: Partial<Record<AbilityKey, number>>;
+  traits: string[];
+  languages: string[];
+  description: string;
+  darkvision?: number;
+}
+
+export interface Background5e extends BaseEntity5e {
+  category: 'background';
+  skills: SkillKey[];
+  tools?: string[];
+  languages?: number;
+  originFeat?: string; // 2024 XPHB Origin Feat
+  startingGoldGp: number;
+  equipment: string[];
+  abilityOptions?: AbilityKey[];
+  description: string;
+}
+
+export interface FeatPrerequisite {
+  minLevel?: number;
+  abilities?: Partial<Record<AbilityKey, number>>; // e.g., { str: 13 } -> STR >= 13
+  abilitiesAny?: Partial<Record<AbilityKey, number>>; // e.g., { str: 13, dex: 13 } -> STR 13 OR DEX 13
+  spellcasting?: boolean;
+  armorProficiency?: string; // e.g., "heavy", "medium", "light"
+  classes?: ClassName[];
+  races?: string[];
+  text: string;
+}
+
+export interface Feat5e extends BaseEntity5e {
+  category: 'feat';
+  featCategory: 'Origin' | 'General' | 'Fighting Style' | 'Epic Boon';
+  prerequisite?: FeatPrerequisite;
+  abilityIncrease?: Partial<Record<AbilityKey, number>>;
+  repeatable?: boolean;
+  description: string;
+  grantsSpells?: string[];
+  modifiers?: ActiveEffectModifier[];
+}
+
+export interface Condition5e extends BaseEntity5e {
+  category: 'condition';
+  color: string;
+  shortLabel: string;
+  effects: string[];
+  automationNotes: string;
+}
+
+export interface TableRow5e {
+  min: number;
+  max: number;
+  result: string;
+  lootGp?: number;
+  itemRef?: string;
+}
+
+export interface Table5e extends BaseEntity5e {
+  category: 'table';
+  tableType: 'loot_individual' | 'loot_hoard' | 'wild_magic' | 'trinket' | 'encounter' | 'madness' | 'custom';
+  crTier?: string;
+  dice: string;
+  rows: TableRow5e[];
+}
+
+export type AnyEntity5e =
+  | Monster5e
+  | Spell5e
+  | Item5e
+  | Class5e
+  | Race5e
+  | Background5e
+  | Feat5e
+  | Condition5e
+  | Table5e;
+
+export interface BlocklistEntry {
+  displayName: string;
+  hash: string; // "*" for wildcard
+  category: string; // "*" or EntityCategory
+  source: string; // e.g., "XPHB", "XMM", "XDMG"
+}
+
+export interface BlocklistFile {
+  fileType: 'content-blocklist';
+  moduleVersion: string;
+  blocklist: BlocklistEntry[];
+}
+
+export interface Currency {
+  pp: number;
+  gp: number;
+  ep: number;
+  sp: number;
+  cp: number;
+}
+
+export interface InventoryItem {
+  instanceId: string;
+  itemId: string;
+  name: string;
+  itemType: ItemCategory;
+  rarity: ItemRarity;
+  quantity: number;
+  weightLb: number;
+  costGp: number;
+  equipped: boolean;
+  attuned: boolean;
+  reqAttune?: boolean;
+  chargesCurrent?: number;
+  chargesMax?: number;
+  recharge?: string;
+  linkedSpell?: string;
+  weapon?: Item5e['weapon'];
+  armor?: Item5e['armor'];
+  consumableEffect?: Item5e['consumableEffect'];
+  modifiers?: ActiveEffectModifier[];
+  description?: string;
+  grantedByDm?: boolean;
+}
+
+export interface ActorSpellEntry {
+  spellId: string;
+  name: string;
+  level: number;
+  school: Spell5e['school'];
+  castingTime: string;
+  range: string;
+  concentration: boolean;
+  ritual: boolean;
+  prepared: boolean;
+  grantedByDm?: boolean;
+  freeUsesMax?: number;
+  freeUsesCurrent?: number;
+  attackType?: 'melee' | 'ranged';
+  saveAbility?: AbilityKey;
+  halfOnSave?: boolean;
+  damageDice?: string;
+  damageType?: DamageType;
+  healDice?: string;
+  upcastDice?: string;
+  aoe?: Spell5e['aoe'];
+  conditionOnFail?: string;
+  conditionDuration?: number;
+  autoTriggers?: AutoTriggerEffect[];
+  description: string;
+}
+
+export interface ActorFeatEntry {
+  featId: string;
+  name: string;
+  featCategory: Feat5e['featCategory'];
+  grantedByDm?: boolean;
+  description: string;
+  modifiers?: ActiveEffectModifier[];
+  grantsSpells?: string[];
+}
+
+export interface ActiveEffect {
+  id: string;
+  name: string;
+  source: string;
+  durationRounds?: number;
+  enabled: boolean;
+  modifiers: ActiveEffectModifier[];
+}
+
+export interface AppliedCondition {
+  name: string;
+  roundsRemaining?: number;
+  sourceName?: string;
+  repeatSave?: {
+    ability: AbilityKey;
+    dc: number;
+    timing: 'start_of_turn' | 'end_of_turn';
+  };
+  escapeCheck?: {
+    ability: AbilityKey;
+    skill?: SkillKey;
+    dc: number;
+  };
+}
+
+export interface ClassLevel {
+  className: ClassName;
+  level: number;
+  subclass?: string;
+  hitDie: number;
+}
+
+export interface SpellSlotPool {
+  level: number;
+  max: number;
+  current: number;
+}
+
+export interface PolymorphBackup {
+  originalName: string;
+  originalAc: number;
+  originalHp: number;
+  originalMaxHp: number;
+  originalTempHp: number;
+  originalSize: CreatureSize;
+  originalAbilities: AbilityScores;
+  originalActions: MonsterAction[];
+  originalSpeed: string;
+  mode: 'wild_shape' | 'polymorph' | 'custom';
+  formName: string;
+  formTokenUrl?: string;
+}
+
+export interface ActorSheet {
+  id: string;
+  name: string;
+  kind: 'pc' | 'npc';
+  ownerPlayerId?: string;
+  size: CreatureSize;
+  type: string;
+  alignment: string;
+  sourceRef?: string;
+  edition: SourceEdition;
+  level: number;
+  cr?: string;
+  classes: ClassLevel[];
+  race?: string;
+  background?: string;
+  speed: string;
+  senses?: string;
+  languages?: string;
+  abilities: AbilityScores;
+  hp: number;
+  maxHp: number;
+  tempHp: number;
+  ac: number;
+  acBaseOverride?: number;
+  initiativeBonus?: number;
+  proficiencyBonus: number;
+  saveProficiencies: AbilityKey[];
+  skillProficiencies: SkillKey[];
+  skillExpertise: SkillKey[];
+  saveBonuses?: Partial<Record<AbilityKey, number>>;
+  skillBonuses?: Partial<Record<SkillKey, number>>;
+  resist: DamageType[];
+  immune: DamageType[];
+  vulnerable: DamageType[];
+  conditionImmune: string[];
+  hitDice: { die: number; max: number; current: number };
+  deathSaves: { successes: number; failures: number };
+  actions: MonsterAction[];
+  spells: ActorSpellEntry[];
+  spellcastingAbility?: AbilityKey;
+  spellSlots: SpellSlotPool[];
+  feats: ActorFeatEntry[];
+  inventory: InventoryItem[];
+  currency: Currency;
+  activeEffects: ActiveEffect[];
+  conditions: AppliedCondition[];
+  concentratingOn?: {
+    spellName: string;
+    targetTokenIds?: string[];
+  };
+  polymorph?: PolymorphBackup;
+  legendaryMax?: number;
+  legendaryCurrent?: number;
+  tokenUrl?: string;
+  notes?: string;
+  updatedAt: number;
+}
+
+export interface PendingCheckTarget {
+  tokenId: string;
+  tokenName: string;
+  ability: AbilityKey;
+  skill?: SkillKey;
+  dc: number;
+  rolled?: boolean;
+  d20?: number;
+  modifier?: number;
+  total?: number;
+  passed?: boolean;
+  applied?: boolean;
+  damageToApply?: number;
+  damageType?: DamageType;
+  conditionToApply?: string;
+  conditionDuration?: number;
+  isConcentration?: boolean;
+  isDeathSave?: boolean;
+}
+
+export interface PendingCheckPrompt {
+  id: string;
+  title: string;
+  sourceName: string;
+  sourceTokenId?: string;
+  checkType: 'save' | 'ability_check' | 'contested_check' | 'concentration' | 'death_save';
+  dc: number;
+  ability: AbilityKey;
+  skill?: SkillKey;
+  damageDice?: string;
+  rolledDamage?: number;
+  damageType?: DamageType;
+  halfOnSuccess?: boolean;
+  conditionOnFail?: string;
+  conditionDuration?: number;
+  targets: PendingCheckTarget[];
+  createdAt: number;
+  resolved?: boolean;
+}
+
+export interface DiceDieResult {
+  sides: number;
+  value: number;
+  kept: boolean;
+  exploded?: boolean;
+  crit?: boolean;
+  fumble?: boolean;
+}
+
+export interface DiceGroupResult {
+  sides: number;
+  count: number;
+  expression: string;
+  dice: DiceDieResult[];
+  subtotal: number;
+  damageType?: string;
+  sign: 1 | -1;
+}
+
+export interface VirtualDiceRoll {
+  id: string;
+  command: string;
+  label: string;
+  actorName: string;
+  actorId?: string;
+  groups: DiceGroupResult[];
+  flatModifier: number;
+  total: number;
+  breakdownText: string;
+  damageByType: Record<string, number>;
+  dc?: number;
+  passed?: boolean;
+  isCrit?: boolean;
+  isFumble?: boolean;
+  mode?: 'normal' | 'adv' | 'dis' | 'ea';
+  targetName?: string;
+  timestamp: number;
+}
+
+export interface CombatLogEntry {
+  id: string;
+  timestamp: number;
+  actorName: string;
+  actorTokenId?: string;
+  kind: 'attack' | 'multiattack' | 'spell' | 'save' | 'check' | 'damage' | 'heal' | 'condition' | 'dice' | 'system' | 'concentration';
+  title: string;
+  body: string;
+  roll?: VirtualDiceRoll;
+  attackSummary?: {
+    targetTokenId: string;
+    targetName: string;
+    targetAc: number;
+    attackTotal: number;
+    attackD20: number;
+    isCrit: boolean;
+    isFumble: boolean;
+    hit: boolean;
+    damageTotal: number;
+    damageType: DamageType;
+    damageDice: string;
+    applied?: boolean;
+  };
+  pendingPromptId?: string;
+  isHidden?: boolean;
+}
+
+export interface RoomSettings {
+  ruleset: RulesetMode;
+  mirrorUrl: string;
+  playerVisibilityMode: PlayerVisibilityMode;
+  metricMode: boolean;
+  streamerMode: boolean;
+  autoTargetOnSelect: boolean;
+  autoRollMultiattack: boolean;
+  paused: boolean;
+  pausedBy?: string;
+  pausedAt?: number;
+  lockedBeforePause?: Record<string, boolean>;
+  blocklist: BlocklistFile;
+}
+
+export interface CombatState {
+  active: boolean;
+  round: number;
+  turnIndex: number;
+  order: {
+    tokenId: string;
+    name: string;
+    initiative: number;
+    dexMod: number;
+  }[];
+  targetsByPlayer: Record<string, string[]>; // playerId -> targeted tokenIds
+}
+
+export interface JournalEntry {
+  id: string;
+  title: string;
+  category: 'handout' | 'lore' | 'encounter' | 'npc' | 'loot';
+  content: string; // supports 5e.tools tags {@creature Goblin}, {@spell Fireball}
+  sharedWithPlayers: boolean;
+  updatedAt: number;
+}
+
+export interface CharacterVaultEntry {
+  id: string;
+  name: string;
+  subtitle: string;
+  level: number;
+  classSummary: string;
+  race?: string;
+  ownerPlayerId?: string;
+  edition: SourceEdition;
+  sheet: ActorSheet;
+  updatedAt: number;
+}
+
+export interface HomebrewPack {
+  id: string;
+  name: string;
+  sourceCode: string;
+  author?: string;
+  version?: string;
+  entities: AnyEntity5e[];
+  importedAt: number;
+}
+
+export interface TokenVisualPayload {
+  tokenId: string;
+  actorId: string;
+  name: string;
+  kind: 'pc' | 'npc';
+  hp: number;
+  maxHp: number;
+  tempHp: number;
+  ac: number;
+  size: CreatureSize;
+  initiative?: number;
+  concentrating?: boolean;
+  conditions: string[];
+  isActiveTurn: boolean;
+  isTargeted: boolean;
+  ownerPlayerId?: string;
+}
+
+export interface SceneTokenItem {
+  id: string;
+  name: string;
+  imageUrl: string;
+  position: { x: number; y: number };
+  scale: { x: number; y: number };
+  width: number;
+  height: number;
+  layer: 'CHARACTER' | 'MOUNT' | 'PROP' | 'ATTACHMENT' | 'DRAWING';
+  visible: boolean;
+  locked: boolean;
+  attachedTo?: string;
+  createdUserId?: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface ActiveAoeTemplate {
+  id: string;
+  shape: AoeShape;
+  sizeFt: number;
+  origin: { x: number; y: number }; // px in battlemap coordinates
+  color: string;
+  label: string;
+  spellName?: string;
+  targetTokenIds: string[];
+}
+
+export interface FloatingToast {
+  id: string;
+  tokenId: string;
+  text: string;
+  color: 'red' | 'green' | 'amber' | 'cyan' | 'purple';
+  createdAt: number;
+}

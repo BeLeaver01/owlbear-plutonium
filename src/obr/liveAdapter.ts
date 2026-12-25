@@ -1,0 +1,97 @@
+import OBR from '@owlbear-rodeo/sdk';
+import type { ActorSheet, CombatState, RoomSettings } from '../types/dnd';
+import {
+  ACTOR_META_KEY,
+  BROADCAST_CHANNEL,
+  COMBAT_STATE_KEY,
+  decodeActorMetadata,
+  encodeActorMetadata,
+  ROOM_SETTINGS_KEY,
+} from './metadata';
+
+export function isInsideOwlbearRodeo(): boolean {
+  try {
+    return window.self !== window.top && OBR.isAvailable;
+  } catch {
+    return true;
+  }
+}
+
+export async function initLiveObrContextMenus(callbacks: {
+  onOpenSheet: (tokenId: string) => void;
+  onToggleTarget: (tokenId: string) => void;
+  onOpenCompendium: () => void;
+  onOpenPolymorph: (tokenId: string) => void;
+}): Promise<void> {
+  if (!OBR.isAvailable) return;
+
+  await OBR.contextMenu.create({
+    id: 'com.plutonium.obr/menu-sheet',
+    icons: [{ icon: '/icon.svg', label: 'Plutonium Sheet / HP', filter: { every: [{ key: 'layer', value: 'CHARACTER' }] } }],
+    onClick(context) {
+      const first = context.items[0];
+      if (first) callbacks.onOpenSheet(first.id);
+    },
+  });
+
+  await OBR.contextMenu.create({
+    id: 'com.plutonium.obr/menu-target',
+    icons: [{ icon: '/icon.svg', label: '🎯 Target / เล็งเป้า', filter: { every: [{ key: 'layer', value: 'CHARACTER' }] } }],
+    onClick(context) {
+      context.items.forEach((it) => callbacks.onToggleTarget(it.id));
+    },
+  });
+
+  await OBR.contextMenu.create({
+    id: 'com.plutonium.obr/menu-polymorph',
+    icons: [{ icon: '/icon.svg', label: 'Polymorph / Wild Shape', filter: { every: [{ key: 'layer', value: 'CHARACTER' }] } }],
+    onClick(context) {
+      const first = context.items[0];
+      if (first) callbacks.onOpenPolymorph(first.id);
+    },
+  });
+
+  await OBR.contextMenu.create({
+    id: 'com.plutonium.obr/menu-compendium',
+    icons: [{ icon: '/icon.svg', label: 'ผูก Statblock จาก 5e.tools', filter: { every: [{ key: 'layer', value: 'CHARACTER' }] } }],
+    onClick() {
+      callbacks.onOpenCompendium();
+    },
+  });
+}
+
+export async function saveActorToLiveObrItem(itemId: string, actor: ActorSheet): Promise<void> {
+  if (!OBR.isAvailable) return;
+  const { payload } = encodeActorMetadata(actor);
+  await OBR.scene.items.updateItems([itemId], (items) => {
+    for (const item of items) {
+      item.metadata[ACTOR_META_KEY] = payload;
+    }
+  });
+}
+
+export async function saveSettingsToLiveObrRoom(settings: RoomSettings): Promise<void> {
+  if (!OBR.isAvailable) return;
+  await OBR.room.setMetadata({ [ROOM_SETTINGS_KEY]: settings });
+}
+
+export async function saveCombatToLiveObrRoom(combat: CombatState): Promise<void> {
+  if (!OBR.isAvailable) return;
+  await OBR.room.setMetadata({ [COMBAT_STATE_KEY]: combat });
+}
+
+export async function broadcastLiveObrEvent(event: Record<string, unknown>): Promise<void> {
+  if (!OBR.isAvailable) return;
+  await OBR.broadcast.sendMessage(BROADCAST_CHANNEL, event, { destination: 'ALL' });
+}
+
+export async function readLiveObrActors(): Promise<Map<string, ActorSheet>> {
+  const map = new Map<string, ActorSheet>();
+  if (!OBR.isAvailable) return map;
+  const items = await OBR.scene.items.getItems((it) => it.layer === 'CHARACTER');
+  for (const it of items) {
+    const decoded = decodeActorMetadata(it.metadata[ACTOR_META_KEY]);
+    if (decoded) map.set(it.id, decoded);
+  }
+  return map;
+}

@@ -1,0 +1,252 @@
+import type {
+  ActorSheet,
+  Currency,
+  InventoryItem,
+  Item5e,
+  MonsterAction,
+} from '../types/dnd';
+import { abilityMod, getEffectiveAbilities, getFlatModifierBonus } from './actorMath';
+
+export const MAX_ATTUNEMENT_SLOTS = 3;
+
+export function item5eToInventory(
+  item: Item5e,
+  quantity = 1,
+  options: { equipped?: boolean; attuned?: boolean; grantedByDm?: boolean } = {}
+): InventoryItem {
+  return {
+    instanceId: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    itemId: item.id,
+    name: item.name,
+    itemType: item.itemType,
+    rarity: item.rarity,
+    quantity,
+    weightLb: item.weightLb,
+    costGp: item.costGp,
+    equipped: options.equipped ?? false,
+    attuned: options.attuned ?? false,
+    reqAttune: item.reqAttune,
+    chargesCurrent: item.charges?.max,
+    chargesMax: item.charges?.max,
+    recharge: item.charges?.recharge,
+    linkedSpell: item.charges?.linkedSpell || item.consumableEffect?.linkedSpell,
+    weapon: item.weapon,
+    armor: item.armor,
+    consumableEffect: item.consumableEffect,
+    modifiers: item.modifiers,
+    description: item.description,
+    grantedByDm: options.grantedByDm,
+  };
+}
+
+export function getAttunedCount(actor: ActorSheet): number {
+  return actor.inventory.filter((i) => i.attuned).length;
+}
+
+export function getTotalWeightLb(actor: ActorSheet): number {
+  return actor.inventory.reduce((sum, item) => sum + item.weightLb * item.quantity, 0);
+}
+
+export function getCarryingCapacityLb(actor: ActorSheet): number {
+  const eff = getEffectiveAbilities(actor);
+  return eff.str * 15;
+}
+
+/**
+ * Recomputes AC from equipped Armor, Shield, Unarmored Defense, and Active/Attuned modifiers.
+ */
+export function recalculateActorAc(actor: ActorSheet): number {
+  if (actor.kind === 'npc' && actor.acBaseOverride) {
+    return actor.acBaseOverride + getFlatModifierBonus(actor, 'ac');
+  }
+
+  const eff = getEffectiveAbilities(actor);
+  const dexMod = abilityMod(eff.dex);
+  const equippedArmor = actor.inventory.find(
+    (i) => i.equipped && i.armor && i.armor.kind !== 'shield'
+  );
+  const equippedShield = actor.inventory.find(
+    (i) => i.equipped && i.armor && i.armor.kind === 'shield'
+  );
+
+  let ac = 10 + dexMod;
+
+  if (equippedArmor?.armor) {
+    const a = equippedArmor.armor;
+    const cappedDex =
+      typeof a.dexCap === 'number' ? (a.dexCap === 0 ? 0 : Math.min(dexMod, a.dexCap)) : dexMod;
+    ac = a.baseAc + cappedDex + (a.magicBonus ?? 0);
+  } else {
+    // Check Barbarian / Monk Unarmored Defense
+    const isBarb = actor.classes.some((c) => c.className === 'Barbarian');
+    const isMonk = actor.classes.some((c) => c.className === 'Monk');
+    if (isBarb) ac = Math.max(ac, 10 + dexMod + abilityMod(eff.con));
+    if (isMonk) ac = Math.max(ac, 10 + dexMod + abilityMod(eff.wis));
+  }
+
+  if (equippedShield?.armor) {
+    ac += equippedShield.armor.baseAc + (equippedShield.armor.magicBonus ?? 0);
+  }
+
+  ac += getFlatModifierBonus(actor, 'ac');
+  return ac;
+}
+
+export function toggleEquipItem(actor: ActorSheet, instanceId: string): ActorSheet {
+  const target = actor.inventory.find((i) => i.instanceId === instanceId);
+  if (!target) return actor;
+  const nextEquipped = !target.equipped;
+
+  const inventory = actor.inventory.map((item) => {
+    if (item.instanceId === instanceId) {
+      return { ...item, equipped: nextEquipped };
+    }
+    // Equipping body armor unequips other body armor
+    if (
+      nextEquipped &&
+      target.armor &&
+      target.armor.kind !== 'shield' &&
+      item.armor &&
+      item.armor.kind !== 'shield'
+    ) {
+      return { ...item, equipped: false };
+    }
+    // Equipping shield unequips other shield
+    if (
+      nextEquipped &&
+      target.armor?.kind === 'shield' &&
+      item.armor?.kind === 'shield'
+    ) {
+      return { ...item, equipped: false };
+    }
+    return item;
+  });
+
+  const nextActor: ActorSheet = { ...actor, inventory, updatedAt: Date.now() };
+  return { ...nextActor, ac: recalculateActorAc(nextActor) };
+}
+
+export function toggleAttuneItem(
+  actor: ActorSheet,
+  instanceId: string
+): { actor: ActorSheet; error?: string } {
+  const target = actor.inventory.find((i) => i.instanceId === instanceId);
+  if (!target) return { actor };
+  if (!target.attuned && getAttunedCount(actor) >= MAX_ATTUNEMENT_SLOTS) {
+    return {
+      actor,
+      error: `Attunement เต็มแล้ว (${MAX_ATTUNEMENT_SLOTS}/${MAX_ATTUNEMENT_SLOTS}) — กรุณา Unattune ไอเท็มอื่นก่อน`,
+    };
+  }
+  const inventory = actor.inventory.map((item) =>
+    item.instanceId === instanceId
+      ? { ...item, attuned: !item.attuned, equipped: !item.attuned ? true : item.equipped }
+      : item
+  );
+  const nextActor: ActorSheet = { ...actor, inventory, updatedAt: Date.now() };
+  return { actor: { ...nextActor, ac: recalculateActorAc(nextActor) } };
+}
+
+export function spendChargeOrConsume(
+  actor: ActorSheet,
+  instanceId: string,
+  amount = 1
+): { actor: ActorSheet; item?: InventoryItem; error?: string } {
+  const target = actor.inventory.find((i) => i.instanceId === instanceId);
+  if (!target) return { actor, error: 'ไม่พบไอเท็ม' };
+
+  if (typeof target.chargesMax === 'number') {
+    const cur = target.chargesCurrent ?? 0;
+    if (cur < amount) {
+      return { actor, error: `${target.name} Charges ไม่พอ (${cur}/${target.chargesMax})` };
+    }
+    const inventory = actor.inventory.map((i) =>
+      i.instanceId === instanceId ? { ...i, chargesCurrent: cur - amount } : i
+    );
+    return { actor: { ...actor, inventory, updatedAt: Date.now() }, item: target };
+  }
+
+  // Consumable quantity
+  if (target.quantity <= 0) {
+    return { actor, error: `${target.name} หมดแล้ว` };
+  }
+  const inventory = actor.inventory
+    .map((i) => (i.instanceId === instanceId ? { ...i, quantity: i.quantity - amount } : i))
+    .filter((i) => i.quantity > 0);
+
+  return { actor: { ...actor, inventory, updatedAt: Date.now() }, item: target };
+}
+
+export function currencyToGoldValue(c: Currency): number {
+  return c.pp * 10 + c.gp + c.ep * 0.5 + c.sp * 0.1 + c.cp * 0.01;
+}
+
+export function purchaseItem(
+  actor: ActorSheet,
+  item: Item5e,
+  quantity = 1
+): { actor: ActorSheet; error?: string } {
+  const cost = item.costGp * quantity;
+  const totalGp = currencyToGoldValue(actor.currency);
+  if (totalGp < cost) {
+    return {
+      actor,
+      error: `เงินไม่พอสำหรับ ${item.name} ×${quantity} (ต้องการ ${cost} gp, มี ${totalGp.toFixed(1)} gp)`,
+    };
+  }
+
+  // Deduct cleanly using gold-first simplification
+  const remainingGp = Math.max(0, totalGp - cost);
+  const newGp = Math.floor(remainingGp);
+  const newSp = Math.round((remainingGp - newGp) * 10);
+
+  const existing = actor.inventory.find((i) => i.itemId === item.id && !i.reqAttune && !i.chargesMax);
+  const inventory = existing
+    ? actor.inventory.map((i) =>
+        i.instanceId === existing.instanceId ? { ...i, quantity: i.quantity + quantity } : i
+      )
+    : [...actor.inventory, item5eToInventory(item, quantity)];
+
+  return {
+    actor: {
+      ...actor,
+      inventory,
+      currency: { pp: 0, gp: newGp, ep: 0, sp: newSp, cp: 0 },
+      updatedAt: Date.now(),
+    },
+  };
+}
+
+export function buildWeaponActionsFromInventory(actor: ActorSheet): MonsterAction[] {
+  const eff = getEffectiveAbilities(actor);
+  const strMod = abilityMod(eff.str);
+  const dexMod = abilityMod(eff.dex);
+  const atkExtra = getFlatModifierBonus(actor, 'attack_bonus');
+  const dmgExtra = getFlatModifierBonus(actor, 'damage_bonus');
+
+  return actor.inventory
+    .filter((i) => i.equipped && i.weapon)
+    .map((item) => {
+      const w = item.weapon!;
+      const isFinesse = w.properties.some((p) => p.toLowerCase().includes('finesse'));
+      const mod = w.range === 'ranged' ? dexMod : isFinesse ? Math.max(strMod, dexMod) : strMod;
+      const mBonus = w.magicBonus ?? 0;
+      const totalAtk = actor.proficiencyBonus + mod + mBonus + atkExtra;
+      const totalDmgBonus = mod + mBonus + dmgExtra;
+      const dmgExpr = `${w.damageDice}${totalDmgBonus >= 0 ? `+${totalDmgBonus}` : totalDmgBonus}`;
+
+      return {
+        id: `wpn-${item.instanceId}`,
+        name: item.name,
+        category: 'action' as const,
+        attackBonus: totalAtk,
+        attackType: w.range,
+        reachOrRange: w.range === 'ranged' ? '80/320 ft' : '5 ft',
+        damageDice: dmgExpr,
+        damageType: w.damageType,
+        secondaryDamageDice: w.extraDamageDice,
+        secondaryDamageType: w.extraDamageType,
+        description: `${w.properties.join(', ') || 'Weapon'} — +${totalAtk} to hit, ${dmgExpr} ${w.damageType}`,
+      };
+    });
+}

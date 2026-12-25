@@ -1,0 +1,470 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Pause,
+  Play,
+  Crosshair,
+  ScrollText,
+  Wand2,
+  Eye,
+  Flame,
+  PanelLeftOpen,
+  PanelLeftClose,
+  X,
+  Lock,
+} from 'lucide-react';
+import { useAppStore, type ActivePerspective } from '../store/useAppStore';
+import { getHealthStatusLabel } from '../obr/metadata';
+import { ActionPopover } from '../features/combat/ActionPopover';
+import { ActorSheet } from '../features/sheet/ActorSheet';
+import { MainModalShell } from '../components/MainModalShell';
+import { PolymorphModal } from '../features/polymorph/PolymorphModal';
+import { VirtualDiceOverlay } from '../features/dice/VirtualDiceOverlay';
+import type { PlayerVisibilityMode } from '../types/dnd';
+
+export const PretendRoomApp: React.FC = () => {
+  const bootstrap = useAppStore((s) => s.bootstrap);
+  const perspective = useAppStore((s) => s.perspective);
+  const setPerspective = useAppStore((s) => s.setPerspective);
+  const settings = useAppStore((s) => s.settings);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const togglePause = useAppStore((s) => s.togglePause);
+  const tokens = useAppStore((s) => s.tokens);
+  const actors = useAppStore((s) => s.actors);
+  const combat = useAppStore((s) => s.combat);
+  const aoeTemplates = useAppStore((s) => s.aoeTemplates);
+  const toasts = useAppStore((s) => s.toasts);
+  const activeSheetTokenId = useAppStore((s) => s.activeSheetTokenId);
+
+  const moveToken = useAppStore((s) => s.moveToken);
+  const toggleTokenTarget = useAppStore((s) => s.toggleTokenTarget);
+  const setActiveSheetTokenId = useAppStore((s) => s.setActiveSheetTokenId);
+  const setPolymorphTokenId = useAppStore((s) => s.setPolymorphTokenId);
+  const clearAoeTemplates = useAppStore((s) => s.clearAoeTemplates);
+  const adjustTokenHp = useAppStore((s) => s.adjustTokenHp);
+
+  const [selectedTokenId, setSelectedTokenId] = useState<string | null>('tok-aldric');
+  const [popoverOpen, setPopoverOpen] = useState(true);
+  const dragRef = useRef<{ tokenId: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const boardRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    bootstrap();
+  }, [bootstrap]);
+
+  // Keyboard shortcut: Space toggles pause for GM (when not typing in input)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && perspective === 'GM') {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        e.preventDefault();
+        togglePause();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [perspective, togglePause]);
+
+  const isGm = perspective === 'GM';
+  const myTargets = combat.targetsByPlayer[perspective] || [];
+  const activeTurnTokenId = combat.order[combat.turnIndex]?.tokenId;
+
+  const handlePointerDown = (e: React.PointerEvent, tokenId: string) => {
+    e.stopPropagation();
+    setSelectedTokenId(tokenId);
+    const tok = tokens.find((t) => t.id === tokenId);
+    if (!tok) return;
+
+    // Auto-target if sheet is open and clicking an enemy token
+    if (
+      settings.autoTargetOnSelect &&
+      activeSheetTokenId &&
+      activeSheetTokenId !== tokenId &&
+      tok.metadata.kind === 'npc' &&
+      !myTargets.includes(tokenId)
+    ) {
+      // leave explicit toggle to Context Menu button to avoid accidental double toggles
+    }
+
+    if (!isGm && (settings.paused || tok.locked)) return;
+    dragRef.current = {
+      tokenId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: tok.position.x,
+      origY: tok.position.y,
+    };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!dragRef.current) return;
+    const dx = e.clientX - dragRef.current.startX;
+    const dy = e.clientY - dragRef.current.startY;
+    moveToken(dragRef.current.tokenId, {
+      x: Math.max(40, Math.min(980, dragRef.current.origX + dx)),
+      y: Math.max(50, Math.min(580, dragRef.current.origY + dy)),
+    });
+  };
+
+  const handlePointerUp = () => {
+    dragRef.current = null;
+  };
+
+  return (
+    <div className="flex h-screen w-screen flex-col bg-slate-950 text-slate-100 overflow-hidden select-none">
+      {/* Simulated Owlbear Rodeo 2.0 Top Chrome Bar */}
+      <header className="z-40 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-3 py-2 text-xs backdrop-blur-md">
+        <div className="flex items-center gap-2">
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 font-black text-white">
+            🦉
+          </div>
+          <div>
+            <div className="font-bold leading-tight text-white">
+              Owlbear Rodeo <span className="text-sky-400">Pretend Room</span>
+            </div>
+            <div className="text-[10px] text-slate-400">
+              {settings.streamerMode ? 'SRD Companion' : 'Plutonium OBR'} • ห้องจำลองทดสอบครบทุกฟีเจอร์
+            </div>
+          </div>
+          <button
+            onClick={() => setPopoverOpen((v) => !v)}
+            className="ml-2 inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 font-semibold hover:bg-slate-700 cursor-pointer"
+          >
+            {popoverOpen ? <PanelLeftClose className="h-3.5 w-3.5" /> : <PanelLeftOpen className="h-3.5 w-3.5" />}
+            {popoverOpen ? 'ซ่อนแผงควบคุม' : 'เปิด Action Popover'}
+          </button>
+        </div>
+
+        {/* Perspective & Visibility Controls */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+            {(
+              [
+                { id: 'GM', label: 'GM View' },
+                { id: 'player-aldric', label: 'Player: Aldric' },
+                { id: 'player-lyra', label: 'Player: Lyra' },
+              ] as { id: ActivePerspective; label: string }[]
+            ).map((p) => (
+              <button
+                key={p.id}
+                onClick={() => setPerspective(p.id)}
+                className={`rounded-md px-2.5 py-1 font-bold transition cursor-pointer ${
+                  perspective === p.id ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1">
+            <Eye className="h-3.5 w-3.5 text-amber-300" />
+            <select
+              value={settings.playerVisibilityMode}
+              onChange={(e) => updateSettings({ playerVisibilityMode: e.target.value as PlayerVisibilityMode })}
+              className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none cursor-pointer"
+              title="มุมมอง HP ศัตรูฝั่ง Player"
+            >
+              <option value="bar_only" className="bg-slate-900">Mode A: Bar Only</option>
+              <option value="missing_health" className="bg-slate-900">Mode B: Missing Health (-X)</option>
+              <option value="status_label" className="bg-slate-900">Mode C: Bloodied Label</option>
+              <option value="full" className="bg-slate-900">Full HP Numbers</option>
+            </select>
+          </div>
+
+          {isGm && (
+            <button
+              onClick={togglePause}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 font-bold transition cursor-pointer ${
+                settings.paused
+                  ? 'bg-amber-500 text-slate-950 hover:bg-amber-400 animate-pulse'
+                  : 'bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700'
+              }`}
+              title="คีย์ลัด: Spacebar"
+            >
+              {settings.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+              {settings.paused ? 'Resume Game' : 'Pause Game'}
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Main Canvas Area */}
+      <main
+        ref={boardRef}
+        onClick={() => setSelectedTokenId(null)}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        className="relative flex-1 battlemap-grid overflow-hidden"
+      >
+        {/* Subtle Dungeon Props */}
+        <div className="pointer-events-none absolute inset-0 opacity-20">
+          <div className="absolute left-[360px] top-[90px] h-16 w-16 rounded-full border-4 border-slate-500 bg-slate-800" />
+          <div className="absolute left-[360px] top-[410px] h-16 w-16 rounded-full border-4 border-slate-500 bg-slate-800" />
+          <div className="absolute left-[560px] top-[90px] h-16 w-16 rounded-full border-4 border-slate-500 bg-slate-800" />
+          <div className="absolute left-[560px] top-[410px] h-16 w-16 rounded-full border-4 border-slate-500 bg-slate-800" />
+        </div>
+
+        {/* AoE Spell Templates */}
+        {aoeTemplates.map((tpl) => {
+          const radiusPx = Math.max(55, (tpl.sizeFt / 5) * 32);
+          return (
+            <div
+              key={tpl.id}
+              className="pointer-events-none absolute rounded-full border-2 border-dashed animate-aoe-pulse flex items-start justify-center pt-2"
+              style={{
+                left: tpl.origin.x - radiusPx,
+                top: tpl.origin.y - radiusPx,
+                width: radiusPx * 2,
+                height: radiusPx * 2,
+                backgroundColor: `${tpl.color}28`,
+                borderColor: tpl.color,
+              }}
+            >
+              <span className="rounded bg-slate-950/90 px-2 py-0.5 text-[10px] font-bold text-white shadow">
+                <Flame className="inline h-3 w-3 mr-0.5 text-orange-400" /> {tpl.label}
+              </span>
+            </div>
+          );
+        })}
+
+        {aoeTemplates.length > 0 && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              clearAoeTemplates();
+            }}
+            className="absolute bottom-4 left-[382px] z-30 inline-flex items-center gap-1 rounded-full border border-orange-500/60 bg-slate-950/95 px-3 py-1 text-xs font-bold text-orange-300 shadow-lg hover:bg-slate-800 cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" /> ลบ AoE Template
+          </button>
+        )}
+
+        {/* Map Tokens + Attached Visuals */}
+        {tokens.map((tok) => {
+          const actor = actors[tok.metadata.actorId as string];
+          if (!actor) return null;
+          const isTurn = tok.id === activeTurnTokenId;
+          const isTargeted = myTargets.includes(tok.id);
+          const isSelected = tok.id === selectedTokenId;
+          const hpInfo = getHealthStatusLabel(actor.hp, actor.maxHp);
+          const showFullHp = isGm || actor.kind === 'pc' || settings.playerVisibilityMode === 'full';
+          const visMode = actor.kind === 'pc' || isGm ? 'full' : settings.playerVisibilityMode;
+          const tempPct = actor.maxHp > 0 ? Math.min(100, Math.round((actor.tempHp / actor.maxHp) * 100)) : 0;
+          const tokenToasts = toasts.filter((t) => t.tokenId === tok.id);
+
+          return (
+            <div
+              key={tok.id}
+              onPointerDown={(e) => handlePointerDown(e, tok.id)}
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedTokenId(tok.id);
+              }}
+              style={{
+                left: tok.position.x,
+                top: tok.position.y,
+                width: tok.width,
+                height: tok.height,
+                transform: 'translate(-50%, -50%)',
+              }}
+              className={`absolute z-20 ${!isGm && (settings.paused || tok.locked) ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'}`}
+            >
+              {/* Floating Owlbear Context Menu Pill above selected token */}
+              {isSelected && (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="absolute -top-11 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 rounded-full border border-slate-600 bg-slate-950/95 px-2 py-1 text-[11px] font-bold shadow-xl whitespace-nowrap"
+                >
+                  <button
+                    onClick={() => setActiveSheetTokenId(tok.id)}
+                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 hover:bg-sky-600 text-sky-300 hover:text-white cursor-pointer"
+                  >
+                    <ScrollText className="h-3 w-3" /> Sheet
+                  </button>
+                  <span className="text-slate-600">|</span>
+                  <button
+                    onClick={() => toggleTokenTarget(tok.id)}
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 cursor-pointer ${
+                      isTargeted ? 'bg-rose-600 text-white' : 'text-rose-300 hover:bg-rose-500/20'
+                    }`}
+                  >
+                    <Crosshair className="h-3 w-3" /> {isTargeted ? 'Targeted' : 'Target'}
+                  </button>
+                  <span className="text-slate-600">|</span>
+                  <button
+                    onClick={() => adjustTokenHp(tok.id, -5)}
+                    className="rounded-full px-1.5 py-0.5 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                    title="ลดเลือดเร็ว -5"
+                  >
+                    -5
+                  </button>
+                  <button
+                    onClick={() => setPolymorphTokenId(tok.id)}
+                    className="rounded-full p-1 text-purple-300 hover:bg-purple-500/20 cursor-pointer"
+                    title="Polymorph / Wild Shape"
+                  >
+                    <Wand2 className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+
+              {/* Active Turn Ring */}
+              {isTurn && (
+                <div className="pointer-events-none absolute -inset-2 rounded-full border-2 border-sky-400 animate-turn-pulse shadow-[0_0_20px_rgba(56,189,248,0.6)]" />
+              )}
+
+              {/* Red Crosshair Target Reticle */}
+              {isTargeted && (
+                <div className="pointer-events-none absolute -inset-1.5 rounded-lg border-2 border-dashed border-rose-500 shadow-[0_0_16px_rgba(244,63,94,0.6)]" />
+              )}
+
+              {/* Token Avatar */}
+              <img
+                src={tok.imageUrl}
+                alt={actor.name}
+                draggable={false}
+                className={`h-full w-full rounded-full object-cover shadow-lg ${
+                  actor.hp <= 0 ? 'grayscale opacity-55' : ''
+                }`}
+              />
+
+              {/* AC Shield Badge */}
+              {(isGm || actor.kind === 'pc') && (
+                <div className="pointer-events-none absolute -top-1 -right-2 rounded-full border border-slate-600 bg-slate-950 px-1.5 py-0.5 font-mono text-[10px] font-black text-sky-300 shadow">
+                  {actor.ac}
+                </div>
+              )}
+
+              {/* Lock Badge when paused */}
+              {tok.locked && (
+                <div className="pointer-events-none absolute -top-1 -left-2 rounded-full bg-amber-500 p-0.5 text-slate-950 shadow">
+                  <Lock className="h-3 w-3" />
+                </div>
+              )}
+
+              {/* Concentration Pill */}
+              {actor.concentratingOn && (
+                <div className="pointer-events-none absolute -bottom-1 -right-3 rounded bg-indigo-600 px-1 text-[9px] font-bold text-white shadow">
+                  CON
+                </div>
+              )}
+
+              {/* Attached HP Bar & Player Visibility Mode */}
+              <div className="pointer-events-none absolute left-1/2 -bottom-6 w-24 -translate-x-1/2 space-y-0.5 text-center">
+                {visMode === 'bar_only' && (
+                  <div className="h-2 w-full overflow-hidden rounded-full border border-slate-700 bg-slate-950">
+                    <div className="h-full transition-all duration-300" style={{ width: `${hpInfo.pct}%`, backgroundColor: hpInfo.color }} />
+                  </div>
+                )}
+
+                {visMode === 'missing_health' && (
+                  <div className="inline-block rounded bg-rose-700/95 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white shadow">
+                    {actor.hp < actor.maxHp ? `-${actor.maxHp - actor.hp}` : 'Unhurt'}
+                  </div>
+                )}
+
+                {visMode === 'status_label' && (
+                  <div className="inline-block rounded px-1.5 py-0.5 text-[10px] font-bold text-white shadow" style={{ backgroundColor: hpInfo.color }}>
+                    {hpInfo.label}
+                  </div>
+                )}
+
+                {visMode === 'full' && (
+                  <>
+                    <div className="flex h-2 w-full overflow-hidden rounded-full border border-slate-700 bg-slate-950">
+                      <div className="h-full transition-all duration-300" style={{ width: `${hpInfo.pct}%`, backgroundColor: hpInfo.color }} />
+                      {tempPct > 0 && <div className="h-full bg-sky-400" style={{ width: `${tempPct}%` }} />}
+                    </div>
+                    <div className="font-mono text-[10px] font-bold text-slate-100 drop-shadow leading-none">
+                      {showFullHp ? `${actor.hp}${actor.tempHp ? `+${actor.tempHp}` : ''}/${actor.maxHp}` : ''}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Condition Tags */}
+              {actor.conditions.length > 0 && (
+                <div className="pointer-events-none absolute left-1/2 -bottom-11 -translate-x-1/2 flex gap-0.5">
+                  {actor.conditions.slice(0, 2).map((c) => (
+                    <span
+                      key={c.name}
+                      className="rounded bg-amber-500/95 px-1 text-[9px] font-black text-slate-950 shadow whitespace-nowrap"
+                    >
+                      {c.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Floating Damage / Heal / Save Toasts */}
+              {tokenToasts.map((t) => (
+                <div
+                  key={t.id}
+                  className={`pointer-events-none absolute left-1/2 -top-4 z-50 whitespace-nowrap font-black text-xs drop-shadow-lg animate-float-damage ${
+                    t.color === 'red'
+                      ? 'text-rose-400'
+                      : t.color === 'green'
+                        ? 'text-emerald-400'
+                        : t.color === 'amber'
+                          ? 'text-amber-300'
+                          : t.color === 'purple'
+                            ? 'text-purple-300'
+                            : 'text-sky-300'
+                  }`}
+                >
+                  {t.text}
+                </div>
+              ))}
+            </div>
+          );
+        })}
+
+        {/* Floating Action Popover (Owlbear Top-Left Dock) */}
+        {popoverOpen && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute left-3 top-3 bottom-3 z-30 w-[330px] sm:w-[355px] max-w-[92vw]"
+          >
+            <ActionPopover />
+          </div>
+        )}
+
+        {/* Foundry VTT-style Animated GAME PAUSED Overlay */}
+        {settings.paused && (
+          <div
+            className={`pointer-events-none fixed inset-x-0 top-1/2 z-[55] -translate-y-1/2 flex flex-col items-center justify-center py-5 bg-gradient-to-r from-transparent via-slate-950/90 to-transparent border-y border-amber-500/30 ${
+              isGm ? 'opacity-80' : 'opacity-100'
+            }`}
+          >
+            <div className="relative flex h-16 w-16 items-center justify-center">
+              <div className="absolute inset-0 rounded-full border-4 border-dashed border-amber-400/70 animate-pause-spin" />
+              <Pause className="h-7 w-7 text-amber-300" />
+            </div>
+            <div className="mt-2 text-2xl font-black tracking-[0.28em] text-amber-300 drop-shadow">
+              GAME PAUSED
+            </div>
+            <div className="mt-0.5 text-xs text-slate-300">
+              {isGm
+                ? 'คุณอยู่ในโหมด GM — ยังเคลื่อนย้าย/ทอย/แก้ Stat ได้ (ผู้เล่นถูก Freeze ชั่วคราว)'
+                : 'GM ได้หยุดเกมชั่วคราว — ล็อก Token และระงับการทอยเต๋าฝั่งผู้เล่น'}
+            </div>
+          </div>
+        )}
+
+        {/* Floating Actor Sheet */}
+        <ActorSheet />
+
+        {/* Polymorph Modal */}
+        <PolymorphModal />
+
+        {/* Full-Screen 5e.tools / Charactermancer / Vault / Blocklist / DM Tools Modal */}
+        <MainModalShell />
+
+        {/* Built-in Animated Virtual Dice Overlay */}
+        <VirtualDiceOverlay />
+      </main>
+    </div>
+  );
+};

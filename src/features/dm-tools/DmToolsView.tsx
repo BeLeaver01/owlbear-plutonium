@@ -1,0 +1,131 @@
+import React, { useState } from 'react';
+import { Dices, Coins, BookOpen, Eye, EyeOff, Trash2, Ruler, Plus } from 'lucide-react';
+import { SRD_TABLES } from '../../data/srd';
+import { deduplicateEntities } from '../../data/db';
+import { useAppStore } from '../../store/useAppStore';
+import { RichTagText } from '../../components/RichTagText';
+
+export const DmToolsView: React.FC = () => {
+  const settings = useAppStore((s) => s.settings);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const journals = useAppStore((s) => s.journals);
+  const saveJournalEntry = useAppStore((s) => s.saveJournalEntry);
+  const rollAvrae = useAppStore((s) => s.rollAvrae);
+
+  const [lootResult, setLootResult] = useState<string | null>(null);
+  const [dedupResult, setDedupResult] = useState<string | null>(null);
+  const [newTitle, setNewTitle] = useState('');
+  const [newBody, setNewBody] = useState('พบ {@creature Mimic} เฝ้า {@item Bag of Holding} — ระวัง {@dc 15} DEX Save!');
+
+  const rollTable = (tableId: string) => {
+    const tbl = SRD_TABLES.find((t) => t.id === tableId);
+    if (!tbl) return;
+    const r = rollAvrae(`!r ${tbl.dice}`);
+    const val = r?.total ?? 1;
+    const row = tbl.rows.find((rw) => val >= rw.min && val <= rw.max) || tbl.rows[0];
+    setLootResult(`[${tbl.name}] ทอยได้ ${val} → ${row.result}`);
+  };
+
+  return (
+    <div className="space-y-4 overflow-y-auto h-full text-xs pr-1">
+      {/* Quick Toggles */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 p-3 cursor-pointer">
+          <div className="flex items-center gap-2 font-bold">
+            <Ruler className="h-4 w-4 text-sky-400" /> Metric Converter (m/kg)
+          </div>
+          <input type="checkbox" checked={settings.metricMode} onChange={(e) => updateSettings({ metricMode: e.target.checked })} />
+        </label>
+        <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 p-3 cursor-pointer">
+          <div className="flex items-center gap-2 font-bold">
+            {settings.streamerMode ? <EyeOff className="h-4 w-4 text-amber-400" /> : <Eye className="h-4 w-4 text-slate-400" />} Streamer Mode
+          </div>
+          <input type="checkbox" checked={settings.streamerMode} onChange={(e) => updateSettings({ streamerMode: e.target.checked })} />
+        </label>
+        <button
+          onClick={async () => {
+            const removed = await deduplicateEntities();
+            setDedupResult(`ล้างข้อมูลซ้ำเรียบร้อยแล้ว (${removed} รายการ)`);
+          }}
+          className="flex items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3 font-bold hover:bg-slate-800 cursor-pointer"
+        >
+          <Trash2 className="h-4 w-4 text-rose-400" /> Collection Deduplicator
+        </button>
+      </div>
+
+      {dedupResult && <div className="rounded-lg bg-emerald-500/15 px-3 py-1.5 text-emerald-200 font-semibold">{dedupResult}</div>}
+
+      {/* Loot Generator & Rollable Tables */}
+      <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-2.5">
+        <div className="flex items-center gap-1.5 font-bold text-sm text-amber-300">
+          <Coins className="h-4 w-4" /> Loot Generator &amp; Rollable Tables
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {SRD_TABLES.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => rollTable(t.id)}
+              className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 font-semibold hover:bg-slate-700 cursor-pointer"
+            >
+              <Dices className="h-3.5 w-3.5 text-amber-300" /> {t.name}
+            </button>
+          ))}
+        </div>
+        {lootResult && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-amber-100">
+            <RichTagText text={lootResult} />
+          </div>
+        )}
+      </div>
+
+      {/* Journals with Clickable 5e.tools Tags */}
+      <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-3">
+        <div className="flex items-center gap-1.5 font-bold text-sm text-indigo-300">
+          <BookOpen className="h-4 w-4" /> Journal / Handouts (รองรับแท็ก @creature, @spell, @item, @dc, @damage)
+        </div>
+        <div className="space-y-1.5">
+          <input
+            value={newTitle}
+            onChange={(e) => setNewTitle(e.target.value)}
+            placeholder="ชื่อบันทึก / Handout ใหม่..."
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5"
+          />
+          <textarea
+            value={newBody}
+            onChange={(e) => setNewBody(e.target.value)}
+            rows={2}
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5"
+          />
+          <button
+            onClick={async () => {
+              if (!newTitle.trim()) return;
+              await saveJournalEntry({
+                id: `jrn-${Date.now()}`,
+                title: newTitle.trim(),
+                category: 'handout',
+                content: newBody,
+                sharedWithPlayers: true,
+                updatedAt: Date.now(),
+              });
+              setNewTitle('');
+            }}
+            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 font-bold text-white cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" /> บันทึก Journal
+          </button>
+        </div>
+
+        <div className="space-y-2">
+          {journals.map((j) => (
+            <div key={j.id} className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 space-y-1">
+              <div className="font-bold text-white">{j.title}</div>
+              <div className="text-[11px] text-slate-300 whitespace-pre-line leading-relaxed">
+                <RichTagText text={j.content} />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};

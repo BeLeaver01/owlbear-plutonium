@@ -1,0 +1,426 @@
+import React, { useMemo, useState } from 'react';
+import { Check, ChevronLeft, ChevronRight, Save, Sparkles, AlertCircle, UserPlus } from 'lucide-react';
+import {
+  SRD_BACKGROUNDS,
+  SRD_CLASSES,
+  SRD_FEATS,
+  SRD_ITEMS,
+  SRD_RACES,
+  SRD_SPELLS,
+} from '../../data/srd';
+import {
+  buildCharacterFromWizard,
+  calculatePointBuySpent,
+  STANDARD_ARRAY,
+} from '../../rules/characterBuilders';
+import { abilityMod, formatSigned, ABILITY_LABELS } from '../../rules/actorMath';
+import { evaluateSpellsForActor } from '../../rules/spellClassRules';
+import { evaluateFeatPrerequisites } from '../../rules/featPrereqRules';
+import { useAppStore } from '../../store/useAppStore';
+import type { AbilityKey, AbilityScores } from '../../types/dnd';
+
+const STEPS = [
+  '1. Class',
+  '2. Race',
+  '3. Abilities',
+  '4. Background',
+  '5. Gear / Shop',
+  '6. Spells',
+  '7. Feats & Save',
+];
+
+export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone }) => {
+  const settings = useAppStore((s) => s.settings);
+  const saveActorToVault = useAppStore((s) => s.saveActorToVault);
+  const spawnVaultCharacter = useAppStore((s) => s.spawnVaultCharacter);
+  const perspective = useAppStore((s) => s.perspective);
+
+  const [step, setStep] = useState(0);
+  const [name, setName] = useState('Theren');
+  const [level, setLevel] = useState(3);
+  const [classId, setClassId] = useState(SRD_CLASSES[11].id); // Wizard default
+  const [subclassName, setSubclassName] = useState(SRD_CLASSES[11].subclasses[0].name);
+  const [raceId, setRaceId] = useState(SRD_RACES[1].id); // Elf
+  const [bgId, setBgId] = useState(SRD_BACKGROUNDS[3].id); // Sage
+  const [abilityMode, setAbilityMode] = useState<'point_buy' | 'standard' | 'roll'>('point_buy');
+  const [abilities, setAbilities] = useState<AbilityScores>({ str: 8, dex: 14, con: 14, int: 15, wis: 12, cha: 10 });
+  const [selectedItemIds, setSelectedItemIds] = useState<string[]>(['item-quarterstaff', 'item-potion-healing']);
+  const [selectedSpellIds, setSelectedSpellIds] = useState<string[]>(['sp-fire-bolt', 'sp-shield', 'sp-magic-missile']);
+  const [selectedFeatIds, setSelectedFeatIds] = useState<string[]>(['feat-tough-2024']);
+  const [spawnImmediately, setSpawnImmediately] = useState(true);
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+
+  const classDef = SRD_CLASSES.find((c) => c.id === classId) || SRD_CLASSES[0];
+  const raceDef = SRD_RACES.find((r) => r.id === raceId) || SRD_RACES[0];
+  const bgDef = SRD_BACKGROUNDS.find((b) => b.id === bgId) || SRD_BACKGROUNDS[0];
+  const pointBuySpent = calculatePointBuySpent(abilities);
+
+  const previewActor = useMemo(
+    () =>
+      buildCharacterFromWizard({
+        name,
+        level,
+        classDef,
+        subclassName,
+        raceDef,
+        bgDef,
+        abilities,
+        selectedSpellDefs: [],
+        selectedFeatDefs: [],
+        selectedItemDefs: SRD_ITEMS.filter((i) => selectedItemIds.includes(i.id)),
+        startingGoldGp: bgDef.startingGoldGp,
+        edition: settings.ruleset === '2014' ? '2014' : '2024',
+      }),
+    [name, level, classDef, subclassName, raceDef, bgDef, abilities, selectedItemIds, settings.ruleset]
+  );
+
+  const spellResults = useMemo(
+    () =>
+      evaluateSpellsForActor(previewActor, SRD_SPELLS, {
+        ruleset: settings.ruleset,
+        blocklist: settings.blocklist,
+        enforceLevel: true,
+      }),
+    [previewActor, settings.ruleset, settings.blocklist]
+  );
+
+  const roll4d6kh3 = () => {
+    const rollOne = () => {
+      const dice = Array.from({ length: 4 }, () => Math.floor(Math.random() * 6) + 1).sort((a, b) => b - a);
+      return dice[0] + dice[1] + dice[2];
+    };
+    setAbilities({ str: rollOne(), dex: rollOne(), con: rollOne(), int: rollOne(), wis: rollOne(), cha: rollOne() });
+  };
+
+  const handleFinalize = async () => {
+    const finalActor = buildCharacterFromWizard({
+      name,
+      level,
+      classDef,
+      subclassName,
+      raceDef,
+      bgDef,
+      abilities,
+      selectedSpellDefs: SRD_SPELLS.filter((s) => selectedSpellIds.includes(s.id)),
+      selectedFeatDefs: SRD_FEATS.filter((f) => selectedFeatIds.includes(f.id)),
+      selectedItemDefs: SRD_ITEMS.filter((i) => selectedItemIds.includes(i.id)),
+      startingGoldGp: bgDef.startingGoldGp + 50,
+      ownerPlayerId: perspective === 'GM' ? 'player-aldric' : perspective,
+      edition: settings.ruleset === '2014' ? '2014' : '2024',
+    });
+
+    await saveActorToVault(finalActor);
+    if (spawnImmediately) {
+      spawnVaultCharacter({
+        id: `vault-${finalActor.id}`,
+        name: finalActor.name,
+        subtitle: `${raceDef.name} ${classDef.className} ${level}`,
+        level,
+        classSummary: `${classDef.className} ${level}`,
+        race: raceDef.name,
+        ownerPlayerId: finalActor.ownerPlayerId,
+        edition: finalActor.edition,
+        sheet: finalActor,
+        updatedAt: Date.now(),
+      });
+    }
+    setSavedMsg(`สร้างและบันทึก ${finalActor.name} ลง Character Vault${spawnImmediately ? ' พร้อมเสกลงแมพ' : ''} เรียบร้อย!`);
+    setTimeout(() => onDone?.(), 1000);
+  };
+
+  return (
+    <div className="flex flex-col h-full gap-3 text-xs">
+      {/* Step bar */}
+      <div className="flex gap-1 overflow-x-auto whitespace-nowrap pb-2 border-b border-slate-800">
+        {STEPS.map((label, idx) => (
+          <button
+            key={label}
+            onClick={() => setStep(idx)}
+            className={`rounded-lg px-2.5 py-1.5 font-semibold cursor-pointer ${
+              step === idx ? 'bg-sky-600 text-white' : 'bg-slate-800/80 text-slate-400 hover:text-white'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {savedMsg && (
+        <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 p-3 font-bold text-emerald-200">
+          ✅ {savedMsg}
+        </div>
+      )}
+
+      <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+        {step === 0 && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <label className="space-y-1 sm:col-span-2">
+                <span className="text-slate-400 font-semibold">ชื่อตัวละคร</span>
+                <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-bold" />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400 font-semibold">Level (1–20)</span>
+                <input type="number" min={1} max={20} value={level} onChange={(e) => setLevel(Math.max(1, Math.min(20, Number(e.target.value) || 1)))} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-bold font-mono" />
+              </label>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {SRD_CLASSES.map((c) => (
+                <button
+                  key={c.id}
+                  onClick={() => {
+                    setClassId(c.id);
+                    setSubclassName(c.subclasses[0]?.name || '');
+                  }}
+                  className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
+                    classId === c.id ? 'border-sky-400 bg-sky-500/15' : 'border-slate-800 bg-slate-950 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="font-bold text-slate-100">{c.className}</div>
+                  <div className="text-[10px] text-slate-400">Hit Die d{c.hitDie} • {c.spellcastingType}</div>
+                </button>
+              ))}
+            </div>
+            <label className="block space-y-1">
+              <span className="text-slate-400 font-semibold">Subclass</span>
+              <select
+                value={subclassName}
+                onChange={(e) => setSubclassName(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
+              >
+                {classDef.subclasses.map((sc) => (
+                  <option key={sc.name} value={sc.name}>{sc.name} — {sc.description}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
+
+        {step === 1 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {SRD_RACES.map((r) => (
+              <button
+                key={r.id}
+                onClick={() => setRaceId(r.id)}
+                className={`rounded-xl border p-3 text-left cursor-pointer ${
+                  raceId === r.id ? 'border-sky-400 bg-sky-500/15' : 'border-slate-800 bg-slate-950'
+                }`}
+              >
+                <div className="font-bold text-slate-100">{r.name} <span className="text-[10px] font-normal text-slate-400">({r.source} • Speed {r.speed}ft)</span></div>
+                <div className="mt-1 text-[11px] text-slate-400">{r.traits.join(' • ')}</div>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {step === 2 && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {[
+                { id: 'point_buy', label: 'Point Buy (27)' },
+                { id: 'standard', label: 'Standard Array' },
+                { id: 'roll', label: 'Roll 4d6kh3' },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  onClick={() => {
+                    setAbilityMode(m.id as typeof abilityMode);
+                    if (m.id === 'standard') {
+                      setAbilities({ str: STANDARD_ARRAY[5], dex: STANDARD_ARRAY[1], con: STANDARD_ARRAY[2], int: STANDARD_ARRAY[0], wis: STANDARD_ARRAY[3], cha: STANDARD_ARRAY[4] });
+                    } else if (m.id === 'roll') {
+                      roll4d6kh3();
+                    }
+                  }}
+                  className={`rounded-lg px-3 py-1.5 font-bold cursor-pointer ${abilityMode === m.id ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300'}`}
+                >
+                  {m.label}
+                </button>
+              ))}
+              {abilityMode === 'point_buy' && (
+                <span className={`font-mono font-bold ${pointBuySpent > 27 ? 'text-rose-400' : 'text-emerald-300'}`}>
+                  ใช้แต้ม {pointBuySpent} / 27
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {(['str', 'dex', 'con', 'int', 'wis', 'cha'] as AbilityKey[]).map((ab) => (
+                <div key={ab} className="rounded-xl border border-slate-800 bg-slate-950 p-3 flex items-center justify-between">
+                  <div>
+                    <div className="font-bold text-slate-300">{ABILITY_LABELS[ab]}</div>
+                    <div className="text-[11px] text-sky-300 font-mono">Mod {formatSigned(abilityMod(abilities[ab]))}</div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button onClick={() => setAbilities({ ...abilities, [ab]: Math.max(3, abilities[ab] - 1) })} className="h-7 w-7 rounded bg-slate-800 font-bold cursor-pointer">-</button>
+                    <span className="w-7 text-center font-mono text-sm font-black">{abilities[ab]}</span>
+                    <button onClick={() => setAbilities({ ...abilities, [ab]: Math.min(20, abilities[ab] + 1) })} className="h-7 w-7 rounded bg-slate-800 font-bold cursor-pointer">+</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {SRD_BACKGROUNDS.map((b) => (
+              <button
+                key={b.id}
+                onClick={() => setBgId(b.id)}
+                className={`rounded-xl border p-3 text-left cursor-pointer ${
+                  bgId === b.id ? 'border-sky-400 bg-sky-500/15' : 'border-slate-800 bg-slate-950'
+                }`}
+              >
+                <div className="font-bold text-slate-100">{b.name} <span className="text-[10px] text-amber-300">{b.startingGoldGp} gp</span></div>
+                <div className="text-[11px] text-slate-400 mt-1">Skills: {b.skills.join(', ')}</div>
+                {b.originFeat && <div className="text-[10px] text-emerald-300 mt-0.5">Origin Feat: {b.originFeat}</div>}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {step === 4 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {SRD_ITEMS.slice(0, 18).map((item) => {
+              const checked = selectedItemIds.includes(item.id);
+              return (
+                <label key={item.id} className={`flex items-center justify-between gap-2 rounded-lg border p-2 cursor-pointer ${checked ? 'border-emerald-500 bg-emerald-500/10' : 'border-slate-800 bg-slate-950'}`}>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedItemIds((ids) =>
+                          ids.includes(item.id) ? ids.filter((x) => x !== item.id) : [...ids, item.id]
+                        )
+                      }
+                    />
+                    <span className="truncate font-semibold">{item.name}</span>
+                  </div>
+                  <span className="font-mono text-[10px] text-amber-300 shrink-0">{item.costGp} gp</span>
+                </label>
+              );
+            })}
+          </div>
+        )}
+
+        {step === 5 && (
+          <div className="space-y-2">
+            <div className="text-slate-300 flex items-center gap-1.5">
+              <Sparkles className="h-4 w-4 text-indigo-400" />
+              <span>กรองคาถาตามคลาส <strong>{classDef.className}</strong> (Lv {level}) อัตโนมัติ</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {spellResults.map(({ spell, eligible, reason }) => {
+                const checked = selectedSpellIds.includes(spell.id);
+                return (
+                  <label
+                    key={spell.id}
+                    className={`flex items-start justify-between gap-2 rounded-lg border p-2 ${
+                      !eligible ? 'opacity-50 border-slate-800 bg-slate-950/50 cursor-not-allowed' : checked ? 'border-indigo-400 bg-indigo-500/15 cursor-pointer' : 'border-slate-800 bg-slate-950 cursor-pointer'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        disabled={!eligible}
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedSpellIds((ids) =>
+                            ids.includes(spell.id) ? ids.filter((x) => x !== spell.id) : [...ids, spell.id]
+                          )
+                        }
+                      />
+                      <div className="min-w-0">
+                        <div className="font-bold truncate">{spell.name} (Lv{spell.level})</div>
+                        <div className="text-[10px] text-slate-400 truncate">
+                          {eligible ? `✓ ใช้ได้ (${spell.classes.join(', ')})` : reason}
+                        </div>
+                      </div>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {step === 6 && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {SRD_FEATS.map((feat) => {
+                const res = evaluateFeatPrerequisites(previewActor, feat);
+                const checked = selectedFeatIds.includes(feat.id);
+                return (
+                  <label
+                    key={feat.id}
+                    className={`flex items-start gap-2 rounded-lg border p-2 ${
+                      !res.eligible ? 'opacity-55 border-slate-800 bg-slate-950/50 cursor-not-allowed' : checked ? 'border-amber-400 bg-amber-500/15 cursor-pointer' : 'border-slate-800 bg-slate-950 cursor-pointer'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={!res.eligible}
+                      checked={checked}
+                      onChange={() =>
+                        setSelectedFeatIds((ids) =>
+                          ids.includes(feat.id) ? ids.filter((x) => x !== feat.id) : [...ids, feat.id]
+                        )
+                      }
+                    />
+                    <div className="min-w-0">
+                      <div className="font-bold">{feat.name} <span className="text-[10px] font-normal text-slate-400">{feat.featCategory}</span></div>
+                      {!res.eligible ? (
+                        <div className="text-[10px] text-rose-300 flex items-center gap-1">
+                          <AlertCircle className="h-3 w-3 shrink-0" /> {res.unmetReasons.join(', ')}
+                        </div>
+                      ) : (
+                        <div className="text-[10px] text-emerald-300">✓ ผ่าน Prerequisite</div>
+                      )}
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-3 flex items-center justify-between">
+              <div>
+                <div className="font-black text-sm text-white">{name} — {raceDef.name} {classDef.className} Lv {level}</div>
+                <div className="text-[11px] text-slate-300">Max HP ~{previewActor.maxHp} • AC {previewActor.ac} • Spells {selectedSpellIds.length} • Feats {selectedFeatIds.length}</div>
+              </div>
+              <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+                <input type="checkbox" checked={spawnImmediately} onChange={(e) => setSpawnImmediately(e.target.checked)} />
+                เสกลงแมพทันที
+              </label>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Footer Nav */}
+      <div className="flex items-center justify-between border-t border-slate-800 pt-2.5">
+        <button
+          disabled={step === 0}
+          onClick={() => setStep((s) => Math.max(0, s - 1))}
+          className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-3 py-1.5 font-semibold disabled:opacity-40 cursor-pointer"
+        >
+          <ChevronLeft className="h-4 w-4" /> ย้อนกลับ
+        </button>
+        {step < STEPS.length - 1 ? (
+          <button
+            onClick={() => setStep((s) => Math.min(STEPS.length - 1, s + 1))}
+            className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-4 py-1.5 font-bold text-white hover:bg-sky-500 cursor-pointer"
+          >
+            ถัดไป <ChevronRight className="h-4 w-4" />
+          </button>
+        ) : (
+          <button
+            onClick={handleFinalize}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 font-bold text-white hover:bg-emerald-500 cursor-pointer"
+          >
+            <Save className="h-4 w-4" /> Finalize &amp; บันทึกตัวละคร
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};

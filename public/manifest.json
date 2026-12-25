@@ -1,0 +1,17 @@
+{
+  "name": "Plutonium OBR",
+  "version": "1.0.0",
+  "manifest_version": 1,
+  "author": "Plutonium OBR Community",
+  "homepage_url": "https://www.owlbear.rodeo",
+  "description": "D&D 5e (2014) & 5.5e (2024) extension for Owlbear Rodeo 2.0: 5e.tools compendium, Charactermancer, Character Vault, Token HP/AC/Conditions, Avrae Virtual Dice, Pause/Freeze, and Combat Automation.",
+  "icon": "/icon.svg",
+  "background_url": "/#/background",
+  "action": {
+    "title": "Plutonium OBR",
+    "icon": "/icon.svg",
+    "popover": "/#/popover",
+    "height": 680,
+    "width": 440
+  }
+}
