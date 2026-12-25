@@ -1,0 +1,463 @@
+import React, { useState } from 'react';
+import {
+  BookOpen,
+  Download,
+  Upload,
+  Trash2,
+  FolderUp,
+  Globe,
+  CheckCircle2,
+  Share2,
+  Sparkles,
+  RefreshCw,
+} from 'lucide-react';
+import { OPEN5E_CATALOG, installOpen5eBook } from '../../data/open5eLoader';
+import {
+  download5eToolsMirrorBooks,
+  exportCampaignBookPack,
+  importCampaignBookPack,
+  importLocal5eToolsFiles,
+  scan5eToolsMirror,
+  type ScannedMirror,
+} from '../../data/multiBookLoader';
+import { toggleBookEnabled, uninstallBookBySource } from '../../data/db';
+import { useInstalledBooks } from '../../data/compendiumHooks';
+import { useAppStore } from '../../store/useAppStore';
+
+export const BookShelfView: React.FC = () => {
+  const { books } = useInstalledBooks();
+  const settings = useAppStore((s) => s.settings);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const bumpEntitiesVersion = useAppStore((s) => s.bumpEntitiesVersion);
+  const perspective = useAppStore((s) => s.perspective);
+
+  const [bookSearch, setBookSearch] = useState('');
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [progressMsg, setProgressMsg] = useState<string | null>(null);
+  const [progressPct, setProgressPct] = useState<number>(0);
+
+  const [mirrorUrl, setMirrorUrl] = useState(settings.mirrorUrl || '');
+  const [scanned, setScanned] = useState<ScannedMirror | null>(null);
+  const [selectedMirrorSources, setSelectedMirrorSources] = useState<string[]>([]);
+  const [dragging, setDragging] = useState(false);
+
+  const isGm = perspective === 'GM';
+
+  const handleInstallOpen5e = async (slug: string) => {
+    setBusyKey(slug);
+    setProgressPct(5);
+    setProgressMsg(`กำลังเตรียมติดตั้ง ${slug}...`);
+    const res = await installOpen5eBook(slug, (msg, pct) => {
+      setProgressMsg(msg);
+      if (typeof pct === 'number') setProgressPct(pct);
+    });
+    setBusyKey(null);
+    if (res.error) {
+      setProgressMsg(`❌ ${res.error}`);
+    } else {
+      bumpEntitiesVersion();
+      setProgressPct(100);
+      setProgressMsg(`✅ ติดตั้ง "${res.book.title}" สำเร็จ (${res.book.totalCount} รายการ)`);
+    }
+  };
+
+  const handleUninstall = async (sourceCode: string, bookId: string, title: string) => {
+    const removed = await uninstallBookBySource(sourceCode, bookId);
+    bumpEntitiesVersion();
+    setProgressMsg(`🗑️ ลบ "${title}" ออกแล้ว (${removed} รายการ)`);
+  };
+
+  const handleToggleEnabled = async (bookId: string, next: boolean) => {
+    await toggleBookEnabled(bookId, next);
+    bumpEntitiesVersion();
+  };
+
+  const handleScanMirror = async () => {
+    if (!mirrorUrl.trim()) return;
+    setBusyKey('mirror-scan');
+    setProgressMsg('กำลังสแกน index.json จาก 5e.tools Mirror...');
+    const res = await scan5eToolsMirror(mirrorUrl);
+    setBusyKey(null);
+    if (res.sources.length === 0) {
+      setProgressMsg('⚠️ ไม่พบ index.json หรือติด CORS — ใช้การลากไฟล์ .zip / โฟลเดอร์ /data ด้านล่างแทนได้เลย!');
+      return;
+    }
+    setScanned(res);
+    setSelectedMirrorSources(res.sources.filter((s) => ['PHB', 'XPHB', 'MM', 'XMM', 'XGE', 'TCE', 'DMG', 'XDMG', 'MPMM', 'FTD'].includes(s)).slice(0, 6));
+    setProgressMsg(`✅ พบ ${res.sources.length} เล่มบน Mirror — ติ๊กเลือกเล่มที่ต้องการแล้วกดโหลดได้เลย`);
+  };
+
+  const handleInstallMirror = async () => {
+    if (!scanned || selectedMirrorSources.length === 0) return;
+    setBusyKey('mirror-install');
+    setProgressPct(5);
+    const res = await download5eToolsMirrorBooks(scanned, selectedMirrorSources, (msg, pct) => {
+      setProgressMsg(msg);
+      if (typeof pct === 'number') setProgressPct(pct);
+    });
+    setBusyKey(null);
+    if (res.error) {
+      setProgressMsg(`❌ ${res.error}`);
+    } else {
+      updateSettings({ mirrorUrl: scanned.baseUrl });
+      bumpEntitiesVersion();
+      setProgressPct(100);
+      setProgressMsg(`✅ นำเข้าจาก Mirror สำเร็จ ${res.totalCount} รายการ (${res.books.length} เล่ม)`);
+    }
+  };
+
+  const handleLocalFiles = async (fileList: FileList | File[]) => {
+    const arr = Array.from(fileList);
+    if (arr.length === 0) return;
+    setBusyKey('local');
+    setProgressPct(10);
+    setProgressMsg(`กำลังนำเข้า ${arr.length} ไฟล์...`);
+    const res = await importLocal5eToolsFiles(arr, (msg, pct) => {
+      setProgressMsg(msg);
+      if (typeof pct === 'number') setProgressPct(pct);
+    });
+    setBusyKey(null);
+    if (res.error) {
+      setProgressMsg(`❌ ${res.error}`);
+    } else {
+      bumpEntitiesVersion();
+      setProgressPct(100);
+      setProgressMsg(`✅ นำเข้า 5e.tools Local สำเร็จ ${res.totalCount} รายการ จาก ${res.books.length} เล่ม!`);
+    }
+  };
+
+  const handleExportPack = async () => {
+    setBusyKey('export');
+    const json = await exportCampaignBookPack();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `plutonium-campaign-pack-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setBusyKey(null);
+    setProgressMsg('✅ ส่งออก Campaign Book Pack (.json) เรียบร้อยแล้ว');
+  };
+
+  const handleImportPack = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      setBusyKey('import-pack');
+      const res = await importCampaignBookPack(await file.text());
+      bumpEntitiesVersion();
+      setProgressMsg(`✅ นำเข้า Campaign Book Pack สำเร็จ ${res.totalCount} รายการ (${res.books.length} เล่ม)`);
+    } catch (err) {
+      setProgressMsg(`❌ ${err instanceof Error ? err.message : 'ไฟล์ Campaign Pack ไม่ถูกต้อง'}`);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSyncToRoom = () => {
+    const open5eSlugs = books.filter((b) => b.origin === 'open5e' && b.enabled && b.slug).map((b) => b.slug!);
+    const bookCodes = books.filter((b) => b.enabled).map((b) => b.sourceCode);
+    updateSettings({
+      syncedBooks: {
+        mirrorUrl: mirrorUrl.trim() || undefined,
+        open5eSlugs,
+        bookCodes,
+      },
+    });
+    setProgressMsg(`✅ ซิงก์รายชื่อหนังสือ ${bookCodes.length} เล่มลง Room Metadata แล้ว (ผู้เล่นเห็นแถบแจ้งโหลดทันที)`);
+  };
+
+  const filteredCatalog = OPEN5E_CATALOG.filter(
+    (b) =>
+      b.title.toLowerCase().includes(bookSearch.toLowerCase()) ||
+      b.subtitle.toLowerCase().includes(bookSearch.toLowerCase()) ||
+      b.sourceCode.toLowerCase().includes(bookSearch.toLowerCase())
+  );
+
+  const installedBySlug = new Map(books.filter((b) => b.slug).map((b) => [b.slug!, b]));
+  const totalEntities = books.reduce((s, b) => s + (b.enabled ? b.totalCount : 0), 0);
+
+  return (
+    <div className="flex flex-col h-full gap-3 text-xs">
+      {/* Status & Progress Bar */}
+      {(progressMsg || busyKey) && (
+        <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-2 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 font-semibold text-sky-100">
+            <span className="truncate">{progressMsg || 'กำลังดำเนินการ...'}</span>
+            {busyKey && <RefreshCw className="h-3.5 w-3.5 animate-spin text-sky-400 shrink-0" />}
+          </div>
+          {busyKey && (
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-900">
+              <div className="h-full bg-sky-400 transition-all duration-300" style={{ width: `${Math.max(8, progressPct)}%` }} />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Main 2-Column Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 flex-1 min-h-0">
+        {/* Left: Open Content Book Shelf (17 Books) */}
+        <div className="flex flex-col min-h-0 rounded-xl border border-slate-800 bg-slate-950/80 p-3 gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="font-bold text-sm text-white flex items-center gap-1.5">
+                <BookOpen className="h-4 w-4 text-sky-400" /> Open Content Book Shelf (17 เล่ม)
+              </h3>
+              <p className="text-[10px] text-slate-400">ติดตั้งใน 1 คลิกผ่าน Open5e API (CORS เปิดฟรี เก็บแคช IndexedDB)</p>
+            </div>
+            <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+              {totalEntities} รายการพร้อมใช้
+            </span>
+          </div>
+
+          <input
+            value={bookSearch}
+            onChange={(e) => setBookSearch(e.target.value)}
+            placeholder="ค้นหาเล่มหนังสือ (เช่น SRD, Tome of Beasts, Deep Magic)..."
+            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs focus:border-sky-500 focus:outline-none"
+          />
+
+          <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
+            {filteredCatalog.map((def) => {
+              const inst = installedBySlug.get(def.slug);
+              const isBusy = busyKey === def.slug;
+              return (
+                <div
+                  key={def.slug}
+                  className={`rounded-lg border p-2.5 flex items-center justify-between gap-2 transition ${
+                    inst ? 'border-emerald-500/40 bg-emerald-950/20' : 'border-slate-800 bg-slate-900/70'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-100 flex items-center gap-1.5 flex-wrap">
+                      <span className="truncate">{def.title}</span>
+                      <span className="rounded bg-slate-800 px-1 text-[9px] font-mono text-slate-400">{def.license}</span>
+                    </div>
+                    <div className="text-[10px] text-slate-400 truncate mt-0.5">{def.subtitle}</div>
+                    {inst && (
+                      <div className="mt-1 flex flex-wrap gap-1 text-[9px] font-mono text-emerald-300">
+                        {Object.entries(inst.counts).map(([cat, cnt]) => (
+                          <span key={cat} className="rounded bg-emerald-500/15 px-1.5 py-0.5">
+                            {cat}: {cnt}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {inst ? (
+                      <>
+                        <label className="flex items-center gap-1 text-[10px] text-emerald-300 cursor-pointer mr-1" title="เปิด/ปิดการใช้งานเล่มนี้">
+                          <input
+                            type="checkbox"
+                            checked={inst.enabled}
+                            onChange={(e) => handleToggleEnabled(inst.id, e.target.checked)}
+                          />
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                        </label>
+                        <button
+                          onClick={() => handleUninstall(inst.sourceCode, inst.id, inst.title)}
+                          className="rounded-lg bg-slate-800 p-1.5 text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+                          title="ถอนการติดตั้ง (ลบออกจาก IndexedDB)"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        disabled={Boolean(busyKey)}
+                        onClick={() => handleInstallOpen5e(def.slug)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1.5 font-bold text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        {isBusy ? 'กำลังโหลด...' : 'Install'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Right: 5e.tools Multi-Book Loader + Installed Books + Campaign Pack */}
+        <div className="flex flex-col min-h-0 gap-3 overflow-y-auto pr-1">
+          {/* 5e.tools Mirror + Zero-CORS Dropzone */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2.5">
+            <div className="font-bold text-sm text-purple-300 flex items-center gap-1.5">
+              <Globe className="h-4 w-4" /> 5e.tools Full Multi-Book Loader
+            </div>
+            <div className="flex gap-1.5">
+              <input
+                value={mirrorUrl}
+                onChange={(e) => setMirrorUrl(e.target.value)}
+                placeholder="https://your-5etools-mirror.example"
+                className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs"
+              />
+              <button
+                disabled={Boolean(busyKey)}
+                onClick={handleScanMirror}
+                className="rounded-lg bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-500 cursor-pointer disabled:opacity-50"
+              >
+                Scan Books
+              </button>
+            </div>
+
+            {scanned && (
+              <div className="rounded-lg border border-indigo-500/30 bg-indigo-950/20 p-2 space-y-2">
+                <div className="flex items-center justify-between text-[10px] text-indigo-200">
+                  <span>เลือกเล่มจาก Mirror ({selectedMirrorSources.length}/{scanned.sources.length})</span>
+                  <button
+                    onClick={handleInstallMirror}
+                    disabled={Boolean(busyKey) || selectedMirrorSources.length === 0}
+                    className="rounded bg-emerald-600 px-2 py-0.5 font-bold text-white cursor-pointer disabled:opacity-50"
+                  >
+                    Install Selected
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
+                  {scanned.sources.map((src) => {
+                    const checked = selectedMirrorSources.includes(src);
+                    return (
+                      <label
+                        key={src}
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] cursor-pointer border ${
+                          checked ? 'border-indigo-400 bg-indigo-500/30 text-white' : 'border-slate-700 bg-slate-900 text-slate-400'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="hidden"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedMirrorSources((prev) =>
+                              prev.includes(src) ? prev.filter((x) => x !== src) : [...prev, src]
+                            )
+                          }
+                        />
+                        {src}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Zero-CORS Local Dropzone (.zip / .json / /data folder) */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                if (e.dataTransfer.files?.length) handleLocalFiles(e.dataTransfer.files);
+              }}
+              className={`rounded-xl border-2 border-dashed p-3.5 text-center transition ${
+                dragging
+                  ? 'border-purple-400 bg-purple-500/20'
+                  : 'border-purple-500/50 bg-purple-950/15'
+              }`}
+            >
+              <FolderUp className="mx-auto h-6 w-6 text-purple-300" />
+              <div className="mt-1 font-bold text-purple-200">
+                ลากไฟล์ 5e.tools <code className="text-white">.zip</code> / <code className="text-white">.json</code> วางที่นี่ (Zero CORS!)
+              </div>
+              <div className="mt-0.5 text-[10px] text-slate-400">
+                รองรับ _copy, Multiattack, Save DC, AoE, Recharge, spells/sources.json, Feats &amp; Optional Features
+              </div>
+              <div className="mt-2.5 flex flex-wrap justify-center gap-2">
+                <label className="inline-flex items-center gap-1 rounded-lg bg-purple-600 px-3 py-1.5 font-bold text-white hover:bg-purple-500 cursor-pointer">
+                  <Upload className="h-3.5 w-3.5" /> เลือกไฟล์ .zip / .json
+                  <input
+                    type="file"
+                    accept=".zip,.json"
+                    multiple
+                    onChange={(e) => e.target.files && handleLocalFiles(e.target.files)}
+                    className="hidden"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1 rounded-lg border border-purple-400/50 bg-slate-900 px-3 py-1.5 font-bold text-purple-200 hover:bg-slate-800 cursor-pointer">
+                  <FolderUp className="h-3.5 w-3.5" /> เลือกโฟลเดอร์ /data
+                  <input
+                    type="file"
+                    multiple
+                    webkitdirectory=""
+                    onChange={(e) => e.target.files && handleLocalFiles(e.target.files)}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* Installed Books List (Local / Mirror / Homebrew / Starter) */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">
+            <div className="font-bold text-slate-200 flex items-center gap-1.5">
+              <Sparkles className="h-4 w-4 text-amber-400" /> เล่มที่ติดตั้งไว้ในเครื่องนี้ ({books.length})
+            </div>
+            <div className="max-h-36 overflow-y-auto space-y-1">
+              {books.map((b) => (
+                <div key={b.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-900 px-2.5 py-1.5">
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-100 truncate">
+                      {b.title}{' '}
+                      <span className="font-mono text-[9px] text-slate-400">({b.sourceCode} • {b.totalCount})</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={b.enabled}
+                      onChange={(e) => handleToggleEnabled(b.id, e.target.checked)}
+                      title="เปิด/ปิดการใช้งานเล่มนี้"
+                    />
+                    {b.origin !== 'srd' && (
+                      <button
+                        onClick={() => handleUninstall(b.sourceCode, b.id, b.title)}
+                        className="text-rose-400 hover:text-rose-300 cursor-pointer"
+                        title="ลบเล่มนี้"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Campaign Book Pack & Room Sync */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">
+            <div className="font-bold text-slate-200">แชร์หนังสือให้ผู้เล่นในห้อง (Campaign Pack &amp; Sync)</div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                disabled={Boolean(busyKey)}
+                onClick={handleExportPack}
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 font-semibold hover:bg-slate-700 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5 text-sky-300" /> Export Campaign Pack
+              </button>
+              <label className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 font-semibold hover:bg-slate-700 cursor-pointer">
+                <Upload className="h-3.5 w-3.5 text-emerald-300" /> Import Campaign Pack
+                <input type="file" accept=".json" onChange={handleImportPack} className="hidden" />
+              </label>
+              {isGm && (
+                <button
+                  onClick={handleSyncToRoom}
+                  className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1.5 font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
+                >
+                  <Share2 className="h-3.5 w-3.5" /> Sync รายชื่อเล่มให้ผู้เล่น
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

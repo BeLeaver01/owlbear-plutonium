@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Dices, Coins, BookOpen, Eye, EyeOff, Trash2, Ruler, Plus } from 'lucide-react';
-import { SRD_TABLES } from '../../data/srd';
+import { useCompendiumCategory } from '../../data/compendiumHooks';
 import { deduplicateEntities } from '../../data/db';
 import { useAppStore } from '../../store/useAppStore';
 import { RichTagText } from '../../components/RichTagText';
+import type { Table5e } from '../../types/dnd';
 
 export const DmToolsView: React.FC = () => {
   const settings = useAppStore((s) => s.settings);
@@ -11,6 +12,7 @@ export const DmToolsView: React.FC = () => {
   const journals = useAppStore((s) => s.journals);
   const saveJournalEntry = useAppStore((s) => s.saveJournalEntry);
   const rollAvrae = useAppStore((s) => s.rollAvrae);
+  const { items: tables } = useCompendiumCategory<Table5e>('table');
 
   const [lootResult, setLootResult] = useState<string | null>(null);
   const [dedupResult, setDedupResult] = useState<string | null>(null);
@@ -18,7 +20,7 @@ export const DmToolsView: React.FC = () => {
   const [newBody, setNewBody] = useState('พบ {@creature Mimic} เฝ้า {@item Bag of Holding} — ระวัง {@dc 15} DEX Save!');
 
   const rollTable = (tableId: string) => {
-    const tbl = SRD_TABLES.find((t) => t.id === tableId);
+    const tbl = tables.find((t) => t.id === tableId);
     if (!tbl) return;
     const r = rollAvrae(`!r ${tbl.dice}`);
     const val = r?.total ?? 1;
@@ -58,10 +60,10 @@ export const DmToolsView: React.FC = () => {
       {/* Loot Generator & Rollable Tables */}
       <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-2.5">
         <div className="flex items-center gap-1.5 font-bold text-sm text-amber-300">
-          <Coins className="h-4 w-4" /> Loot Generator &amp; Rollable Tables
+          <Coins className="h-4 w-4" /> Loot Generator &amp; Rollable Tables ({tables.length})
         </div>
         <div className="flex flex-wrap gap-1.5">
-          {SRD_TABLES.map((t) => (
+          {tables.slice(0, 40).map((t) => (
             <button
               key={t.id}
               onClick={() => rollTable(t.id)}

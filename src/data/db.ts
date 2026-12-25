@@ -2,7 +2,9 @@ import Dexie, { type Table } from 'dexie';
 import type {
   AnyEntity5e,
   CharacterVaultEntry,
+  EntityCategory,
   HomebrewPack,
+  InstalledBookRecord,
   JournalEntry,
 } from '../types/dnd';
 import { ALL_SRD_ENTITIES } from './srd';
@@ -23,6 +25,7 @@ class PlutoniumDB extends Dexie {
   vault!: Table<CharacterVaultEntry, string>;
   journals!: Table<JournalEntry, string>;
   mirrors!: Table<MirrorMeta, string>;
+  books!: Table<InstalledBookRecord, string>;
 
   constructor() {
     super('PlutoniumOBRDB');
@@ -32,6 +35,14 @@ class PlutoniumDB extends Dexie {
       vault: 'id, name, level, ownerPlayerId, updatedAt',
       journals: 'id, category, sharedWithPlayers, updatedAt',
       mirrors: 'url',
+    });
+    this.version(2).stores({
+      entities: 'id, category, source, edition, name',
+      homebrew: 'id, sourceCode, name',
+      vault: 'id, name, level, ownerPlayerId, updatedAt',
+      journals: 'id, category, sharedWithPlayers, updatedAt',
+      mirrors: 'url',
+      books: 'id, sourceCode, origin, enabled',
     });
   }
 }
@@ -45,6 +56,16 @@ export function toStoredEntity(entity: AnyEntity5e): StoredEntity {
   } as StoredEntity;
 }
 
+export function computeCountsByCategory(
+  entities: Pick<AnyEntity5e, 'category'>[]
+): Partial<Record<EntityCategory, number>> {
+  const counts: Partial<Record<EntityCategory, number>> = {};
+  for (const e of entities) {
+    counts[e.category] = (counts[e.category] || 0) + 1;
+  }
+  return counts;
+}
+
 let seeded = false;
 
 export async function ensureSeeded(): Promise<void> {
@@ -53,6 +74,22 @@ export async function ensureSeeded(): Promise<void> {
     const count = await db.entities.count();
     if (count === 0) {
       await db.entities.bulkPut(ALL_SRD_ENTITIES.map(toStoredEntity));
+    }
+    const bookCount = await db.books.count();
+    if (bookCount === 0) {
+      const starterCounts = computeCountsByCategory(ALL_SRD_ENTITIES);
+      await db.books.put({
+        id: 'book-starter-srd',
+        sourceCode: 'STARTER-SRD',
+        title: 'Plutonium Starter SRD (2014 + 2024)',
+        origin: 'srd',
+        license: 'CC-BY-4.0',
+        edition: '2024',
+        counts: starterCounts,
+        totalCount: ALL_SRD_ENTITIES.length,
+        enabled: true,
+        installedAt: Date.now(),
+      });
     }
     const journalCount = await db.journals.count();
     if (journalCount === 0) {
@@ -68,19 +105,73 @@ export async function ensureSeeded(): Promise<void> {
         },
         {
           id: 'jrn-starter-2',
-          title: 'กฎย่อ Combat Automation & Pause',
+          title: 'กฎย่อ Book Shelf & Combat Automation',
           category: 'handout',
           sharedWithPlayers: true,
           updatedAt: Date.now(),
           content:
-            '• กดปุ่ม 🎯 Target บน Token เพื่อเล็งเป้าก่อนโจมตีหรือร่ายเวท\n• เมื่อ {@creature Dire Wolf} กัดโดน จะเด้ง {@dc 13} STR Save อัตโนมัติ\n• ใช้คำสั่ง Avrae ในช่องเต๋าได้ เช่น !r 4d6kh3, !c perception adv -b 1d4, !s dex -dc 15\n• GM สามารถกด Pause เกมเพื่อหยุดผู้เล่นทั้งหมดชั่วคราวได้เหมือน Foundry VTT',
+            '• เปิดแท็บ Book Shelf เพื่อติดตั้ง Full SRD 5.1 (322 มอน / 319 เวท / 237 ไอเท็ม) + Open5e อีก 16 เล่มได้ใน 1 คลิก\n• ลากไฟล์ .zip หรือโฟลเดอร์ /data ของ 5e.tools เข้ามาใช้ได้ทันที (ไม่ติด CORS)\n• ใช้คำสั่ง Avrae ในช่องเต๋าได้ เช่น !r 4d6kh3, !c perception adv -b 1d4, !s dex -dc 15\n• GM สามารถกด Pause เกมเพื่อหยุดผู้เล่นทั้งหมดชั่วคราวได้เหมือน Foundry VTT',
         },
       ]);
     }
     seeded = true;
   } catch {
-    // Fallback silently if IndexedDB unavailable in restricted environments
     seeded = true;
+  }
+}
+
+export async function listInstalledBooks(): Promise<InstalledBookRecord[]> {
+  try {
+    await ensureSeeded();
+    return await db.books.toArray();
+  } catch {
+    return [];
+  }
+}
+
+export async function saveInstalledBook(book: InstalledBookRecord): Promise<void> {
+  await db.books.put(book);
+}
+
+export async function toggleBookEnabled(id: string, enabled: boolean): Promise<void> {
+  await db.books.update(id, { enabled });
+}
+
+export async function uninstallBookBySource(sourceCode: string, bookId?: string): Promise<number> {
+  const lower = sourceCode.toLowerCase();
+  const toDelete = await db.entities
+    .filter((e) => e.source.toLowerCase() === lower)
+    .primaryKeys();
+  if (toDelete.length > 0) {
+    await db.entities.bulkDelete(toDelete as string[]);
+  }
+  if (bookId) {
+    await db.books.delete(bookId);
+  } else {
+    const matches = await db.books
+      .filter((b) => b.sourceCode.toLowerCase() === lower)
+      .primaryKeys();
+    if (matches.length > 0) await db.books.bulkDelete(matches as string[]);
+  }
+  return toDelete.length;
+}
+
+export async function getDisabledSourceCodes(): Promise<Set<string>> {
+  try {
+    const books = await db.books.toArray();
+    const disabled = new Set<string>();
+    for (const b of books) {
+      if (!b.enabled) {
+        if (b.sourceCode === 'STARTER-SRD') {
+          ['PHB', 'MM', 'DMG', 'XPHB', 'XMM', 'XDMG'].forEach((c) => disabled.add(c.toLowerCase()));
+        } else {
+          disabled.add(b.sourceCode.toLowerCase());
+        }
+      }
+    }
+    return disabled;
+  } catch {
+    return new Set();
   }
 }
 

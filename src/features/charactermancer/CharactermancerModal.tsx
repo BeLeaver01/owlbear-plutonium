@@ -8,6 +8,7 @@ import {
   SRD_RACES,
   SRD_SPELLS,
 } from '../../data/srd';
+import { useCompendiumCategory } from '../../data/compendiumHooks';
 import {
   buildCharacterFromWizard,
   calculatePointBuySpent,
@@ -17,7 +18,16 @@ import { abilityMod, formatSigned, ABILITY_LABELS } from '../../rules/actorMath'
 import { evaluateSpellsForActor } from '../../rules/spellClassRules';
 import { evaluateFeatPrerequisites } from '../../rules/featPrereqRules';
 import { useAppStore } from '../../store/useAppStore';
-import type { AbilityKey, AbilityScores } from '../../types/dnd';
+import type {
+  AbilityKey,
+  AbilityScores,
+  Background5e,
+  Class5e,
+  Feat5e,
+  Item5e,
+  Race5e,
+  Spell5e,
+} from '../../types/dnd';
 
 const STEPS = [
   '1. Class',
@@ -35,6 +45,20 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
   const spawnVaultCharacter = useAppStore((s) => s.spawnVaultCharacter);
   const perspective = useAppStore((s) => s.perspective);
 
+  const { items: rawClasses } = useCompendiumCategory<Class5e>('class');
+  const { items: rawRaces } = useCompendiumCategory<Race5e>('race');
+  const { items: rawBgs } = useCompendiumCategory<Background5e>('background');
+  const { items: rawItems } = useCompendiumCategory<Item5e>('item');
+  const { items: rawSpells } = useCompendiumCategory<Spell5e>('spell');
+  const { items: rawFeats } = useCompendiumCategory<Feat5e>('feat');
+
+  const classesList = rawClasses.length > 0 ? rawClasses : SRD_CLASSES;
+  const racesList = rawRaces.length > 0 ? rawRaces : SRD_RACES;
+  const bgsList = rawBgs.length > 0 ? rawBgs : SRD_BACKGROUNDS;
+  const itemsList = rawItems.length > 0 ? rawItems : SRD_ITEMS;
+  const spellsList = rawSpells.length > 0 ? rawSpells : SRD_SPELLS;
+  const featsList = rawFeats.length > 0 ? rawFeats : SRD_FEATS;
+
   const [step, setStep] = useState(0);
   const [name, setName] = useState('Theren');
   const [level, setLevel] = useState(3);
@@ -47,12 +71,14 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>(['item-quarterstaff', 'item-potion-healing']);
   const [selectedSpellIds, setSelectedSpellIds] = useState<string[]>(['sp-fire-bolt', 'sp-shield', 'sp-magic-missile']);
   const [selectedFeatIds, setSelectedFeatIds] = useState<string[]>(['feat-tough-2024']);
+  const [itemSearch, setItemSearch] = useState('');
+  const [spellSearch, setSpellSearch] = useState('');
   const [spawnImmediately, setSpawnImmediately] = useState(true);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
-  const classDef = SRD_CLASSES.find((c) => c.id === classId) || SRD_CLASSES[0];
-  const raceDef = SRD_RACES.find((r) => r.id === raceId) || SRD_RACES[0];
-  const bgDef = SRD_BACKGROUNDS.find((b) => b.id === bgId) || SRD_BACKGROUNDS[0];
+  const classDef = classesList.find((c) => c.id === classId) || classesList[0];
+  const raceDef = racesList.find((r) => r.id === raceId) || racesList[0];
+  const bgDef = bgsList.find((b) => b.id === bgId) || bgsList[0];
   const pointBuySpent = calculatePointBuySpent(abilities);
 
   const previewActor = useMemo(
@@ -67,21 +93,21 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
         abilities,
         selectedSpellDefs: [],
         selectedFeatDefs: [],
-        selectedItemDefs: SRD_ITEMS.filter((i) => selectedItemIds.includes(i.id)),
+        selectedItemDefs: itemsList.filter((i) => selectedItemIds.includes(i.id)),
         startingGoldGp: bgDef.startingGoldGp,
         edition: settings.ruleset === '2014' ? '2014' : '2024',
       }),
-    [name, level, classDef, subclassName, raceDef, bgDef, abilities, selectedItemIds, settings.ruleset]
+    [name, level, classDef, subclassName, raceDef, bgDef, abilities, itemsList, selectedItemIds, settings.ruleset]
   );
 
   const spellResults = useMemo(
     () =>
-      evaluateSpellsForActor(previewActor, SRD_SPELLS, {
+      evaluateSpellsForActor(previewActor, spellsList, {
         ruleset: settings.ruleset,
         blocklist: settings.blocklist,
         enforceLevel: true,
       }),
-    [previewActor, settings.ruleset, settings.blocklist]
+    [previewActor, spellsList, settings.ruleset, settings.blocklist]
   );
 
   const roll4d6kh3 = () => {
@@ -101,9 +127,9 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
       raceDef,
       bgDef,
       abilities,
-      selectedSpellDefs: SRD_SPELLS.filter((s) => selectedSpellIds.includes(s.id)),
-      selectedFeatDefs: SRD_FEATS.filter((f) => selectedFeatIds.includes(f.id)),
-      selectedItemDefs: SRD_ITEMS.filter((i) => selectedItemIds.includes(i.id)),
+      selectedSpellDefs: spellsList.filter((s) => selectedSpellIds.includes(s.id)),
+      selectedFeatDefs: featsList.filter((f) => selectedFeatIds.includes(f.id)),
+      selectedItemDefs: itemsList.filter((i) => selectedItemIds.includes(i.id)),
       startingGoldGp: bgDef.startingGoldGp + 50,
       ownerPlayerId: perspective === 'GM' ? 'player-aldric' : perspective,
       edition: settings.ruleset === '2014' ? '2014' : '2024',
@@ -165,7 +191,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
               </label>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {SRD_CLASSES.map((c) => (
+              {classesList.map((c) => (
                 <button
                   key={c.id}
                   onClick={() => {
@@ -177,7 +203,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
                   }`}
                 >
                   <div className="font-bold text-slate-100">{c.className}</div>
-                  <div className="text-[10px] text-slate-400">Hit Die d{c.hitDie} • {c.spellcastingType}</div>
+                  <div className="text-[10px] text-slate-400">Hit Die d{c.hitDie} • {c.spellcastingType} • {c.source}</div>
                 </button>
               ))}
             </div>
@@ -198,7 +224,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
 
         {step === 1 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {SRD_RACES.map((r) => (
+            {racesList.map((r) => (
               <button
                 key={r.id}
                 onClick={() => setRaceId(r.id)}
@@ -262,7 +288,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
 
         {step === 3 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {SRD_BACKGROUNDS.map((b) => (
+            {bgsList.map((b) => (
               <button
                 key={b.id}
                 onClick={() => setBgId(b.id)}
@@ -270,7 +296,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
                   bgId === b.id ? 'border-sky-400 bg-sky-500/15' : 'border-slate-800 bg-slate-950'
                 }`}
               >
-                <div className="font-bold text-slate-100">{b.name} <span className="text-[10px] text-amber-300">{b.startingGoldGp} gp</span></div>
+                <div className="font-bold text-slate-100">{b.name} <span className="text-[10px] text-amber-300">{b.startingGoldGp} gp</span> <span className="text-[10px] text-slate-400 font-normal">({b.source})</span></div>
                 <div className="text-[11px] text-slate-400 mt-1">Skills: {b.skills.join(', ')}</div>
                 {b.originFeat && <div className="text-[10px] text-emerald-300 mt-0.5">Origin Feat: {b.originFeat}</div>}
               </button>
@@ -279,67 +305,89 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
         )}
 
         {step === 4 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {SRD_ITEMS.slice(0, 18).map((item) => {
-              const checked = selectedItemIds.includes(item.id);
-              return (
-                <label key={item.id} className={`flex items-center justify-between gap-2 rounded-lg border p-2 cursor-pointer ${checked ? 'border-emerald-500 bg-emerald-500/10' : 'border-slate-800 bg-slate-950'}`}>
-                  <div className="flex items-center gap-2 min-w-0">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() =>
-                        setSelectedItemIds((ids) =>
-                          ids.includes(item.id) ? ids.filter((x) => x !== item.id) : [...ids, item.id]
-                        )
-                      }
-                    />
-                    <span className="truncate font-semibold">{item.name}</span>
-                  </div>
-                  <span className="font-mono text-[10px] text-amber-300 shrink-0">{item.costGp} gp</span>
-                </label>
-              );
-            })}
+          <div className="space-y-2">
+            <input
+              value={itemSearch}
+              onChange={(e) => setItemSearch(e.target.value)}
+              placeholder={`ค้นหาไอเท็มจากคลัง (${itemsList.length} ชิ้น)...`}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs focus:border-sky-500 focus:outline-none"
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {itemsList
+                .filter((it) => !itemSearch.trim() || it.name.toLowerCase().includes(itemSearch.toLowerCase()))
+                .slice(0, 60)
+                .map((item) => {
+                  const checked = selectedItemIds.includes(item.id);
+                  return (
+                    <label key={item.id} className={`flex items-center justify-between gap-2 rounded-lg border p-2 cursor-pointer ${checked ? 'border-emerald-500 bg-emerald-500/10' : 'border-slate-800 bg-slate-950'}`}>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedItemIds((ids) =>
+                              ids.includes(item.id) ? ids.filter((x) => x !== item.id) : [...ids, item.id]
+                            )
+                          }
+                        />
+                        <span className="truncate font-semibold">{item.name}</span>
+                      </div>
+                      <span className="font-mono text-[10px] text-amber-300 shrink-0">{item.costGp} gp</span>
+                    </label>
+                  );
+                })}
+            </div>
           </div>
         )}
 
         {step === 5 && (
           <div className="space-y-2">
-            <div className="text-slate-300 flex items-center gap-1.5">
-              <Sparkles className="h-4 w-4 text-indigo-400" />
-              <span>กรองคาถาตามคลาส <strong>{classDef.className}</strong> (Lv {level}) อัตโนมัติ</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-slate-300 flex items-center gap-1.5">
+                <Sparkles className="h-4 w-4 text-indigo-400" />
+                <span>กรองคาถาตามคลาส <strong>{classDef.className}</strong> (Lv {level}) อัตโนมัติ ({spellResults.length} คาถา)</span>
+              </div>
+              <input
+                value={spellSearch}
+                onChange={(e) => setSpellSearch(e.target.value)}
+                placeholder="ค้นหาชื่อคาถา..."
+                className="w-48 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs focus:border-sky-500 focus:outline-none"
+              />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {spellResults.map(({ spell, eligible, reason }) => {
-                const checked = selectedSpellIds.includes(spell.id);
-                return (
-                  <label
-                    key={spell.id}
-                    className={`flex items-start justify-between gap-2 rounded-lg border p-2 ${
-                      !eligible ? 'opacity-50 border-slate-800 bg-slate-950/50 cursor-not-allowed' : checked ? 'border-indigo-400 bg-indigo-500/15 cursor-pointer' : 'border-slate-800 bg-slate-950 cursor-pointer'
-                    }`}
-                  >
-                    <div className="flex items-start gap-2 min-w-0">
-                      <input
-                        type="checkbox"
-                        disabled={!eligible}
-                        checked={checked}
-                        onChange={() =>
-                          setSelectedSpellIds((ids) =>
-                            ids.includes(spell.id) ? ids.filter((x) => x !== spell.id) : [...ids, spell.id]
-                          )
-                        }
-                      />
-                      <div className="min-w-0">
-                        <div className="font-bold truncate">{spell.name} (Lv{spell.level})</div>
-                        <div className="text-[10px] text-slate-400 truncate">
-                          {eligible ? `✓ ใช้ได้ (${spell.classes.join(', ')})` : reason}
+              {spellResults
+                .filter(({ spell }) => !spellSearch.trim() || spell.name.toLowerCase().includes(spellSearch.toLowerCase()))
+                .slice(0, 80)
+                .map(({ spell, eligible, reason }) => {
+                  const checked = selectedSpellIds.includes(spell.id);
+                  return (
+                    <label
+                      key={spell.id}
+                      className={`flex items-start justify-between gap-2 rounded-lg border p-2 ${
+                        !eligible ? 'opacity-50 border-slate-800 bg-slate-950/50 cursor-not-allowed' : checked ? 'border-indigo-400 bg-indigo-500/15 cursor-pointer' : 'border-slate-800 bg-slate-950 cursor-pointer'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          disabled={!eligible}
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedSpellIds((ids) =>
+                              ids.includes(spell.id) ? ids.filter((x) => x !== spell.id) : [...ids, spell.id]
+                            )
+                          }
+                        />
+                        <div className="min-w-0">
+                          <div className="font-bold truncate">{spell.name} (Lv{spell.level})</div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {eligible ? `✓ ใช้ได้ (${spell.classes.join(', ')})` : reason}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  </label>
-                );
-              })}
+                    </label>
+                  );
+                })}
             </div>
           </div>
         )}
@@ -347,7 +395,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
         {step === 6 && (
           <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {SRD_FEATS.map((feat) => {
+              {featsList.map((feat) => {
                 const res = evaluateFeatPrerequisites(previewActor, feat);
                 const checked = selectedFeatIds.includes(feat.id);
                 return (

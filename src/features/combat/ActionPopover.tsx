@@ -4,6 +4,7 @@ import {
   Pause,
   SkipForward,
   Dices,
+  Library,
   BookOpen,
   UserPlus,
   Users,
@@ -21,6 +22,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { useInstalledBooks } from '../../data/compendiumHooks';
 import { getHealthStatusLabel } from '../../obr/metadata';
 import { openPlutoniumModal, openPlutoniumSheet } from '../../obr/windowManager';
 
@@ -33,6 +35,7 @@ export const ActionPopover: React.FC = () => {
   const combat = useAppStore((s) => s.combat);
   const logs = useAppStore((s) => s.logs);
   const pendingPrompts = useAppStore((s) => s.pendingPrompts);
+  const { books } = useInstalledBooks();
 
   const togglePause = useAppStore((s) => s.togglePause);
   const rollInitiativeAll = useAppStore((s) => s.rollInitiativeAll);
@@ -56,6 +59,9 @@ export const ActionPopover: React.FC = () => {
   const isGm = perspective === 'GM';
   const activePromptCount = pendingPrompts.filter((p) => !p.resolved).length;
   const brandLabel = settings.streamerMode ? 'SRD Companion' : 'Plutonium OBR';
+
+  const installedSlugs = new Set(books.map((b) => b.slug).filter(Boolean));
+  const missingSyncedSlugs = (settings.syncedBooks?.open5eSlugs || []).filter((slug) => !installedSlugs.has(slug));
 
   const handleDiceSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,7 +104,14 @@ export const ActionPopover: React.FC = () => {
       </div>
 
       {/* Quick Feature Launchers */}
-      <div className="grid grid-cols-5 gap-1 border-b border-slate-800 bg-slate-950/50 p-1.5 text-[10px]">
+      <div className="grid grid-cols-6 gap-1 border-b border-slate-800 bg-slate-950/50 p-1.5 text-[10px]">
+        <button
+          onClick={() => openPlutoniumModal('bookshelf', setActiveModalTab)}
+          className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-cyan-300 cursor-pointer"
+        >
+          <Library className="h-3.5 w-3.5" />
+          <span>หนังสือ</span>
+        </button>
         <button
           onClick={() => openPlutoniumModal('compendium', setActiveModalTab)}
           className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-sky-300 cursor-pointer"
@@ -135,6 +148,20 @@ export const ActionPopover: React.FC = () => {
           <span>DM Tools</span>
         </button>
       </div>
+
+      {missingSyncedSlugs.length > 0 && (
+        <div className="mx-2.5 mt-2 flex items-center justify-between gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] text-cyan-200">
+          <span className="truncate">
+            GM Sync หนังสือไว้ <strong>{missingSyncedSlugs.length}</strong> เล่มที่ยังไม่ได้ติดตั้ง
+          </span>
+          <button
+            onClick={() => openPlutoniumModal('bookshelf', setActiveModalTab)}
+            className="shrink-0 rounded bg-cyan-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-cyan-500 cursor-pointer"
+          >
+            ติดตั้งเลย
+          </button>
+        </div>
+      )}
 
       {!sceneReady && (
         <div className="mx-2.5 mt-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-center text-xs text-amber-200">

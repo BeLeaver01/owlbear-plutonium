@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Search,
   Download,
@@ -9,29 +9,32 @@ import {
   Globe,
   FileJson,
   Sparkles,
+  Filter,
 } from 'lucide-react';
-import { db, ensureSeeded } from '../../data/db';
 import {
   addBlocklistRule,
   BLOCK_2014_PRESET,
   BLOCK_2024_PRESET,
   EMPTY_BLOCKLIST,
-  filterEntitiesByRulesAndBlocklist,
   parseBlocklistJson,
   removeBlocklistRule,
   serializeBlocklistJson,
 } from '../../data/blocklist';
+import { useCompendiumCategory } from '../../data/compendiumHooks';
 import { importHomebrewJsonText, loadFromMirrorUrl } from '../../data/mirrorAndHomebrew';
 import { SRD_SOURCES } from '../../data/srd';
 import { RichTagText } from '../../components/RichTagText';
 import { useAppStore } from '../../store/useAppStore';
 import type { AnyEntity5e, EntityCategory, Monster5e, Spell5e, Item5e, Feat5e } from '../../types/dnd';
 
+const PAGE_SIZE = 50;
+
 const CATEGORIES: { id: EntityCategory; label: string }[] = [
   { id: 'monster', label: 'Bestiary (มอนสเตอร์)' },
   { id: 'spell', label: 'Spells (เวทมนตร์)' },
   { id: 'item', label: 'Items / Magic' },
   { id: 'feat', label: 'Feats' },
+  { id: 'optionalfeature', label: 'Optional Features' },
   { id: 'class', label: 'Classes' },
   { id: 'race', label: 'Races / Species' },
   { id: 'background', label: 'Backgrounds' },
@@ -39,11 +42,18 @@ const CATEGORIES: { id: EntityCategory; label: string }[] = [
   { id: 'table', label: 'Tables' },
 ];
 
+function parseCrValue(cr: string): number {
+  const s = String(cr || '0').trim();
+  if (s.includes('/')) {
+    const [a, b] = s.split('/').map(Number);
+    return b ? a / b : 0;
+  }
+  const n = Number(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
 export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned }) => {
   const settings = useAppStore((s) => s.settings);
-  const updateSettings = useAppStore((s) => s.updateSettings);
-  const entitiesVersion = useAppStore((s) => s.entitiesVersion);
-  const bumpEntitiesVersion = useAppStore((s) => s.bumpEntitiesVersion);
   const spawnMonsterToken = useAppStore((s) => s.spawnMonsterToken);
   const activeSheetTokenId = useAppStore((s) => s.activeSheetTokenId);
   const tokens = useAppStore((s) => s.tokens);
@@ -54,43 +64,122 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
 
   const [category, setCategory] = useState<EntityCategory>('monster');
   const [search, setSearch] = useState('');
-  const [entities, setEntities] = useState<AnyEntity5e[]>([]);
+  const [sourceFilter, setSourceFilter] = useState('all');
+  const [editionFilter, setEditionFilter] = useState<'all' | '2014' | '2024' | 'homebrew'>('all');
+  const [crRange, setCrRange] = useState('all');
+  const [monsterTypeFilter, setMonsterTypeFilter] = useState('all');
+  const [spellLevelFilter, setSpellLevelFilter] = useState('all');
+  const [spellClassFilter, setSpellClassFilter] = useState('all');
+  const [itemRarityFilter, setItemRarityFilter] = useState('all');
+  const [attuneOnly, setAttuneOnly] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
   const [selected, setSelected] = useState<AnyEntity5e | null>(null);
   const [spawnCount, setSpawnCount] = useState(1);
   const [rollHp, setRollHp] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    let alive = true;
-    ensureSeeded().then(() =>
-      db.entities
-        .where('category')
-        .equals(category)
-        .toArray()
-        .then((rows) => {
-          if (!alive) return;
-          const typed = rows as unknown as AnyEntity5e[];
-          setEntities(typed);
-          setSelected(typed[0] || null);
-        })
-    );
-    return () => {
-      alive = false;
-    };
-  }, [category, entitiesVersion]);
+  const { items: entities, sources, loading } = useCompendiumCategory<AnyEntity5e>(category);
 
-  const filtered = filterEntitiesByRulesAndBlocklist(
-    entities,
-    settings.blocklist,
-    settings.ruleset
-  ).filter((e) => e.name.toLowerCase().includes(search.toLowerCase()) || e.source.toLowerCase().includes(search.toLowerCase()));
+  // Reset category-specific facets when switching tabs
+  useEffect(() => {
+    setSourceFilter('all');
+    setCrRange('all');
+    setMonsterTypeFilter('all');
+    setSpellLevelFilter('all');
+    setSpellClassFilter('all');
+    setItemRarityFilter('all');
+    setAttuneOnly(false);
+    setVisibleCount(PAGE_SIZE);
+  }, [category]);
+
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [search, sourceFilter, editionFilter, crRange, monsterTypeFilter, spellLevelFilter, spellClassFilter, itemRarityFilter, attuneOnly]);
+
+  const monsterTypes = useMemo(() => {
+    if (category !== 'monster') return [];
+    const set = new Set<string>();
+    entities.forEach((e) => {
+      if (e.category === 'monster' && e.type) {
+        set.add(e.type.split('(')[0].trim().toLowerCase());
+      }
+    });
+    return Array.from(set).sort();
+  }, [category, entities]);
+
+  const spellClasses = useMemo(() => {
+    if (category !== 'spell') return [];
+    const set = new Set<string>();
+    entities.forEach((e) => {
+      if (e.category === 'spell') {
+        e.classes.forEach((c) => set.add(c));
+      }
+    });
+    return Array.from(set).sort();
+  }, [category, entities]);
+
+  const itemRarities = useMemo(() => {
+    if (category !== 'item') return [];
+    const set = new Set<string>();
+    entities.forEach((e) => {
+      if (e.category === 'item' && e.rarity) set.add(e.rarity);
+    });
+    return Array.from(set).sort();
+  }, [category, entities]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return entities.filter((e) => {
+      if (q && !e.name.toLowerCase().includes(q) && !e.source.toLowerCase().includes(q)) return false;
+      if (sourceFilter !== 'all' && e.source !== sourceFilter) return false;
+      if (editionFilter === 'homebrew' && !e.isHomebrew) return false;
+      if ((editionFilter === '2014' || editionFilter === '2024') && e.edition !== editionFilter) return false;
+
+      if (e.category === 'monster') {
+        if (crRange !== 'all') {
+          const cr = parseCrValue(e.cr);
+          if (crRange === '0-1' && !(cr >= 0 && cr <= 1)) return false;
+          if (crRange === '2-4' && !(cr >= 2 && cr <= 4)) return false;
+          if (crRange === '5-10' && !(cr >= 5 && cr <= 10)) return false;
+          if (crRange === '11-16' && !(cr >= 11 && cr <= 16)) return false;
+          if (crRange === '17+' && !(cr >= 17)) return false;
+        }
+        if (monsterTypeFilter !== 'all') {
+          const t = (e.type || '').split('(')[0].trim().toLowerCase();
+          if (t !== monsterTypeFilter) return false;
+        }
+      }
+
+      if (e.category === 'spell') {
+        if (spellLevelFilter !== 'all' && String(e.level) !== spellLevelFilter) return false;
+        if (spellClassFilter !== 'all' && !e.classes.some((c) => c.toLowerCase() === spellClassFilter.toLowerCase())) return false;
+      }
+
+      if (e.category === 'item') {
+        if (itemRarityFilter !== 'all' && e.rarity !== itemRarityFilter) return false;
+        if (attuneOnly && !e.reqAttune) return false;
+      }
+
+      return true;
+    });
+  }, [entities, search, sourceFilter, editionFilter, crRange, monsterTypeFilter, spellLevelFilter, spellClassFilter, itemRarityFilter, attuneOnly]);
+
+  useEffect(() => {
+    if (!selected || !filtered.some((e) => e.id === selected.id)) {
+      setSelected(filtered[0] || null);
+    }
+  }, [filtered, selected]);
+
+  const pageItems = filtered.slice(0, visibleCount);
+  const hasMore = filtered.length > visibleCount;
 
   const targetActorId = activeSheetTokenId
     ? (tokens.find((t) => t.id === activeSheetTokenId)?.metadata.actorId as string | undefined)
     : (tokens[0]?.metadata.actorId as string | undefined);
 
   return (
-    <div className="flex flex-col h-full gap-3 text-xs">
+    <div className="flex flex-col h-full gap-2.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
         <div className="flex gap-1 overflow-x-auto whitespace-nowrap">
           {CATEGORIES.map((c) => (
@@ -116,6 +205,110 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
         </div>
       </div>
 
+      {/* Faceted Filters Bar */}
+      <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-[11px]">
+        <Filter className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+        <select
+          value={sourceFilter}
+          onChange={(e) => setSourceFilter(e.target.value)}
+          aria-label="กรองตามหนังสือ"
+          className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px]"
+        >
+          <option value="all">ทุกเล่ม ({sources.length})</option>
+          {sources.map((s) => (
+            <option key={s} value={s}>{s}</option>
+          ))}
+        </select>
+        <select
+          value={editionFilter}
+          onChange={(e) => setEditionFilter(e.target.value as typeof editionFilter)}
+          aria-label="กรองตาม Edition"
+          className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px]"
+        >
+          <option value="all">ทุก Edition</option>
+          <option value="2014">2014 (5e)</option>
+          <option value="2024">2024 (5.5e)</option>
+          <option value="homebrew">Homebrew</option>
+        </select>
+
+        {category === 'monster' && (
+          <>
+            <select
+              value={crRange}
+              onChange={(e) => setCrRange(e.target.value)}
+              aria-label="กรองตาม CR"
+              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px]"
+            >
+              <option value="all">ทุก CR</option>
+              <option value="0-1">CR 0–1</option>
+              <option value="2-4">CR 2–4</option>
+              <option value="5-10">CR 5–10</option>
+              <option value="11-16">CR 11–16</option>
+              <option value="17+">CR 17+</option>
+            </select>
+            <select
+              value={monsterTypeFilter}
+              onChange={(e) => setMonsterTypeFilter(e.target.value)}
+              aria-label="กรองตามชนิดมอนสเตอร์"
+              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] capitalize"
+            >
+              <option value="all">ทุก Type</option>
+              {monsterTypes.map((t) => (
+                <option key={t} value={t}>{t}</option>
+              ))}
+            </select>
+          </>
+        )}
+
+        {category === 'spell' && (
+          <>
+            <select
+              value={spellLevelFilter}
+              onChange={(e) => setSpellLevelFilter(e.target.value)}
+              aria-label="กรองตามระดับคาถา"
+              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px]"
+            >
+              <option value="all">ทุก Spell Level</option>
+              <option value="0">Cantrip (0)</option>
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((lv) => (
+                <option key={lv} value={String(lv)}>Level {lv}</option>
+              ))}
+            </select>
+            <select
+              value={spellClassFilter}
+              onChange={(e) => setSpellClassFilter(e.target.value)}
+              aria-label="กรองตามคลาส"
+              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px]"
+            >
+              <option value="all">ทุก Class</option>
+              {spellClasses.map((cl) => (
+                <option key={cl} value={cl}>{cl}</option>
+              ))}
+            </select>
+          </>
+        )}
+
+        {category === 'item' && (
+          <>
+            <select
+              value={itemRarityFilter}
+              onChange={(e) => setItemRarityFilter(e.target.value)}
+              aria-label="กรองตามความหายาก"
+              className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] capitalize"
+            >
+              <option value="all">ทุก Rarity</option>
+              {itemRarities.map((r) => (
+                <option key={r} value={r}>{r}</option>
+              ))}
+            </select>
+            <label className="inline-flex items-center gap-1 px-1.5 text-slate-300 cursor-pointer">
+              <input type="checkbox" checked={attuneOnly} onChange={(e) => setAttuneOnly(e.target.checked)} />
+              Attunement
+            </label>
+          </>
+        )}
+      </div>
+
       {statusMsg && (
         <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-emerald-200 font-semibold">
           {statusMsg}
@@ -123,12 +316,13 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
       )}
 
       <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 flex-1 min-h-0">
-        {/* Left List */}
+        {/* Left List with Pagination */}
         <div className="sm:col-span-2 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/70 p-2 space-y-1">
-          <div className="px-1 pb-1 text-[10px] text-slate-400">
-            พบ {filtered.length} รายการ (Ruleset: {settings.ruleset})
+          <div className="flex items-center justify-between px-1 pb-1 text-[10px] text-slate-400">
+            <span>{loading ? 'กำลังโหลด...' : `พบ ${filtered.length} รายการ (แสดง ${pageItems.length})`}</span>
+            <span>Ruleset: {settings.ruleset}</span>
           </div>
-          {filtered.map((item) => (
+          {pageItems.map((item) => (
             <button
               key={item.id}
               onClick={() => setSelected(item)}
@@ -156,8 +350,19 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
               {item.category === 'feat' && (
                 <div className="text-[10px] text-slate-400">{item.featCategory}</div>
               )}
+              {item.category === 'optionalfeature' && (
+                <div className="text-[10px] text-slate-400">{item.featureType.join(', ') || 'Optional Feature'}</div>
+              )}
             </button>
           ))}
+          {hasMore && (
+            <button
+              onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 py-2 text-[11px] font-bold text-sky-300 hover:bg-slate-800 cursor-pointer"
+            >
+              โหลดเพิ่มอีก {Math.min(PAGE_SIZE, filtered.length - visibleCount)} รายการ (เหลือ {filtered.length - visibleCount})
+            </button>
+          )}
         </div>
 
         {/* Right Preview */}
@@ -289,6 +494,18 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
                 <div className="space-y-2">
                   <div className="text-[11px] text-amber-300">Category: {selected.featCategory} • Prerequisite: {selected.prerequisite?.text || 'None'}</div>
                   <div className="leading-relaxed text-slate-200">{selected.description}</div>
+                </div>
+              )}
+
+              {selected.category === 'optionalfeature' && (
+                <div className="space-y-2">
+                  <div className="text-[11px] text-cyan-300">
+                    Type: {selected.featureType.join(', ') || 'General'}
+                    {selected.prerequisite ? ` • Prerequisite: ${selected.prerequisite}` : ''}
+                  </div>
+                  <div className="leading-relaxed text-slate-200">
+                    <RichTagText text={selected.description} />
+                  </div>
                 </div>
               )}
 

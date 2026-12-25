@@ -42,12 +42,12 @@ import {
   toggleAttuneItem,
   toggleEquipItem,
 } from '../../rules/inventoryEngine';
-import { SRD_CONDITIONS, SRD_FEATS, SRD_ITEMS, SRD_SPELLS } from '../../data/srd';
+import { useCompendiumCategory } from '../../data/compendiumHooks';
 import { formatWeight } from '../../data/tagParser';
 import { RichTagText } from '../../components/RichTagText';
 import { canEditActor, getSheetAccessLevel } from '../../rules/permissions';
 import { closePlutoniumSheet } from '../../obr/windowManager';
-import type { AbilityKey, SkillKey } from '../../types/dnd';
+import type { AbilityKey, Condition5e, Feat5e, Item5e, SkillKey, Spell5e } from '../../types/dnd';
 
 export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false }) => {
   const tokenId = useAppStore((s) => s.activeSheetTokenId);
@@ -71,13 +71,21 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
   const grantFeatToActor = useAppStore((s) => s.grantFeatToActor);
   const saveActorToVault = useAppStore((s) => s.saveActorToVault);
 
+  const { items: compendiumSpells } = useCompendiumCategory<Spell5e>('spell');
+  const { items: compendiumFeats } = useCompendiumCategory<Feat5e>('feat');
+  const { items: compendiumItems } = useCompendiumCategory<Item5e>('item');
+  const { items: compendiumConditions } = useCompendiumCategory<Condition5e>('condition');
+
   const [tab, setTab] = useState<'main' | 'actions' | 'spells' | 'feats' | 'inventory' | 'effects'>('actions');
   const [hpInput, setHpInput] = useState('');
   const [showSpellBrowser, setShowSpellBrowser] = useState(false);
   const [showOnlyEligibleSpells, setShowOnlyEligibleSpells] = useState(true);
+  const [spellSearch, setSpellSearch] = useState('');
   const [showMassPrepare, setShowMassPrepare] = useState(false);
   const [showFeatBrowser, setShowFeatBrowser] = useState(false);
+  const [featSearch, setFeatSearch] = useState('');
   const [showShop, setShowShop] = useState(false);
+  const [shopSearch, setShopSearch] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
 
   if (!tokenId) return null;
@@ -96,7 +104,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
     ...actor.actions,
     ...weaponActions.filter((wa) => !actor.actions.some((a) => a.name.toLowerCase() === wa.name.toLowerCase())),
   ];
-  const spellEvalList = evaluateSpellsForActor(actor, SRD_SPELLS, {
+  const spellEvalList = evaluateSpellsForActor(actor, compendiumSpells, {
     ruleset: settings.ruleset,
     blocklist: settings.blocklist,
     enforceLevel: true,
@@ -129,7 +137,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
       if (r) adjustTokenHp(tok.id, r.total);
       notify(`ดื่ม ${it.name} แล้วฟื้น ${r?.total ?? 0} HP`);
     } else if (it?.linkedSpell) {
-      const spDef = SRD_SPELLS.find((s) => s.name.toLowerCase() === it.linkedSpell?.toLowerCase());
+      const spDef = compendiumSpells.find((s) => s.name.toLowerCase() === it.linkedSpell?.toLowerCase());
       if (spDef) castTokenSpell(tok.id, spellToActorEntry(spDef, { freeUsesMax: 1 }), spDef.level);
       notify(`ใช้ ${it.name} ร่าย ${it.linkedSpell}!`);
     } else {
@@ -480,7 +488,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
             {showSpellBrowser && (
               <div className="rounded-xl border border-slate-700 bg-slate-950 p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-sky-300">คลังเวทมนตร์ ({actor.classes.map((c) => c.className).join('/') || 'No Class'})</span>
+                  <span className="font-bold text-sky-300">คลังเวทมนตร์ ({actor.classes.map((c) => c.className).join('/') || 'No Class'}) • {compendiumSpells.length}</span>
                   <label className="flex items-center gap-1 text-[10px] text-slate-300 cursor-pointer">
                     <input
                       type="checkbox"
@@ -490,9 +498,17 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                     แสดงเฉพาะคลาสที่มีสิทธิ์
                   </label>
                 </div>
+                <input
+                  value={spellSearch}
+                  onChange={(e) => setSpellSearch(e.target.value)}
+                  placeholder="ค้นหาชื่อคาถา..."
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] focus:border-sky-500 focus:outline-none"
+                />
                 <div className="max-h-56 overflow-y-auto space-y-1.5">
                   {spellEvalList
                     .filter((r) => (showOnlyEligibleSpells ? r.eligible : true))
+                    .filter((r) => !spellSearch.trim() || r.spell.name.toLowerCase().includes(spellSearch.toLowerCase()))
+                    .slice(0, 60)
                     .map(({ spell, eligible, reason }) => {
                       const owned = actor.spells.some((s) => s.spellId === spell.id || s.name === spell.name);
                       return (
@@ -584,7 +600,16 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
 
             {showFeatBrowser && (
               <div className="max-h-60 overflow-y-auto space-y-1.5 rounded-xl border border-slate-700 bg-slate-950 p-3">
-                {SRD_FEATS.map((feat) => {
+                <input
+                  value={featSearch}
+                  onChange={(e) => setFeatSearch(e.target.value)}
+                  placeholder={`ค้นหา Feat (${compendiumFeats.length})...`}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] focus:border-sky-500 focus:outline-none"
+                />
+                {compendiumFeats
+                  .filter((feat) => !featSearch.trim() || feat.name.toLowerCase().includes(featSearch.toLowerCase()))
+                  .slice(0, 60)
+                  .map((feat) => {
                   const res = evaluateFeatPrerequisites(actor, feat);
                   const owned = actor.feats.some((f) => f.featId === feat.id);
                   return (
@@ -676,8 +701,17 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
 
             {showShop && (
               <div className="max-h-56 overflow-y-auto rounded-xl border border-emerald-500/40 bg-slate-950 p-2.5 space-y-1.5">
-                <div className="font-bold text-emerald-300 text-[11px]">ร้านค้าไอเท็ม &amp; Magic Items (หักเงินอัตโนมัติ)</div>
-                {SRD_ITEMS.map((item) => (
+                <div className="font-bold text-emerald-300 text-[11px]">ร้านค้าไอเท็ม &amp; Magic Items ({compendiumItems.length} • หักเงินอัตโนมัติ)</div>
+                <input
+                  value={shopSearch}
+                  onChange={(e) => setShopSearch(e.target.value)}
+                  placeholder="ค้นหาชื่อไอเท็ม / Magic Item..."
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] focus:border-emerald-500 focus:outline-none"
+                />
+                {compendiumItems
+                  .filter((item) => !shopSearch.trim() || item.name.toLowerCase().includes(shopSearch.toLowerCase()))
+                  .slice(0, 60)
+                  .map((item) => (
                   <div key={item.id} className="flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900 px-2.5 py-1.5">
                     <div className="min-w-0">
                       <div className="font-bold truncate">
@@ -804,7 +838,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
           <div className="space-y-3">
             <div className="font-bold text-slate-200">Conditions (คลิกเพื่อเปิด/ปิดบน Token แมพ)</div>
             <div className="grid grid-cols-3 gap-1.5">
-              {SRD_CONDITIONS.map((cond) => {
+              {compendiumConditions.map((cond) => {
                 const active = actor.conditions.some((c) => c.name === cond.name);
                 return (
                   <button

@@ -66,6 +66,7 @@ export type EntityCategory =
   | 'race'
   | 'background'
   | 'feat'
+  | 'optionalfeature'
   | 'condition'
   | 'table';
 
@@ -391,6 +392,27 @@ export interface Table5e extends BaseEntity5e {
   rows: TableRow5e[];
 }
 
+export interface OptionalFeature5e extends BaseEntity5e {
+  category: 'optionalfeature';
+  featureType: string[]; // e.g., ['EI'] Invocations, ['MM'] Metamagic, ['MV:B'] Maneuver
+  prerequisite?: string;
+  description: string;
+}
+
+export interface InstalledBookRecord {
+  id: string;
+  sourceCode: string;
+  title: string;
+  origin: 'srd' | 'open5e' | '5etools_mirror' | '5etools_local' | 'campaign_pack' | 'homebrew';
+  license?: string;
+  edition: SourceEdition;
+  counts: Partial<Record<EntityCategory, number>>;
+  totalCount: number;
+  enabled: boolean;
+  installedAt: number;
+  slug?: string;
+}
+
 export type AnyEntity5e =
   | Monster5e
   | Spell5e
@@ -399,6 +421,7 @@ export type AnyEntity5e =
   | Race5e
   | Background5e
   | Feat5e
+  | OptionalFeature5e
   | Condition5e
   | Table5e;
 
@@ -714,6 +737,11 @@ export interface RoomSettings {
   pausedAt?: number;
   lockedBeforePause?: Record<string, boolean>;
   blocklist: BlocklistFile;
+  syncedBooks?: {
+    mirrorUrl?: string;
+    open5eSlugs?: string[];
+    bookCodes?: string[];
+  };
 }
 
 export interface CombatState {

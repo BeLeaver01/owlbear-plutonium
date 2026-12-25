@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { X, Wand2, RotateCcw } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
-import { SRD_MONSTERS } from '../../data/srd';
+import { useCompendiumCategory } from '../../data/compendiumHooks';
+import type { Monster5e } from '../../types/dnd';
 
 export const PolymorphModal: React.FC = () => {
   const tokenId = useAppStore((s) => s.polymorphTokenId);
@@ -10,6 +11,7 @@ export const PolymorphModal: React.FC = () => {
   const setPolymorphTokenId = useAppStore((s) => s.setPolymorphTokenId);
   const polymorphToken = useAppStore((s) => s.polymorphToken);
   const restoreTokenForm = useAppStore((s) => s.restoreTokenForm);
+  const { items: monsters } = useCompendiumCategory<Monster5e>('monster');
 
   const [mode, setMode] = useState<'wild_shape' | 'polymorph' | 'custom'>('wild_shape');
   const [search, setSearch] = useState('');
@@ -19,11 +21,11 @@ export const PolymorphModal: React.FC = () => {
   const actor = tok ? actors[tok.metadata.actorId as string] : undefined;
   if (!tok || !actor) return null;
 
-  const forms = SRD_MONSTERS.filter((m) =>
-    mode === 'wild_shape'
-      ? m.type.toLowerCase() === 'beast'
-      : m.name.toLowerCase().includes(search.toLowerCase())
-  ).filter((m) => m.name.toLowerCase().includes(search.toLowerCase()));
+  const q = search.trim().toLowerCase();
+  const forms = monsters
+    .filter((m) => (mode === 'wild_shape' ? m.type.toLowerCase().includes('beast') : true))
+    .filter((m) => !q || m.name.toLowerCase().includes(q) || m.source.toLowerCase().includes(q))
+    .slice(0, 80);
 
   return (
     <div className="fixed inset-0 z-[65] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">

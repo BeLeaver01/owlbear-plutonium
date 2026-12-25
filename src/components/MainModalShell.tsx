@@ -1,6 +1,7 @@
 import React from 'react';
-import { X, BookOpen, UserPlus, Users, ShieldAlert, Wrench } from 'lucide-react';
+import { X, Library, BookOpen, UserPlus, Users, ShieldAlert, Wrench } from 'lucide-react';
 import { useAppStore, type ModalTab } from '../store/useAppStore';
+import { BookShelfView } from '../features/bookshelf/BookShelfView';
 import { BlocklistAndMirrorView, CompendiumView } from '../features/compendium/CompendiumModal';
 import { CharactermancerModal } from '../features/charactermancer/CharactermancerModal';
 import { CharacterVaultView } from '../features/vault/CharacterVaultView';
@@ -8,6 +9,7 @@ import { DmToolsView } from '../features/dm-tools/DmToolsView';
 import { closePlutoniumModal } from '../obr/windowManager';
 
 const TABS: { id: ModalTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'bookshelf', label: 'Book Shelf', icon: Library },
   { id: 'compendium', label: '5e.tools Compendium', icon: BookOpen },
   { id: 'charactermancer', label: 'Charactermancer', icon: UserPlus },
   { id: 'vault', label: 'Character Vault', icon: Users },
@@ -56,6 +58,7 @@ export const MainModalShell: React.FC<{ fullPage?: boolean }> = ({ fullPage = fa
 
       {/* Body */}
       <div className="flex-1 min-h-0 p-4">
+        {tab === 'bookshelf' && <BookShelfView />}
         {tab === 'compendium' && <CompendiumView onSpawned={handleClose} />}
         {tab === 'charactermancer' && <CharactermancerModal onDone={handleClose} />}
         {tab === 'vault' && <CharacterVaultView onSpawned={handleClose} />}

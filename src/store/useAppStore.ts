@@ -61,7 +61,7 @@ import {
 import { computeTokenOverlayPlan, countShapesForDescriptor } from '../obr/localOverlayRenderer';
 
 export type ActivePerspective = 'GM' | 'player-aldric' | 'player-lyra';
-export type ModalTab = 'compendium' | 'charactermancer' | 'vault' | 'blocklist' | 'dm_tools' | 'settings';
+export type ModalTab = 'bookshelf' | 'compendium' | 'charactermancer' | 'vault' | 'blocklist' | 'dm_tools' | 'settings';
 export type SceneId = 'scene-dragon-lair' | 'scene-tavern-ambush' | 'scene-empty';
 
 export interface SceneSnapshot {

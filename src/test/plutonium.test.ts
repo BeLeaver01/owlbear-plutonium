@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import { describe, it, expect } from 'vitest';
 import {
   BLOCK_2024_PRESET,
@@ -427,4 +428,293 @@ describe('v1.1.0 Owlbear Rodeo Live Architecture & Compliance', () => {
     expect(url).toContain('/owlbear-plutonium/tokens/dragon.svg');
   });
 });
+
+import { zipSync, strToU8 } from 'fflate';
+import {
+  detectEdition,
+  extractActionAutomation,
+  resolve5eCopies,
+  parseFull5eToolsDataset,
+} from '../data/deepParser5e';
+import {
+  OPEN5E_CATALOG,
+  normalizeOpen5eMonster,
+  normalizeOpen5eSpell,
+  normalizeOpen5eMagicItem,
+} from '../data/open5eLoader';
+import {
+  importLocal5eToolsFiles,
+  exportCampaignBookPack,
+  importCampaignBookPack,
+} from '../data/multiBookLoader';
+import { db, listInstalledBooks, uninstallBookBySource } from '../data/db';
+
+describe('v1.2.0 Book Shelf, Deep 5e.tools Parser, Open5e & Multi-Book Loader', () => {
+  it('detects 2014 / 2024 / homebrew editions accurately', () => {
+    expect(detectEdition('XPHB')).toBe('2024');
+    expect(detectEdition('XMM')).toBe('2024');
+    expect(detectEdition('XDMG')).toBe('2024');
+    expect(detectEdition('PHB')).toBe('2014');
+    expect(detectEdition('XGE')).toBe('2014');
+    expect(detectEdition('MM')).toBe('2014');
+    expect(detectEdition('HB-TEST', true)).toBe('homebrew');
+  });
+
+  it('extracts deep combat automation from 5e.tools tags (attack, secondary dmg, save, AoE, recharge, auto-trigger, multiattack)', () => {
+    const bite = extractActionAutomation(
+      'Venomous Bite',
+      '{@atk mw} {@hit 7} to hit, reach 5 ft., one target. Hit: 11 ({@damage 2d6+4}) slashing damage plus 3 ({@damage 1d6}) fire damage. The target must succeed on a {@dc 14} Constitution saving throw or be {@condition poisoned} for 1 minute. A creature can repeat the saving throw at the end of each of its turns.',
+      ['Multiattack', 'Venomous Bite', 'Claw']
+    );
+    expect(bite.attackType).toBe('melee');
+    expect(bite.attackBonus).toBe(7);
+    expect(bite.damageDice).toBe('2d6+4');
+    expect(bite.damageType).toBe('slashing');
+    expect(bite.secondaryDamageDice).toBe('1d6');
+    expect(bite.secondaryDamageType).toBe('fire');
+    expect(bite.autoTriggers?.[0]).toMatchObject({
+      timing: 'on_hit',
+      ability: 'con',
+      dc: 14,
+      conditionOnFail: 'Poisoned',
+      repeatSaveEndOfTurn: true,
+    });
+
+    const breath = extractActionAutomation(
+      'Shadow Breath (Recharge 5-6)',
+      'The dragon exhales shadow flame in a 30-foot cone. Each creature in that area must make a {@dc 17} Dexterity saving throw, taking 56 ({@damage 16d6}) fire damage on a failed save, or half as much damage on a successful one.'
+    );
+    expect(breath.recharge).toBe('5-6');
+    expect(breath.uses?.reset).toBe('recharge');
+    expect(breath.saveAbility).toBe('dex');
+    expect(breath.saveDc).toBe(17);
+    expect(breath.halfOnSave).toBe(true);
+    expect(breath.damageDice).toBe('16d6');
+    expect(breath.aoe).toEqual({ shape: 'cone', sizeFt: 30 });
+
+    const multi = extractActionAutomation(
+      'Multiattack',
+      'The drake makes one Bite attack and two Claw attacks.',
+      ['Multiattack', 'Bite', 'Claw']
+    );
+    expect(multi.multiattackRefs).toEqual(['Bite', 'Claw', 'Claw']);
+  });
+
+  it('resolves 5e.tools _copy inheritance and _mod.action appendArr/replaceArr', () => {
+    const resolved = resolve5eCopies([
+      {
+        name: 'Base Drake',
+        source: 'TST',
+        ac: [15],
+        hp: { average: 60, formula: '8d8+24' },
+        action: [
+          { name: 'Bite', entries: ['{@atk mw} {@hit 5} to hit. Hit: 7 ({@damage 1d8+3}) piercing damage.'] },
+        ],
+      },
+      {
+        name: 'Shadow Drake',
+        source: 'TST',
+        _copy: {
+          name: 'Base Drake',
+          source: 'TST',
+          _mod: {
+            action: [
+              { mode: 'replaceArr', replace: 'Bite', items: { name: 'Shadow Bite', entries: ['{@atk mw} {@hit 7} to hit. Hit: 10 ({@damage 2d6+3}) necrotic damage.'] } },
+              { mode: 'appendArr', items: { name: 'Tail Whip', entries: ['{@atk mw} {@hit 6} to hit. Hit: 8 ({@damage 1d10+3}) bludgeoning damage.'] } },
+            ],
+          },
+        },
+      },
+    ]);
+    const variant = resolved.find((r) => r.name === 'Shadow Drake')!;
+    expect(variant.ac).toEqual([15]);
+    expect((variant.action as { name: string }[]).map((a) => a.name)).toEqual(['Shadow Bite', 'Tail Whip']);
+    expect(variant._copy).toBeUndefined();
+  });
+
+  it('parses full 5e.tools bundle across monsters, spells w/ sources.json, items, feats, optionalfeatures, tables & conditions', () => {
+    const res = parseFull5eToolsDataset(
+      {
+        monster: [
+          {
+            name: 'Ash Goblin',
+            source: 'HBK',
+            size: ['S'],
+            type: 'humanoid',
+            ac: [{ ac: 14 }],
+            hp: { average: 12, formula: '3d6+2' },
+            str: 8, dex: 14, con: 12, int: 10, wis: 8, cha: 8,
+            cr: '1/2',
+            action: [{ name: 'Scimitar', entries: ['{@atk mw} {@hit 4} to hit. Hit: 5 ({@damage 1d6+2}) slashing damage.'] }],
+          },
+        ],
+        spell: [
+          {
+            name: 'Arcane Nova',
+            source: 'HBK',
+            level: 3,
+            school: 'V',
+            time: [{ number: 1, unit: 'action' }],
+            range: { type: 'point', distance: { type: 'feet', amount: 120 } },
+            components: { v: true, s: true },
+            duration: [{ type: 'instant' }],
+            savingThrow: ['dexterity'],
+            entries: ['A 20-foot-radius sphere erupts. Each creature takes {@damage 6d6} force damage on a failed save, or half as much damage on a successful one.'],
+          },
+        ],
+        item: [
+          { name: 'Ring of Sparks', source: 'HBK', type: 'RG', rarity: 'uncommon', reqAttune: true, value: 50000, weight: 0.1, entries: ['Adds +1 to AC while attuned.'] },
+        ],
+        feat: [
+          { name: 'War Mage Training', source: 'HBK', prerequisite: [{ level: 4, spellcasting: true }], entries: ['You gain advantage on concentration saves.'] },
+        ],
+        optionalfeature: [
+          { name: 'Agonizing Blast', source: 'HBK', featureType: ['EI'], prerequisite: [{ spell: ['eldritch blast'] }], entries: ['Add CHA modifier to Eldritch Blast damage.'] },
+        ],
+        table: [
+          { name: 'Random Trinkets', source: 'HBK', colLabels: ['d4', 'Trinket'], rows: [['1', 'Brass key'], ['2', 'Glass eye']] },
+        ],
+        condition: [
+          { name: 'Scorched', source: 'HBK', entries: ['Take 1d4 fire damage at the start of your turn.'] },
+        ],
+      },
+      {
+        spellSourcesMap: {
+          HBK: { 'Arcane Nova': { class: [{ name: 'Wizard' }, { name: 'Sorcerer' }] } },
+        },
+      }
+    );
+
+    expect(res.entities.some((e) => e.category === 'monster' && e.name === 'Ash Goblin')).toBe(true);
+    const sp = res.entities.find((e) => e.category === 'spell' && e.name === 'Arcane Nova');
+    expect(sp && sp.category === 'spell' ? sp.classes : []).toEqual(expect.arrayContaining(['Wizard', 'Sorcerer']));
+    expect(res.entities.some((e) => e.category === 'item' && e.name === 'Ring of Sparks' && e.reqAttune)).toBe(true);
+    const ft = res.entities.find((e) => e.category === 'feat' && e.name === 'War Mage Training');
+    expect(ft && ft.category === 'feat' ? ft.prerequisite?.spellcasting : false).toBe(true);
+    expect(res.entities.some((e) => e.category === 'optionalfeature' && e.name === 'Agonizing Blast')).toBe(true);
+    expect(res.entities.some((e) => e.category === 'table' && e.name === 'Random Trinkets')).toBe(true);
+    expect(res.entities.some((e) => e.category === 'condition' && e.name === 'Scorched')).toBe(true);
+  });
+
+  it('normalizes Open5e monsters, spells, and magic items with catalog of 17 open-license books', () => {
+    expect(OPEN5E_CATALOG.length).toBe(17);
+
+    const m = normalizeOpen5eMonster(
+      {
+        name: 'Test Aboleth',
+        size: 'Large',
+        type: 'aberration',
+        armor_class: 17,
+        hit_points: 135,
+        hit_dice: '18d10+36',
+        strength: 21, dexterity: 9, constitution: 15, intelligence: 18, wisdom: 15, charisma: 18,
+        challenge_rating: '10',
+        actions: [
+          { name: 'Multiattack', desc: 'The aboleth makes three tentacle attacks.' },
+          { name: 'Tentacle', desc: 'Melee Weapon Attack: +9 to hit, reach 10 ft., one target. Hit: 12 (2d6 + 5) bludgeoning damage.' },
+        ],
+      },
+      'WOTC-SRD'
+    );
+    expect(m.actions[0].multiattackRefs).toEqual(['Tentacle', 'Tentacle', 'Tentacle']);
+    expect(m.actions[1].attackBonus).toBe(9);
+    expect(m.actions[1].damageDice).toBe('2d6+5');
+
+    const sp = normalizeOpen5eSpell(
+      {
+        name: 'Test Fireball',
+        level_int: 3,
+        school: 'Evocation',
+        casting_time: '1 action',
+        range: '150 feet',
+        components: 'V, S, M',
+        duration: 'Instantaneous',
+        dnd_class: 'Sorcerer, Wizard',
+        desc: 'Each creature in a 20-foot-radius sphere must make a Dexterity saving throw. A target takes 8d6 fire damage on a failed save, or half as much damage on a successful one.',
+      },
+      'WOTC-SRD'
+    );
+    expect(sp.classes).toEqual(expect.arrayContaining(['Sorcerer', 'Wizard']));
+    expect(sp.saveAbility).toBe('dex');
+    expect(sp.halfOnSave).toBe(true);
+    expect(sp.aoe).toEqual({ shape: 'sphere', sizeFt: 20 });
+
+    const mi = normalizeOpen5eMagicItem(
+      {
+        name: 'Cloak of Testing',
+        type: 'Wondrous item',
+        rarity: 'uncommon',
+        requires_attunement: 'requires attunement',
+        desc: 'You gain a +1 bonus to AC and saving throws.',
+      },
+      'WOTC-SRD'
+    );
+    expect(mi.reqAttune).toBe(true);
+    expect(mi.rarity).toBe('uncommon');
+  });
+
+  it('imports in-memory 5e.tools .zip via fflate and round-trips Campaign Book Pack in IndexedDB', async () => {
+    const zipBytes = zipSync({
+      'data/bestiary/bestiary-ztest.json': strToU8(
+        JSON.stringify({
+          monster: [
+            {
+              name: 'Zip Slime',
+              source: 'ZTEST',
+              size: ['M'],
+              type: 'ooze',
+              ac: [8],
+              hp: { average: 22, formula: '3d8+9' },
+              str: 12, dex: 6, con: 16, int: 1, wis: 6, cha: 2,
+              cr: '1',
+              action: [{ name: 'Pseudopod', entries: ['{@atk mw} {@hit 3} to hit. Hit: 4 ({@damage 1d6+1}) bludgeoning damage.'] }],
+            },
+          ],
+        })
+      ),
+      'data/spells/sources.json': strToU8(
+        JSON.stringify({ ZTEST: { 'Zip Bolt': { class: [{ name: 'Wizard' }] } } })
+      ),
+      'data/spells/spells-ztest.json': strToU8(
+        JSON.stringify({
+          spell: [
+            {
+              name: 'Zip Bolt',
+              source: 'ZTEST',
+              level: 1,
+              school: 'V',
+              time: [{ number: 1, unit: 'action' }],
+              range: { type: 'point', distance: { type: 'feet', amount: 60 } },
+              components: { v: true },
+              duration: [{ type: 'instant' }],
+              entries: ['Deals {@damage 2d6} lightning damage.'],
+            },
+          ],
+        })
+      ),
+      'data/optionalfeatures.json': strToU8(
+        JSON.stringify({
+          optionalfeature: [
+            { name: 'Zip Invocation', source: 'ZTEST', featureType: ['EI'], entries: ['Test invocation entry.'] },
+          ],
+        })
+      ),
+    });
+
+    const imported = await importLocal5eToolsFiles([{ name: 'test_5etools.zip', bytes: zipBytes }]);
+    expect(imported.error).toBeUndefined();
+    expect(imported.totalCount).toBe(3);
+    expect(imported.books.some((b) => b.sourceCode === 'ZTEST')).toBe(true);
+
+    const exportedJson = await exportCampaignBookPack(['ZTEST']);
+    await uninstallBookBySource('ZTEST');
+    expect((await db.entities.where('source').equals('ZTEST').count())).toBe(0);
+
+    const reimported = await importCampaignBookPack(exportedJson);
+    expect(reimported.totalCount).toBe(3);
+    expect((await listInstalledBooks()).some((b) => b.sourceCode === 'ZTEST')).toBe(true);
+    expect((await db.entities.where('source').equals('ZTEST').count())).toBe(3);
+  });
+});
+
 
