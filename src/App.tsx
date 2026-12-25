@@ -8,6 +8,10 @@ import { useAppStore } from './store/useAppStore';
 import { initLiveObrContextMenus, isInsideOwlbearRodeo } from './obr/liveAdapter';
 import OBR from '@owlbear-rodeo/sdk';
 
+const BASE = import.meta.env.BASE_URL.endsWith('/')
+  ? import.meta.env.BASE_URL
+  : `${import.meta.env.BASE_URL}/`;
+
 function BackgroundController() {
   const bootstrap = useAppStore((s) => s.bootstrap);
   const toggleTokenTarget = useAppStore((s) => s.toggleTokenTarget);
@@ -21,15 +25,15 @@ function BackgroundController() {
       initLiveObrContextMenus({
         onOpenSheet: (id) => {
           setActiveSheetTokenId(id);
-          OBR.popover.open({ id: 'com.plutonium.obr/sheet', url: `/#/sheet?tokenId=${id}`, width: 540, height: 680 });
+          OBR.popover.open({ id: 'com.plutonium.obr/sheet', url: `${BASE}#/sheet?tokenId=${id}`, width: 540, height: 680 });
         },
         onToggleTarget: (id) => toggleTokenTarget(id),
         onOpenCompendium: () => {
-          OBR.modal.open({ id: 'com.plutonium.obr/modal', url: '/#/modal', fullScreen: true });
+          OBR.modal.open({ id: 'com.plutonium.obr/modal', url: `${BASE}#/modal`, fullScreen: true });
         },
         onOpenPolymorph: (id) => {
           setPolymorphTokenId(id);
-          OBR.popover.open({ id: 'com.plutonium.obr/sheet', url: `/#/sheet?tokenId=${id}`, width: 540, height: 680 });
+          OBR.popover.open({ id: 'com.plutonium.obr/sheet', url: `${BASE}#/sheet?tokenId=${id}`, width: 540, height: 680 });
         },
       });
     });
