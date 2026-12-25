@@ -2,15 +2,12 @@ import { create } from 'zustand';
 import type {
   ActiveAoeTemplate,
   ActorSheet,
-  AnyEntity5e,
   CombatLogEntry,
   CombatState,
   FloatingToast,
   JournalEntry,
   PendingCheckPrompt,
-  PlayerVisibilityMode,
   RoomSettings,
-  RulesetMode,
   SceneTokenItem,
   VirtualDiceRoll,
   CharacterVaultEntry,
@@ -22,10 +19,16 @@ import type {
   Feat5e,
   Item5e,
 } from '../types/dnd';
-import { DEFAULT_COMBAT_STATE, DEFAULT_ROOM_SETTINGS } from '../obr/metadata';
+import {
+  DEFAULT_ROOM_SETTINGS,
+  measureJsonBytes,
+  SCENE_COMBAT_KEY,
+  validateRoomMetadataBudget,
+} from '../obr/metadata';
 import { togglePauseState, canUserAct } from '../obr/pauseManager';
-import { generateSvgTokenDataUrl, sizeToGridCells } from '../obr/svgTokenGenerator';
+import { generateSvgTokenDataUrl, getHostedTokenUrl, sizeToGridCells } from '../obr/svgTokenGenerator';
 import { monsterToActorSheet, applyPolymorph, restoreTransformation } from '../rules/characterBuilders';
+import { canEditActor } from '../rules/permissions';
 import { SRD_MONSTERS, SRD_SPELLS, SRD_ITEMS, SRD_FEATS } from '../data/srd';
 import {
   applyConditionToActor,
@@ -43,11 +46,45 @@ import { item5eToInventory, recalculateActorAc } from '../rules/inventoryEngine'
 import { spellToActorEntry, grantSpellAsDm, getSpellSlotsForClassLevels } from '../rules/spellClassRules';
 import { applyFeatToActor } from '../rules/featPrereqRules';
 import { saveCharacterToVault, deleteCharacterFromVault, ensureSeeded, listVaultCharacters, listJournals, saveJournal } from '../data/db';
+import {
+  liveApplyPauseLocks,
+  liveBroadcastEvent,
+  liveClearAoeTemplates,
+  livePersistActor,
+  livePersistRoomSettings,
+  livePersistSceneCombat,
+  livePlaceAoeTemplate,
+  liveSpawnToken,
+  updateActionBadge,
+  type LiveBroadcastEvent,
+} from '../obr/liveBridge';
+import { computeTokenOverlayPlan, countShapesForDescriptor } from '../obr/localOverlayRenderer';
 
 export type ActivePerspective = 'GM' | 'player-aldric' | 'player-lyra';
 export type ModalTab = 'compendium' | 'charactermancer' | 'vault' | 'blocklist' | 'dm_tools' | 'settings';
+export type SceneId = 'scene-dragon-lair' | 'scene-tavern-ambush' | 'scene-empty';
 
-function createInitialDemoEncounter() {
+export interface SceneSnapshot {
+  id: SceneId;
+  name: string;
+  ready: boolean;
+  tokens: SceneTokenItem[];
+  actors: Record<string, ActorSheet>;
+  combat: CombatState;
+  aoeTemplates: ActiveAoeTemplate[];
+  lockedBeforePause?: Record<string, boolean>;
+}
+
+export interface ObrDiagnosticsStats {
+  roomMetaBytes: number;
+  roomMetaQuotaBytes: number;
+  roomMetaStatus: 'ok' | 'warn' | 'exceeded';
+  sceneMetaBytes: number;
+  localOverlayCount: number;
+  batchWriteCount: number;
+}
+
+function makeBaseParty() {
   const aldric: ActorSheet = {
     id: 'actor-aldric',
     name: 'Aldric',
@@ -79,34 +116,9 @@ function createInitialDemoEncounter() {
     hitDice: { die: 10, max: 5, current: 5 },
     deathSaves: { successes: 0, failures: 0 },
     actions: [
-      {
-        id: 'act-ald-multi',
-        name: 'Extra Attack (2× Longsword)',
-        category: 'action',
-        multiattackRefs: ['+1 Longsword', '+1 Longsword'],
-        description: 'โจมตีด้วย +1 Longsword 2 ครั้ง (Auto-Roll Multiattack)',
-      },
-      {
-        id: 'act-ald-sword',
-        name: '+1 Longsword',
-        category: 'action',
-        attackBonus: 8,
-        attackType: 'melee',
-        reachOrRange: '5 ft',
-        damageDice: '1d8+5',
-        damageType: 'slashing',
-        description: '+8 to hit, 1d8+5 slashing (+1 Magic)',
-      },
-      {
-        id: 'act-ald-smite',
-        name: 'Divine Smite',
-        category: 'bonus',
-        attackBonus: 8,
-        attackType: 'melee',
-        damageDice: '2d8',
-        damageType: 'radiant',
-        description: 'เสริมพลังศักดิ์สิทธิ์ +2d8 Radiant เมื่อโจมตีโดน',
-      },
+      { id: 'act-ald-multi', name: 'Extra Attack (2× Longsword)', category: 'action', multiattackRefs: ['+1 Longsword', '+1 Longsword'], description: 'โจมตีด้วย +1 Longsword 2 ครั้ง (Auto-Roll Multiattack)' },
+      { id: 'act-ald-sword', name: '+1 Longsword', category: 'action', attackBonus: 8, attackType: 'melee', reachOrRange: '5 ft', damageDice: '1d8+5', damageType: 'slashing', description: '+8 to hit, 1d8+5 slashing (+1 Magic)' },
+      { id: 'act-ald-smite', name: 'Divine Smite', category: 'bonus', attackBonus: 8, attackType: 'melee', damageDice: '2d8', damageType: 'radiant', description: 'เสริมพลังศักดิ์สิทธิ์ +2d8 Radiant เมื่อโจมตีโดน' },
       {
         id: 'act-ald-shove',
         name: 'Shield Bash (Shove)',
@@ -115,18 +127,7 @@ function createInitialDemoEncounter() {
         attackType: 'melee',
         damageDice: '1d4+4',
         damageType: 'bludgeoning',
-        autoTriggers: [
-          {
-            id: 'trig-shield-bash',
-            name: 'Topple (Shield Bash)',
-            timing: 'on_hit',
-            checkType: 'save',
-            ability: 'str',
-            dc: 15,
-            conditionOnFail: 'Prone',
-            notes: 'ล้ม Prone หาก STR Save ไม่ผ่าน',
-          },
-        ],
+        autoTriggers: [{ id: 'trig-shield-bash', name: 'Topple (Shield Bash)', timing: 'on_hit', checkType: 'save', ability: 'str', dc: 15, conditionOnFail: 'Prone', notes: 'ล้ม Prone หาก STR Save ไม่ผ่าน' }],
         description: 'กระแทกด้วยโล่ บังคับ DC 15 STR Save หรือล้ม Prone',
       },
     ],
@@ -155,7 +156,7 @@ function createInitialDemoEncounter() {
   };
   aldric.ac = recalculateActorAc(aldric);
 
-  const lyra: ActorSheet = {
+  const lyraBase: ActorSheet = {
     id: 'actor-lyra',
     name: 'Lyra',
     kind: 'pc',
@@ -213,8 +214,7 @@ function createInitialDemoEncounter() {
     concentratingOn: { spellName: 'Hold Person' },
     updatedAt: Date.now(),
   };
-  const warCaster = SRD_FEATS.find((f) => f.id === 'feat-war-caster-2014')!;
-  const lyraWithFeat = applyFeatToActor(lyra, warCaster);
+  const lyra = applyFeatToActor(lyraBase, SRD_FEATS.find((f) => f.id === 'feat-war-caster-2014')!);
 
   const vex: ActorSheet = {
     id: 'actor-vex',
@@ -264,61 +264,162 @@ function createInitialDemoEncounter() {
     updatedAt: Date.now(),
   };
 
-  const goblinDef = SRD_MONSTERS.find((m) => m.name === 'Goblin Boss')!;
-  const goblin = monsterToActorSheet(goblinDef, { hpOverride: 14 });
+  return { aldric, lyra, vex };
+}
+
+export function createInitialScenes(): Record<SceneId, SceneSnapshot> {
+  const { aldric, lyra, vex } = makeBaseParty();
+
+  const goblin = monsterToActorSheet(SRD_MONSTERS.find((m) => m.name === 'Goblin Boss')!);
   goblin.id = 'actor-goblin-boss';
+  goblin.hp = 14;
   goblin.conditions = [{ name: 'Prone' }];
 
-  const wolfDef = SRD_MONSTERS.find((m) => m.name === 'Dire Wolf')!;
-  const wolf = monsterToActorSheet(wolfDef);
+  const wolf = monsterToActorSheet(SRD_MONSTERS.find((m) => m.name === 'Dire Wolf')!);
   wolf.id = 'actor-dire-wolf';
 
-  const dragonDef = SRD_MONSTERS.find((m) => m.name === 'Young Red Dragon')!;
-  const dragon = monsterToActorSheet(dragonDef, { hpOverride: 112 });
+  const dragon = monsterToActorSheet(SRD_MONSTERS.find((m) => m.name === 'Young Red Dragon')!);
   dragon.id = 'actor-dragon';
+  dragon.hp = 112;
 
-  const tokens: SceneTokenItem[] = [
-    { id: 'tok-aldric', name: 'Aldric', imageUrl: generateSvgTokenDataUrl({ name: 'Aldric', type: 'pc', isPc: true, accentColor: '#38bdf8' }), position: { x: 470, y: 215 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: aldric.id, kind: 'pc', ownerPlayerId: 'player-aldric' } },
-    { id: 'tok-lyra', name: 'Lyra', imageUrl: generateSvgTokenDataUrl({ name: 'Lyra', type: 'pc', isPc: true, accentColor: '#a855f7' }), position: { x: 455, y: 365 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: lyraWithFeat.id, kind: 'pc', ownerPlayerId: 'player-lyra' } },
-    { id: 'tok-vex', name: 'Vex', imageUrl: generateSvgTokenDataUrl({ name: 'Vex', type: 'pc', isPc: true, accentColor: '#22c55e' }), position: { x: 565, y: 425 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: vex.id, kind: 'pc', ownerPlayerId: 'player-aldric' } },
-    { id: 'tok-goblin', name: 'Goblin Boss', imageUrl: generateSvgTokenDataUrl({ name: 'Goblin Boss', type: 'Fey', cr: '1' }), position: { x: 760, y: 195 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: goblin.id, kind: 'npc' } },
-    { id: 'tok-wolf', name: 'Dire Wolf', imageUrl: generateSvgTokenDataUrl({ name: 'Dire Wolf', type: 'Beast', cr: '1' }), position: { x: 745, y: 350 }, scale: { x: 2, y: 2 }, width: 82, height: 82, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: wolf.id, kind: 'npc' } },
-    { id: 'tok-dragon', name: 'Young Red Dragon', imageUrl: generateSvgTokenDataUrl({ name: 'Red Dragon', type: 'Dragon', cr: '10' }), position: { x: 965, y: 255 }, scale: { x: 2, y: 2 }, width: 102, height: 102, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: dragon.id, kind: 'npc' } },
-  ];
-
-  const actors: Record<string, ActorSheet> = {
-    [aldric.id]: aldric,
-    [lyraWithFeat.id]: lyraWithFeat,
-    [vex.id]: vex,
-    [goblin.id]: goblin,
-    [wolf.id]: wolf,
-    [dragon.id]: dragon,
-  };
-
-  const combat: CombatState = {
-    active: true,
-    round: 2,
-    turnIndex: 0,
-    order: [
-      { tokenId: 'tok-aldric', name: 'Aldric', initiative: 21, dexMod: 0 },
-      { tokenId: 'tok-goblin', name: 'Goblin Boss', initiative: 16, dexMod: 2 },
-      { tokenId: 'tok-lyra', name: 'Lyra', initiative: 14, dexMod: 3 },
-      { tokenId: 'tok-wolf', name: 'Dire Wolf', initiative: 12, dexMod: 2 },
-      { tokenId: 'tok-vex', name: 'Vex', initiative: 11, dexMod: 4 },
-      { tokenId: 'tok-dragon', name: 'Young Red Dragon', initiative: 9, dexMod: 0 },
+  const scene1: SceneSnapshot = {
+    id: 'scene-dragon-lair',
+    name: 'Scene 1: Red Dragon Lair',
+    ready: true,
+    tokens: [
+      { id: 'tok-aldric', name: 'Aldric', imageUrl: generateSvgTokenDataUrl({ name: 'Aldric', type: 'pc', isPc: true, accentColor: '#38bdf8' }), position: { x: 470, y: 215 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: aldric.id, kind: 'pc', ownerPlayerId: 'player-aldric' } },
+      { id: 'tok-lyra', name: 'Lyra', imageUrl: generateSvgTokenDataUrl({ name: 'Lyra', type: 'pc', isPc: true, accentColor: '#a855f7' }), position: { x: 455, y: 365 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: lyra.id, kind: 'pc', ownerPlayerId: 'player-lyra' } },
+      { id: 'tok-vex', name: 'Vex', imageUrl: generateSvgTokenDataUrl({ name: 'Vex', type: 'pc', isPc: true, accentColor: '#22c55e' }), position: { x: 565, y: 425 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: vex.id, kind: 'pc', ownerPlayerId: 'player-aldric' } },
+      { id: 'tok-goblin', name: 'Goblin Boss', imageUrl: generateSvgTokenDataUrl({ name: 'Goblin Boss', type: 'Fey', cr: '1' }), position: { x: 760, y: 195 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: goblin.id, kind: 'npc' } },
+      { id: 'tok-wolf', name: 'Dire Wolf', imageUrl: generateSvgTokenDataUrl({ name: 'Dire Wolf', type: 'Beast', cr: '1' }), position: { x: 745, y: 350 }, scale: { x: 2, y: 2 }, width: 82, height: 82, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: wolf.id, kind: 'npc' } },
+      { id: 'tok-dragon', name: 'Young Red Dragon', imageUrl: generateSvgTokenDataUrl({ name: 'Red Dragon', type: 'Dragon', cr: '10' }), position: { x: 965, y: 255 }, scale: { x: 2, y: 2 }, width: 102, height: 102, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: dragon.id, kind: 'npc' } },
     ],
-    targetsByPlayer: {
-      GM: ['tok-goblin'],
-      'player-aldric': ['tok-goblin'],
-      'player-lyra': ['tok-goblin', 'tok-wolf'],
+    actors: {
+      [aldric.id]: aldric,
+      [lyra.id]: lyra,
+      [vex.id]: vex,
+      [goblin.id]: goblin,
+      [wolf.id]: wolf,
+      [dragon.id]: dragon,
     },
+    combat: {
+      active: true,
+      round: 2,
+      turnIndex: 0,
+      order: [
+        { tokenId: 'tok-aldric', name: 'Aldric', initiative: 21, dexMod: 0 },
+        { tokenId: 'tok-goblin', name: 'Goblin Boss', initiative: 16, dexMod: 2 },
+        { tokenId: 'tok-lyra', name: 'Lyra', initiative: 14, dexMod: 3 },
+        { tokenId: 'tok-wolf', name: 'Dire Wolf', initiative: 12, dexMod: 2 },
+        { tokenId: 'tok-vex', name: 'Vex', initiative: 11, dexMod: 4 },
+        { tokenId: 'tok-dragon', name: 'Young Red Dragon', initiative: 9, dexMod: 0 },
+      ],
+      targetsByPlayer: {
+        GM: ['tok-goblin'],
+        'player-aldric': ['tok-goblin'],
+        'player-lyra': ['tok-goblin', 'tok-wolf'],
+      },
+    },
+    aoeTemplates: [],
   };
 
-  return { tokens, actors, combat };
+  // Scene 2: Independent Tavern Ambush encounter
+  const bandit = monsterToActorSheet(SRD_MONSTERS.find((m) => m.name === 'Bandit Captain')!);
+  bandit.id = 'actor-bandit-cap';
+  const mimic = monsterToActorSheet(SRD_MONSTERS.find((m) => m.name === 'Mimic')!);
+  mimic.id = 'actor-mimic';
+  const owlbear = monsterToActorSheet(SRD_MONSTERS.find((m) => m.name === 'Owlbear')!);
+  owlbear.id = 'actor-owlbear';
+
+  const scene2: SceneSnapshot = {
+    id: 'scene-tavern-ambush',
+    name: 'Scene 2: Tavern Ambush',
+    ready: true,
+    tokens: [
+      { id: 'tok-s2-aldric', name: 'Aldric', imageUrl: generateSvgTokenDataUrl({ name: 'Aldric', type: 'pc', isPc: true, accentColor: '#38bdf8' }), position: { x: 495, y: 270 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: aldric.id, kind: 'pc', ownerPlayerId: 'player-aldric' } },
+      { id: 'tok-s2-lyra', name: 'Lyra', imageUrl: generateSvgTokenDataUrl({ name: 'Lyra', type: 'pc', isPc: true, accentColor: '#a855f7' }), position: { x: 525, y: 405 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: lyra.id, kind: 'pc', ownerPlayerId: 'player-lyra' } },
+      { id: 'tok-s2-bandit', name: 'Bandit Captain', imageUrl: generateSvgTokenDataUrl({ name: 'Bandit Cap', type: 'Humanoid', cr: '2' }), position: { x: 760, y: 225 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: bandit.id, kind: 'npc' } },
+      { id: 'tok-s2-mimic', name: 'Mimic', imageUrl: generateSvgTokenDataUrl({ name: 'Mimic', type: 'Monstrosity', cr: '2' }), position: { x: 840, y: 375 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: mimic.id, kind: 'npc' } },
+      { id: 'tok-s2-owlbear', name: 'Owlbear', imageUrl: generateSvgTokenDataUrl({ name: 'Owlbear', type: 'Monstrosity', cr: '3' }), position: { x: 960, y: 270 }, scale: { x: 2, y: 2 }, width: 84, height: 84, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: owlbear.id, kind: 'npc' } },
+    ],
+    actors: {
+      [aldric.id]: aldric,
+      [lyra.id]: lyra,
+      [bandit.id]: bandit,
+      [mimic.id]: mimic,
+      [owlbear.id]: owlbear,
+    },
+    combat: {
+      active: true,
+      round: 1,
+      turnIndex: 0,
+      order: [
+        { tokenId: 'tok-s2-bandit', name: 'Bandit Captain', initiative: 19, dexMod: 3 },
+        { tokenId: 'tok-s2-aldric', name: 'Aldric', initiative: 15, dexMod: 0 },
+        { tokenId: 'tok-s2-owlbear', name: 'Owlbear', initiative: 13, dexMod: 1 },
+        { tokenId: 'tok-s2-lyra', name: 'Lyra', initiative: 10, dexMod: 3 },
+        { tokenId: 'tok-s2-mimic', name: 'Mimic', initiative: 7, dexMod: 1 },
+      ],
+      targetsByPlayer: { GM: ['tok-s2-bandit'] },
+    },
+    aoeTemplates: [],
+  };
+
+  const sceneEmpty: SceneSnapshot = {
+    id: 'scene-empty',
+    name: 'No Scene Loaded (Test Empty)',
+    ready: false,
+    tokens: [],
+    actors: {},
+    combat: { active: false, round: 1, turnIndex: 0, order: [], targetsByPlayer: {} },
+    aoeTemplates: [],
+  };
+
+  return {
+    'scene-dragon-lair': scene1,
+    'scene-tavern-ambush': scene2,
+    'scene-empty': sceneEmpty,
+  };
+}
+
+function computeStats(
+  settings: RoomSettings,
+  combat: CombatState,
+  tokens: SceneTokenItem[],
+  actors: Record<string, ActorSheet>,
+  perspective: ActivePerspective,
+  prevBatchCount: number,
+  lockedBeforePause?: Record<string, boolean>,
+  incrementBatch = false
+): ObrDiagnosticsStats {
+  const budget = validateRoomMetadataBudget(settings);
+  const sceneBytes = measureJsonBytes({ [SCENE_COMBAT_KEY]: { combat, lockedBeforePause } });
+  const plan = computeTokenOverlayPlan(tokens, actors, {
+    role: perspective === 'GM' ? 'GM' : 'PLAYER',
+    visibilityMode: settings.playerVisibilityMode,
+    activeTurnTokenId: combat.order[combat.turnIndex]?.tokenId,
+    myTargets: combat.targetsByPlayer[perspective] || [],
+  });
+  const localOverlayCount = Object.values(plan).reduce((s, d) => s + countShapesForDescriptor(d), 0);
+  return {
+    roomMetaBytes: budget.bytes,
+    roomMetaQuotaBytes: budget.quotaBytes,
+    roomMetaStatus: budget.status,
+    sceneMetaBytes: sceneBytes,
+    localOverlayCount,
+    batchWriteCount: incrementBatch ? prevBatchCount + 1 : prevBatchCount,
+  };
 }
 
 interface AppState {
   initialized: boolean;
+  liveObrMode: boolean;
+  obrRole: 'GM' | 'PLAYER';
+  obrPlayerId: string;
+  sceneReady: boolean;
+  activeSceneId: SceneId;
+  scenes: Record<SceneId, SceneSnapshot>;
+  obrStats: ObrDiagnosticsStats;
   perspective: ActivePerspective;
   settings: RoomSettings;
   tokens: SceneTokenItem[];
@@ -338,6 +439,10 @@ interface AppState {
   entitiesVersion: number;
 
   bootstrap: () => Promise<void>;
+  attachLiveState: (patch: Partial<Pick<AppState, 'liveObrMode' | 'obrRole' | 'obrPlayerId' | 'sceneReady' | 'perspective' | 'settings' | 'tokens' | 'actors' | 'combat'>>) => void;
+  applyLiveBroadcast: (ev: LiveBroadcastEvent) => void;
+  setLiveOverlayStats: (shapeCount: number, changed: boolean) => void;
+  switchScene: (sceneId: SceneId) => void;
   bumpEntitiesVersion: () => void;
   setPerspective: (p: ActivePerspective) => void;
   updateSettings: (patch: Partial<RoomSettings>) => void;
@@ -385,23 +490,37 @@ interface AppState {
   clearLogs: () => void;
 }
 
-const initial = createInitialDemoEncounter();
+const initialScenes = createInitialScenes();
+const firstScene = initialScenes['scene-dragon-lair'];
+const initialStats = computeStats(DEFAULT_ROOM_SETTINGS, firstScene.combat, firstScene.tokens, firstScene.actors, 'GM', 1);
+
+function currentRoleAndPlayer(s: AppState): { role: 'GM' | 'PLAYER'; playerId: string } {
+  if (s.liveObrMode) return { role: s.obrRole, playerId: s.obrPlayerId };
+  return { role: s.perspective === 'GM' ? 'GM' : 'PLAYER', playerId: s.perspective };
+}
 
 export const useAppStore = create<AppState>((set, get) => ({
   initialized: false,
+  liveObrMode: false,
+  obrRole: 'GM',
+  obrPlayerId: 'GM',
+  sceneReady: true,
+  activeSceneId: 'scene-dragon-lair',
+  scenes: initialScenes,
+  obrStats: initialStats,
   perspective: 'GM',
   settings: DEFAULT_ROOM_SETTINGS,
-  tokens: initial.tokens,
-  actors: initial.actors,
-  combat: initial.combat,
+  tokens: firstScene.tokens,
+  actors: firstScene.actors,
+  combat: firstScene.combat,
   logs: [
     {
       id: 'log-welcome',
       timestamp: Date.now(),
-      actorName: 'Plutonium OBR',
+      actorName: 'Plutonium OBR v1.1',
       kind: 'system',
-      title: 'Pretend Room พร้อมใช้งาน!',
-      body: 'ลองคลิกที่ Token บนแมพ หรือเปิด Action Popover เพื่อทดสอบ Attack + Auto Save/Check, AoE Fireball, Virtual Dice (Avrae), Charactermancer และ Pause เกมได้เลย',
+      title: 'Pretend Room พร้อมจำลองห้อง Owlbear Rodeo 2.0 จริง!',
+      body: 'ลองสลับ Scene ด้านบน (Red Dragon Lair / Tavern Ambush / No Scene), ดูแถบ OBR Inspector ด้านล่าง, และสลับสิทธิ์ GM/Player เพื่อทดสอบ Role Filter & Metadata Quota',
     },
   ],
   pendingPrompts: [],
@@ -419,11 +538,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   bootstrap: async () => {
     if (get().initialized) return;
     await ensureSeeded();
-    const [vaultEntries, journals] = await Promise.all([
-      listVaultCharacters(),
-      listJournals(),
-    ]);
-    // Seed starter PCs into vault if empty so Character Vault showcases immediately
+    const [vaultEntries, journals] = await Promise.all([listVaultCharacters(), listJournals()]);
     if (vaultEntries.length === 0) {
       const seedEntries: CharacterVaultEntry[] = ['actor-aldric', 'actor-lyra', 'actor-vex']
         .map((id) => get().actors[id])
@@ -440,24 +555,147 @@ export const useAppStore = create<AppState>((set, get) => ({
           sheet,
           updatedAt: Date.now(),
         }));
-      for (const e of seedEntries) {
-        await saveCharacterToVault(e);
-      }
+      for (const e of seedEntries) await saveCharacterToVault(e);
       set({ vaultEntries: seedEntries, journals, initialized: true });
       return;
     }
     set({ vaultEntries, journals, initialized: true });
   },
 
+  attachLiveState: (patch) => {
+    set((s) => {
+      const next = { ...s, ...patch };
+      return {
+        ...patch,
+        obrStats: computeStats(
+          next.settings,
+          next.combat,
+          next.tokens,
+          next.actors,
+          next.perspective,
+          s.obrStats.batchWriteCount,
+          next.settings.lockedBeforePause
+        ),
+      };
+    });
+  },
+
+  applyLiveBroadcast: (ev) => {
+    if (ev.type === 'log') {
+      set((s) => ({ logs: [ev.entry, ...s.logs.filter((l) => l.id !== ev.entry.id)].slice(0, 80) }));
+    } else if (ev.type === 'roll') {
+      set({ latestRoll: ev.roll, showDiceOverlay: true });
+    } else if (ev.type === 'prompt_add') {
+      set((s) => ({ pendingPrompts: [ev.prompt, ...s.pendingPrompts.filter((p) => p.id !== ev.prompt.id)] }));
+    } else if (ev.type === 'prompt_update') {
+      set((s) => ({ pendingPrompts: s.pendingPrompts.map((p) => (p.id === ev.prompt.id ? ev.prompt : p)) }));
+    } else if (ev.type === 'prompt_dismiss') {
+      set((s) => ({ pendingPrompts: s.pendingPrompts.filter((p) => p.id !== ev.promptId) }));
+    } else if (ev.type === 'target_sync') {
+      set((s) => ({
+        combat: {
+          ...s.combat,
+          targetsByPlayer: { ...s.combat.targetsByPlayer, [ev.playerId]: ev.targetIds },
+        },
+      }));
+    }
+  },
+
+  setLiveOverlayStats: (shapeCount, changed) => {
+    set((s) => ({
+      obrStats: {
+        ...s.obrStats,
+        localOverlayCount: shapeCount,
+        batchWriteCount: changed ? s.obrStats.batchWriteCount + 1 : s.obrStats.batchWriteCount,
+      },
+    }));
+  },
+
+  switchScene: (sceneId) => {
+    const s = get();
+    if (s.liveObrMode) return;
+    // Save current scene snapshot before switching
+    const updatedScenes: Record<SceneId, SceneSnapshot> = {
+      ...s.scenes,
+      [s.activeSceneId]: {
+        ...s.scenes[s.activeSceneId],
+        tokens: s.tokens,
+        actors: s.actors,
+        combat: s.combat,
+        aoeTemplates: s.aoeTemplates,
+        lockedBeforePause: s.settings.lockedBeforePause,
+      },
+    };
+    const target = updatedScenes[sceneId];
+    set({
+      scenes: updatedScenes,
+      activeSceneId: sceneId,
+      sceneReady: target.ready,
+      tokens: target.tokens,
+      actors: target.actors,
+      combat: target.combat,
+      aoeTemplates: target.aoeTemplates,
+      activeSheetTokenId: null,
+      obrStats: computeStats(s.settings, target.combat, target.tokens, target.actors, s.perspective, s.obrStats.batchWriteCount, target.lockedBeforePause, true),
+    });
+    get().addLog({
+      id: `log-scn-${Date.now()}`,
+      timestamp: Date.now(),
+      actorName: 'OBR Scene',
+      kind: 'system',
+      title: `สลับฉาก → ${target.name}`,
+      body: target.ready
+        ? `โหลด ${target.tokens.length} Tokens และ Initiative Round ${target.combat.round} แยกอิสระตามฉากเรียบร้อย`
+        : 'จำลองสถานะ OBR.scene.isReady() === false (ยังไม่ได้เปิดแมพในห้อง)',
+    });
+  },
+
   bumpEntitiesVersion: () => set((s) => ({ entitiesVersion: s.entitiesVersion + 1 })),
-  setPerspective: (perspective) => set({ perspective }),
-  updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
+
+  setPerspective: (perspective) =>
+    set((s) => ({
+      perspective,
+      obrStats: computeStats(s.settings, s.combat, s.tokens, s.actors, perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause),
+    })),
+
+  updateSettings: (patch) => {
+    const s = get();
+    const nextSettings: RoomSettings = { ...s.settings, ...patch };
+    const budget = validateRoomMetadataBudget(nextSettings);
+    if (budget.status === 'exceeded') {
+      get().addLog({
+        id: `log-quota-${Date.now()}`,
+        timestamp: Date.now(),
+        actorName: 'Metadata Guard',
+        kind: 'system',
+        title: '⚠️ ปฏิเสธการบันทึก Room Metadata',
+        body: budget.error || 'เกินขนาดโควต้าปลอดภัย 12 KB',
+      });
+      return;
+    }
+    set({
+      settings: nextSettings,
+      obrStats: computeStats(nextSettings, s.combat, s.tokens, s.actors, s.perspective, s.obrStats.batchWriteCount, nextSettings.lockedBeforePause, true),
+    });
+    if (s.liveObrMode) livePersistRoomSettings(nextSettings);
+  },
 
   togglePause: () => {
-    const { perspective, settings, tokens } = get();
-    if (perspective !== 'GM') return;
-    const res = togglePauseState(settings, tokens, 'GM');
-    set({ settings: res.settings, tokens: res.tokens });
+    const s = get();
+    const { role } = currentRoleAndPlayer(s);
+    if (role !== 'GM') return;
+    const res = togglePauseState(s.settings, s.tokens, 'GM');
+    set({
+      settings: res.settings,
+      tokens: res.tokens,
+      obrStats: computeStats(res.settings, s.combat, res.tokens, s.actors, s.perspective, s.obrStats.batchWriteCount, res.settings.lockedBeforePause, true),
+    });
+    if (s.liveObrMode) {
+      livePersistRoomSettings(res.settings);
+      livePersistSceneCombat({ combat: s.combat, lockedBeforePause: res.settings.lockedBeforePause });
+      liveApplyPauseLocks(res.settings.paused, s.tokens, s.settings.lockedBeforePause || {});
+      updateActionBadge(res.settings.paused ? '⏸' : undefined, '#f59e0b');
+    }
     get().addLog({
       id: `log-pause-${Date.now()}`,
       timestamp: Date.now(),
@@ -465,7 +703,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       kind: 'system',
       title: res.settings.paused ? '⏸ เกมถูก Pause (Freeze Players)' : '▶️ ดำเนินเกมต่อ (Unpaused)',
       body: res.settings.paused
-        ? 'ล็อก Token ผู้เล่นทั้งหมดและระงับการทอยเต๋า/แก้ไข Sheet ฝั่งผู้เล่นชั่วคราว (GM ยังควบคุมได้เต็มที่)'
+        ? 'ล็อก Token ผู้เล่นทั้งหมด (เก็บสถานะล็อกเดิมใน Scene Metadata) และระงับการทอยเต๋าฝั่งผู้เล่น'
         : 'ปลดล็อก Token ผู้เล่นกลับสู่สถานะเดิมเรียบร้อยแล้ว',
     });
   },
@@ -476,58 +714,87 @@ export const useAppStore = create<AppState>((set, get) => ({
   dismissDiceOverlay: () => set({ showDiceOverlay: false }),
 
   moveToken: (tokenId, pos) => {
-    const { settings, perspective, tokens } = get();
+    const { settings, tokens, actors } = get();
+    const { role, playerId } = currentRoleAndPlayer(get());
     const tok = tokens.find((t) => t.id === tokenId);
     if (!tok) return;
-    const role = perspective === 'GM' ? 'GM' : 'PLAYER';
     if (!canUserAct(settings, role)) return;
     if (role === 'PLAYER' && tok.locked) return;
+    const actor = actors[tok.metadata?.actorId as string];
+    if (role === 'PLAYER' && actor && !canEditActor(actor, role, playerId, settings.paused)) return;
     set((s) => ({
       tokens: s.tokens.map((t) => (t.id === tokenId ? { ...t, position: pos } : t)),
+      obrStats: { ...s.obrStats, batchWriteCount: s.obrStats.batchWriteCount + 1 },
     }));
   },
 
   toggleTokenTarget: (tokenId) => {
-    const { perspective, combat } = get();
-    const cur = combat.targetsByPlayer[perspective] || [];
+    const s = get();
+    const { playerId } = currentRoleAndPlayer(s);
+    const cur = s.combat.targetsByPlayer[playerId] || [];
     const next = cur.includes(tokenId) ? cur.filter((id) => id !== tokenId) : [...cur, tokenId];
+    const nextCombat = {
+      ...s.combat,
+      targetsByPlayer: { ...s.combat.targetsByPlayer, [playerId]: next },
+    };
     set({
-      combat: {
-        ...combat,
-        targetsByPlayer: { ...combat.targetsByPlayer, [perspective]: next },
-      },
+      combat: nextCombat,
+      obrStats: computeStats(s.settings, nextCombat, s.tokens, s.actors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
     });
+    if (s.liveObrMode) {
+      liveBroadcastEvent({ type: 'target_sync', playerId, targetIds: next });
+    }
   },
 
   getMyTargets: () => {
-    const { perspective, combat } = get();
-    return combat.targetsByPlayer[perspective] || [];
+    const s = get();
+    const { playerId } = currentRoleAndPlayer(s);
+    return s.combat.targetsByPlayer[playerId] || [];
   },
 
   updateActor: (actorId, updater) => {
-    set((s) => {
-      const existing = s.actors[actorId];
-      if (!existing) return s;
-      const updated = updater(existing);
-      return { actors: { ...s.actors, [actorId]: updated } };
+    const s = get();
+    const existing = s.actors[actorId];
+    if (!existing) return;
+    const { role, playerId } = currentRoleAndPlayer(s);
+    if (!canEditActor(existing, role, playerId, s.settings.paused)) return;
+    const updated = updater(existing);
+    const nextActors = { ...s.actors, [actorId]: updated };
+    set({
+      actors: nextActors,
+      obrStats: computeStats(s.settings, s.combat, s.tokens, nextActors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
     });
+    if (s.liveObrMode) {
+      const tok = s.tokens.find((t) => t.metadata.actorId === actorId);
+      if (tok) livePersistActor(tok.id, updated);
+    }
   },
 
   adjustTokenHp: (tokenId, delta, dmgType = 'bludgeoning') => {
-    const { tokens, actors } = get();
-    const tok = tokens.find((t) => t.id === tokenId);
+    const s = get();
+    const { role, playerId } = currentRoleAndPlayer(s);
+    const tok = s.tokens.find((t) => t.id === tokenId);
     const actorId = tok?.metadata?.actorId as string | undefined;
-    if (!actorId || !actors[actorId]) return;
-    const actor = actors[actorId];
+    if (!actorId || !s.actors[actorId]) return;
+    const actor = s.actors[actorId];
+    if (!canEditActor(actor, role, playerId, s.settings.paused)) return;
 
     if (delta < 0) {
       const { actor: updated, calc, concentrationPrompt } = applyDamageToActor(actor, Math.abs(delta), dmgType);
-      set((s) => ({
-        actors: { ...s.actors, [actorId]: updated },
+      const nextActors = { ...s.actors, [actorId]: updated };
+      set({
+        actors: nextActors,
         pendingPrompts: concentrationPrompt
           ? [{ ...concentrationPrompt, targets: [{ ...concentrationPrompt.targets[0], tokenId }] }, ...s.pendingPrompts]
           : s.pendingPrompts,
-      }));
+        obrStats: computeStats(s.settings, s.combat, s.tokens, nextActors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
+      });
+      if (s.liveObrMode) {
+        livePersistActor(tokenId, updated);
+        if (concentrationPrompt) {
+          liveBroadcastEvent({ type: 'prompt_add', prompt: { ...concentrationPrompt, targets: [{ ...concentrationPrompt.targets[0], tokenId }] } });
+        }
+      }
       get().pushToast(tokenId, `-${calc.final} ${dmgType}${calc.reason ? ` (${calc.reason})` : ''}`, 'red');
       get().addLog({
         id: `log-dmg-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -540,7 +807,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     } else if (delta > 0) {
       const updated = applyHealToActor(actor, delta);
-      set((s) => ({ actors: { ...s.actors, [actorId]: updated } }));
+      const nextActors = { ...s.actors, [actorId]: updated };
+      set({
+        actors: nextActors,
+        obrStats: computeStats(s.settings, s.combat, s.tokens, nextActors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
+      });
+      if (s.liveObrMode) livePersistActor(tokenId, updated);
       get().pushToast(tokenId, `+${delta} HP`, 'green');
     }
   },
@@ -557,11 +829,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   spawnMonsterToken: (monster, options = {}) => {
+    const s = get();
+    if (!s.sceneReady) {
+      get().addLog({ id: `log-noscene-${Date.now()}`, timestamp: Date.now(), actorName: 'OBR Scene', kind: 'system', title: '⚠️ ยังไม่ได้เปิด Scene', body: 'กรุณาเปิดแมพ (Scene) ก่อนเสก Token ลงฉาก' });
+      return;
+    }
     const count = Math.max(1, Math.min(8, options.count ?? 1));
     const scale = sizeToGridCells(monster.size);
     const newTokens: SceneTokenItem[] = [];
     const newActors: Record<string, ActorSheet> = {};
-    const tokenImg = monster.tokenUrl || generateSvgTokenDataUrl({ name: monster.name, type: monster.type, cr: monster.cr });
+    const hostedUrl = getHostedTokenUrl(monster.type, false);
 
     for (let i = 0; i < count; i++) {
       let hp = monster.hp;
@@ -572,75 +849,94 @@ export const useAppStore = create<AppState>((set, get) => ({
         hpOverride: hp,
         nameOverride: count > 1 ? `${monster.name} ${i + 1}` : monster.name,
       });
+      actor.tokenUrl = monster.tokenUrl || hostedUrl;
+      if (s.liveObrMode) {
+        liveSpawnToken(actor, actor.tokenUrl);
+        continue;
+      }
       const tokId = `tok-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 5)}`;
       newActors[actor.id] = actor;
       newTokens.push({
         id: tokId,
         name: actor.name,
         imageUrl: generateSvgTokenDataUrl({ name: monster.name, type: monster.type, cr: monster.cr }),
-        position: { x: 320 + (i % 4) * 72, y: 120 + Math.floor(i / 4) * 78 },
+        position: { x: 640 + (i % 4) * 72, y: 120 + Math.floor(i / 4) * 78 },
         scale: { x: scale, y: scale },
         width: Math.max(46, Math.round(56 * Math.min(scale, 2.2))),
         height: Math.max(46, Math.round(56 * Math.min(scale, 2.2))),
         layer: 'CHARACTER',
         visible: true,
         locked: false,
-        metadata: { actorId: actor.id, kind: 'npc', mirrorImageUrl: tokenImg },
+        metadata: { actorId: actor.id, kind: 'npc', hostedTokenUrl: hostedUrl },
       });
     }
 
-    set((s) => ({
-      tokens: [...s.tokens, ...newTokens],
-      actors: { ...s.actors, ...newActors },
-    }));
+    if (!s.liveObrMode) {
+      const nextTokens = [...s.tokens, ...newTokens];
+      const nextActors = { ...s.actors, ...newActors };
+      set({
+        tokens: nextTokens,
+        actors: nextActors,
+        obrStats: computeStats(s.settings, s.combat, nextTokens, nextActors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
+      });
+    }
     get().addLog({
       id: `log-spawn-${Date.now()}`,
       timestamp: Date.now(),
       actorName: 'Plutonium Spawner',
       kind: 'system',
       title: `เสก ${monster.name} ×${count} ลงแมพแล้ว`,
-      body: `AC ${monster.ac} • Size ${monster.size} • CR ${monster.cr} (${monster.source})`,
+      body: `AC ${monster.ac} • Size ${monster.size} • CR ${monster.cr} • Artwork: ${hostedUrl.split('/').pop()}`,
     });
   },
 
   bindMonsterToToken: (tokenId, monster) => {
+    const s = get();
+    const { role } = currentRoleAndPlayer(s);
+    if (role !== 'GM') return;
     const actor = monsterToActorSheet(monster);
     const scale = sizeToGridCells(monster.size);
-    set((s) => ({
+    set({
       actors: { ...s.actors, [actor.id]: actor },
       tokens: s.tokens.map((t) =>
         t.id === tokenId
-          ? {
-              ...t,
-              name: monster.name,
-              scale: { x: scale, y: scale },
-              metadata: { ...t.metadata, actorId: actor.id, kind: 'npc' },
-            }
+          ? { ...t, name: monster.name, scale: { x: scale, y: scale }, metadata: { ...t.metadata, actorId: actor.id, kind: 'npc' } }
           : t
       ),
-    }));
+    });
+    if (s.liveObrMode) livePersistActor(tokenId, actor);
   },
 
   spawnVaultCharacter: (entry) => {
+    const s = get();
+    if (!s.sceneReady) return;
     const sheetCopy: ActorSheet = { ...entry.sheet, id: `${entry.sheet.id}-${Date.now()}`, updatedAt: Date.now() };
+    const hostedUrl = getHostedTokenUrl('pc', true);
+    if (s.liveObrMode) {
+      liveSpawnToken(sheetCopy, hostedUrl);
+      return;
+    }
     const tokId = `tok-pc-${Date.now()}`;
     const tok: SceneTokenItem = {
       id: tokId,
       name: sheetCopy.name,
       imageUrl: generateSvgTokenDataUrl({ name: sheetCopy.name, type: 'pc', isPc: true, accentColor: '#38bdf8' }),
-      position: { x: 260, y: 180 },
+      position: { x: 470, y: 145 },
       scale: { x: 1, y: 1 },
       width: 56,
       height: 56,
       layer: 'CHARACTER',
       visible: true,
       locked: false,
-      metadata: { actorId: sheetCopy.id, kind: 'pc', ownerPlayerId: sheetCopy.ownerPlayerId || 'player-aldric' },
+      metadata: { actorId: sheetCopy.id, kind: 'pc', ownerPlayerId: sheetCopy.ownerPlayerId || 'player-aldric', hostedTokenUrl: hostedUrl },
     };
-    set((s) => ({
-      tokens: [...s.tokens, tok],
-      actors: { ...s.actors, [sheetCopy.id]: sheetCopy },
-    }));
+    const nextTokens = [...s.tokens, tok];
+    const nextActors = { ...s.actors, [sheetCopy.id]: sheetCopy };
+    set({
+      tokens: nextTokens,
+      actors: nextActors,
+      obrStats: computeStats(s.settings, s.combat, nextTokens, nextActors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
+    });
     get().addLog({
       id: `log-vspawn-${Date.now()}`,
       timestamp: Date.now(),
@@ -665,8 +961,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       updatedAt: Date.now(),
     };
     await saveCharacterToVault(entry);
-    const list = await listVaultCharacters();
-    set({ vaultEntries: list });
+    set({ vaultEntries: await listVaultCharacters() });
   },
 
   deleteVaultEntry: async (id) => {
@@ -680,66 +975,60 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   polymorphToken: (tokenId, form, mode) => {
-    const tok = get().tokens.find((t) => t.id === tokenId);
+    const s = get();
+    const { role } = currentRoleAndPlayer(s);
+    if (role !== 'GM') return;
+    const tok = s.tokens.find((t) => t.id === tokenId);
     const actorId = tok?.metadata?.actorId as string | undefined;
-    if (!actorId || !get().actors[actorId]) return;
+    if (!actorId || !s.actors[actorId]) return;
     const scale = sizeToGridCells(form.size);
-    set((s) => ({
-      actors: { ...s.actors, [actorId]: applyPolymorph(s.actors[actorId], form, mode) },
+    const transformed = applyPolymorph(s.actors[actorId], form, mode);
+    set({
+      actors: { ...s.actors, [actorId]: transformed },
       tokens: s.tokens.map((t) =>
         t.id === tokenId
-          ? {
-              ...t,
-              scale: { x: scale, y: scale },
-              imageUrl: generateSvgTokenDataUrl({ name: form.name, type: form.type, cr: form.cr, accentColor: '#f59e0b' }),
-            }
+          ? { ...t, scale: { x: scale, y: scale }, imageUrl: generateSvgTokenDataUrl({ name: form.name, type: form.type, cr: form.cr, accentColor: '#f59e0b' }) }
           : t
       ),
-    }));
+    });
+    if (s.liveObrMode) livePersistActor(tokenId, transformed);
     get().pushToast(tokenId, `→ ${form.name}`, 'purple');
   },
 
   restoreTokenForm: (tokenId) => {
-    const tok = get().tokens.find((t) => t.id === tokenId);
+    const s = get();
+    const tok = s.tokens.find((t) => t.id === tokenId);
     const actorId = tok?.metadata?.actorId as string | undefined;
-    if (!actorId || !get().actors[actorId]) return;
-    const restored = restoreTransformation(get().actors[actorId]);
-    set((s) => ({
+    if (!actorId || !s.actors[actorId]) return;
+    const restored = restoreTransformation(s.actors[actorId]);
+    set({
       actors: { ...s.actors, [actorId]: restored },
       tokens: s.tokens.map((t) =>
         t.id === tokenId
-          ? {
-              ...t,
-              scale: { x: 1, y: 1 },
-              imageUrl: generateSvgTokenDataUrl({ name: restored.name, type: restored.kind === 'pc' ? 'pc' : restored.type, isPc: restored.kind === 'pc' }),
-            }
+          ? { ...t, scale: { x: 1, y: 1 }, imageUrl: generateSvgTokenDataUrl({ name: restored.name, type: restored.kind === 'pc' ? 'pc' : restored.type, isPc: restored.kind === 'pc' }) }
           : t
       ),
-    }));
+    });
+    if (s.liveObrMode) livePersistActor(tokenId, restored);
     get().pushToast(tokenId, 'Restored!', 'cyan');
   },
 
   rollAvrae: (cmd, actorTokenId) => {
-    const { settings, perspective, tokens, actors } = get();
-    if (!canUserAct(settings, perspective === 'GM' ? 'GM' : 'PLAYER')) {
-      get().addLog({
-        id: `log-blocked-${Date.now()}`,
-        timestamp: Date.now(),
-        actorName: 'System',
-        kind: 'system',
-        title: '⏸ เกมถูก Pause อยู่',
-        body: 'ไม่สามารถทอยเต๋าได้จนกว่า GM จะ Unpause เกม',
-      });
+    const s = get();
+    const { role } = currentRoleAndPlayer(s);
+    if (!canUserAct(s.settings, role)) {
+      get().addLog({ id: `log-blocked-${Date.now()}`, timestamp: Date.now(), actorName: 'System', kind: 'system', title: '⏸ เกมถูก Pause อยู่', body: 'ไม่สามารถทอยเต๋าได้จนกว่า GM จะ Unpause เกม' });
       return null;
     }
-    const tok = actorTokenId ? tokens.find((t) => t.id === actorTokenId) : undefined;
-    const actor = tok ? actors[tok.metadata.actorId as string] : undefined;
+    const tok = actorTokenId ? s.tokens.find((t) => t.id === actorTokenId) : undefined;
+    const actor = tok ? s.actors[tok.metadata.actorId as string] : undefined;
     const roll = executeAvraeCommand(cmd, actor);
     set({ latestRoll: roll, showDiceOverlay: true });
+    if (s.liveObrMode) liveBroadcastEvent({ type: 'roll', roll });
     get().addLog({
       id: `log-roll-${Date.now()}`,
       timestamp: Date.now(),
-      actorName: actor?.name || (perspective === 'GM' ? 'GM' : perspective),
+      actorName: actor?.name || (role === 'GM' ? 'GM' : s.perspective),
       actorTokenId,
       kind: 'dice',
       title: roll.label,
@@ -750,13 +1039,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   rollTokenAttack: (attackerTokenId, action, mode = 'normal') => {
-    const { settings, perspective, tokens, actors } = get();
-    if (!canUserAct(settings, perspective === 'GM' ? 'GM' : 'PLAYER')) return;
-    const atkTok = tokens.find((t) => t.id === attackerTokenId);
-    const attacker = atkTok ? actors[atkTok.metadata.actorId as string] : undefined;
-    if (!attacker) return;
+    const s = get();
+    const { role, playerId } = currentRoleAndPlayer(s);
+    if (!canUserAct(s.settings, role)) return;
+    const atkTok = s.tokens.find((t) => t.id === attackerTokenId);
+    const attacker = atkTok ? s.actors[atkTok.metadata.actorId as string] : undefined;
+    if (!attacker || !canEditActor(attacker, role, playerId, s.settings.paused)) return;
 
-    // Multiattack Auto-Roller!
     if (action.multiattackRefs && action.multiattackRefs.length > 0) {
       action.multiattackRefs.forEach((refName) => {
         const sub = attacker.actions.find((a) => a.name.toLowerCase() === refName.toLowerCase());
@@ -765,81 +1054,57 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
-    // Save-only monster action (like Dragon Breath / Frightful Presence)
     if (action.saveAbility && !action.attackBonus) {
       const targetIds = get().getMyTargets();
-      const targets = (targetIds.length ? targetIds : tokens.filter((t) => t.id !== attackerTokenId).map((t) => t.id))
+      const targets = (targetIds.length ? targetIds : s.tokens.filter((t) => t.id !== attackerTokenId).map((t) => t.id))
         .map((id) => {
-          const t = tokens.find((tk) => tk.id === id);
-          const a = t ? actors[t.metadata.actorId as string] : undefined;
+          const t = s.tokens.find((tk) => tk.id === id);
+          const a = t ? s.actors[t.metadata.actorId as string] : undefined;
           return t && a ? { tokenId: t.id, actor: a } : null;
         })
         .filter(Boolean) as { tokenId: string; actor: ActorSheet }[];
 
-      if (action.aoe) {
-        get().placeAoeTemplate(action.aoe.shape, action.aoe.sizeFt, action.name, atkTok?.position);
-      }
-
+      if (action.aoe) get().placeAoeTemplate(action.aoe.shape, action.aoe.sizeFt, action.name, atkTok?.position);
       const spellLike: ActorSpellEntry = {
-        spellId: action.id,
-        name: action.name,
-        level: 0,
-        school: 'Evocation',
-        castingTime: '1 Action',
-        range: 'Self',
-        concentration: false,
-        ritual: false,
-        prepared: true,
-        saveAbility: action.saveAbility,
-        halfOnSave: action.halfOnSave,
-        damageDice: action.damageDice,
-        damageType: action.damageType,
-        aoe: action.aoe,
-        conditionOnFail: action.autoTriggers?.[0]?.conditionOnFail,
-        description: action.description,
+        spellId: action.id, name: action.name, level: 0, school: 'Evocation', castingTime: '1 Action', range: 'Self',
+        concentration: false, ritual: false, prepared: true, saveAbility: action.saveAbility, halfOnSave: action.halfOnSave,
+        damageDice: action.damageDice, damageType: action.damageType, aoe: action.aoe,
+        conditionOnFail: action.autoTriggers?.[0]?.conditionOnFail, description: action.description,
       };
       const res = resolveSpellCast(attacker, spellLike, targets, { casterTokenId: attackerTokenId });
-      // Override DC to monster's exact saveDc
       if (res.pendingPrompt && action.saveDc) {
         res.pendingPrompt.dc = action.saveDc;
         res.pendingPrompt.title = `${action.name} (DC ${action.saveDc} ${action.saveAbility.toUpperCase()} Save)`;
         res.pendingPrompt.targets = res.pendingPrompt.targets.map((pt) => ({ ...pt, dc: action.saveDc! }));
       }
-      if (action.uses && action.uses.current > 0) {
-        get().updateActor(attacker.id, (a) => ({
-          ...a,
-          actions: a.actions.map((act) =>
-            act.id === action.id && act.uses ? { ...act, uses: { ...act.uses, current: act.uses.current - 1 } } : act
-          ),
-        }));
-      }
-      set((s) => ({
-        logs: [...res.logs, ...s.logs].slice(0, 80),
-        pendingPrompts: res.pendingPrompt ? [res.pendingPrompt, ...s.pendingPrompts] : s.pendingPrompts,
+      set((st) => ({
+        logs: [...res.logs, ...st.logs].slice(0, 80),
+        pendingPrompts: res.pendingPrompt ? [res.pendingPrompt, ...st.pendingPrompts] : st.pendingPrompts,
       }));
+      if (s.liveObrMode && res.pendingPrompt) liveBroadcastEvent({ type: 'prompt_add', prompt: res.pendingPrompt });
       return;
     }
 
     const myTargets = get().getMyTargets();
-    const fallbackTarget = tokens.find((t) => t.id !== attackerTokenId && t.metadata.kind !== atkTok?.metadata.kind);
+    const fallbackTarget = s.tokens.find((t) => t.id !== attackerTokenId && t.metadata.kind !== atkTok?.metadata.kind);
     const targetIds = myTargets.length > 0 ? myTargets : fallbackTarget ? [fallbackTarget.id] : [];
 
     for (const targetId of targetIds) {
-      const targetTok = tokens.find((t) => t.id === targetId);
-      const target = targetTok ? actors[targetTok.metadata.actorId as string] : undefined;
+      const targetTok = s.tokens.find((t) => t.id === targetId);
+      const target = targetTok ? s.actors[targetTok.metadata.actorId as string] : undefined;
       if (!target) continue;
-
-      const { log, autoPrompts } = resolveAttackAction(attacker, target, targetId, action, {
-        attackerTokenId,
-        mode,
-      });
-
-      set((s) => ({
-        latestRoll: log.roll || s.latestRoll,
+      const { log, autoPrompts } = resolveAttackAction(attacker, target, targetId, action, { attackerTokenId, mode });
+      set((st) => ({
+        latestRoll: log.roll || st.latestRoll,
         showDiceOverlay: Boolean(log.roll),
-        logs: [log, ...s.logs].slice(0, 80),
-        pendingPrompts: autoPrompts.length ? [...autoPrompts, ...s.pendingPrompts] : s.pendingPrompts,
+        logs: [log, ...st.logs].slice(0, 80),
+        pendingPrompts: autoPrompts.length ? [...autoPrompts, ...st.pendingPrompts] : st.pendingPrompts,
       }));
+      if (s.liveObrMode) {
+        liveBroadcastEvent({ type: 'log', entry: log });
+        if (log.roll) liveBroadcastEvent({ type: 'roll', roll: log.roll });
+        autoPrompts.forEach((p) => liveBroadcastEvent({ type: 'prompt_add', prompt: p }));
+      }
       get().pushToast(targetId, log.attackSummary?.isCrit ? 'CRIT!' : log.attackSummary?.hit ? `HIT (${log.attackSummary.damageTotal})` : 'MISS', log.attackSummary?.hit ? 'amber' : 'cyan');
     }
   },
@@ -851,94 +1116,78 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().adjustTokenHp(log.attackSummary.targetTokenId, -dmg, log.attackSummary.damageType);
     set((s) => ({
       logs: s.logs.map((l) =>
-        l.id === logId && l.attackSummary
-          ? { ...l, attackSummary: { ...l.attackSummary, applied: true } }
-          : l
+        l.id === logId && l.attackSummary ? { ...l, attackSummary: { ...l.attackSummary, applied: true } } : l
       ),
     }));
   },
 
   castTokenSpell: (casterTokenId, spell, slotLevel) => {
-    const { settings, perspective, tokens, actors } = get();
-    if (!canUserAct(settings, perspective === 'GM' ? 'GM' : 'PLAYER')) return;
-    const cTok = tokens.find((t) => t.id === casterTokenId);
-    const caster = cTok ? actors[cTok.metadata.actorId as string] : undefined;
-    if (!caster) return;
+    const s = get();
+    const { role, playerId } = currentRoleAndPlayer(s);
+    if (!canUserAct(s.settings, role)) return;
+    const cTok = s.tokens.find((t) => t.id === casterTokenId);
+    const caster = cTok ? s.actors[cTok.metadata.actorId as string] : undefined;
+    if (!caster || !canEditActor(caster, role, playerId, s.settings.paused)) return;
 
-    // Spend spell slot if leveled & not free DM use
     const useLevel = slotLevel ?? spell.level;
     if (useLevel > 0) {
       if (spell.freeUsesCurrent && spell.freeUsesCurrent > 0) {
         get().updateActor(caster.id, (a) => ({
           ...a,
-          spells: a.spells.map((sp) =>
-            sp.spellId === spell.spellId ? { ...sp, freeUsesCurrent: (sp.freeUsesCurrent || 1) - 1 } : sp
-          ),
+          spells: a.spells.map((sp) => (sp.spellId === spell.spellId ? { ...sp, freeUsesCurrent: (sp.freeUsesCurrent || 1) - 1 } : sp)),
         }));
       } else {
         get().updateActor(caster.id, (a) => ({
           ...a,
-          spellSlots: a.spellSlots.map((p) =>
-            p.level === useLevel && p.current > 0 ? { ...p, current: p.current - 1 } : p
-          ),
+          spellSlots: a.spellSlots.map((p) => (p.level === useLevel && p.current > 0 ? { ...p, current: p.current - 1 } : p)),
         }));
       }
     }
-
-    if (spell.concentration) {
-      get().updateActor(caster.id, (a) => ({ ...a, concentratingOn: { spellName: spell.name } }));
-    }
+    if (spell.concentration) get().updateActor(caster.id, (a) => ({ ...a, concentratingOn: { spellName: spell.name } }));
 
     let targetIds = get().getMyTargets();
     if (targetIds.length === 0) {
-      targetIds = spell.healDice ? [casterTokenId] : tokens.filter((t) => t.metadata.kind === 'npc').map((t) => t.id).slice(0, 2);
+      targetIds = spell.healDice ? [casterTokenId] : s.tokens.filter((t) => t.metadata.kind === 'npc').map((t) => t.id).slice(0, 2);
     }
-
     if (spell.aoe && targetIds.length > 0) {
-      const firstTok = tokens.find((t) => t.id === targetIds[0]);
+      const firstTok = s.tokens.find((t) => t.id === targetIds[0]);
       get().placeAoeTemplate(spell.aoe.shape, spell.aoe.sizeFt, spell.name, firstTok?.position);
     }
 
     const targets = targetIds
       .map((id) => {
-        const t = tokens.find((tk) => tk.id === id);
-        const a = t ? actors[t.metadata.actorId as string] : undefined;
+        const t = s.tokens.find((tk) => tk.id === id);
+        const a = t ? s.actors[t.metadata.actorId as string] : undefined;
         return t && a ? { tokenId: t.id, actor: a } : null;
       })
       .filter(Boolean) as { tokenId: string; actor: ActorSheet }[];
 
     const res = resolveSpellCast(caster, spell, targets, { casterTokenId, slotLevel: useLevel });
-
-    // Apply healing directly
     if (spell.healDice && res.logs[0]?.roll) {
       const amount = res.logs[0].roll.total;
       targets.forEach((t) => get().adjustTokenHp(t.tokenId, amount));
     }
-
-    set((s) => ({
-      latestRoll: res.logs[0]?.roll || s.latestRoll,
+    set((st) => ({
+      latestRoll: res.logs[0]?.roll || st.latestRoll,
       showDiceOverlay: Boolean(res.logs[0]?.roll),
-      logs: [...res.logs, ...s.logs].slice(0, 80),
-      pendingPrompts: res.pendingPrompt ? [res.pendingPrompt, ...s.pendingPrompts] : s.pendingPrompts,
+      logs: [...res.logs, ...st.logs].slice(0, 80),
+      pendingPrompts: res.pendingPrompt ? [res.pendingPrompt, ...st.pendingPrompts] : st.pendingPrompts,
     }));
+    if (s.liveObrMode && res.pendingPrompt) liveBroadcastEvent({ type: 'prompt_add', prompt: res.pendingPrompt });
   },
 
   rollPromptTarget: (promptId, targetTokenId) => {
-    const { pendingPrompts, tokens, actors } = get();
+    const { pendingPrompts, tokens, actors, liveObrMode } = get();
     const prompt = pendingPrompts.find((p) => p.id === promptId);
     if (!prompt) return;
     const tok = tokens.find((t) => t.id === targetTokenId);
     const actor = tok ? actors[tok.metadata.actorId as string] : undefined;
     if (!actor) return;
-
     const updated = rollTargetInPrompt(prompt, targetTokenId, actor);
-    set((s) => ({
-      pendingPrompts: s.pendingPrompts.map((p) => (p.id === promptId ? updated : p)),
-    }));
+    set((s) => ({ pendingPrompts: s.pendingPrompts.map((p) => (p.id === promptId ? updated : p)) }));
+    if (liveObrMode) liveBroadcastEvent({ type: 'prompt_update', prompt: updated });
     const tRes = updated.targets.find((t) => t.tokenId === targetTokenId);
-    if (tRes) {
-      get().pushToast(targetTokenId, tRes.passed ? 'PASS!' : 'FAIL!', tRes.passed ? 'green' : 'red');
-    }
+    if (tRes) get().pushToast(targetTokenId, tRes.passed ? 'PASS!' : 'FAIL!', tRes.passed ? 'green' : 'red');
   },
 
   rollAllPromptTargets: (promptId) => {
@@ -994,25 +1243,23 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     set((s) => ({
       pendingPrompts: s.pendingPrompts.map((p) =>
-        p.id === promptId
-          ? { ...p, resolved: true, targets: p.targets.map((t) => ({ ...t, applied: true })) }
-          : p
+        p.id === promptId ? { ...p, resolved: true, targets: p.targets.map((t) => ({ ...t, applied: true })) } : p
       ),
     }));
   },
 
   dismissPrompt: (promptId) => {
     set((s) => ({ pendingPrompts: s.pendingPrompts.filter((p) => p.id !== promptId) }));
+    if (get().liveObrMode) liveBroadcastEvent({ type: 'prompt_dismiss', promptId });
   },
 
   placeAoeTemplate: (shape, sizeFt, label, origin) => {
-    const { tokens } = get();
-    const center = origin || { x: 455, y: 270 };
+    const s = get();
+    const center = origin || { x: 750, y: 270 };
     const radiusPx = Math.max(55, (sizeFt / 5) * 32);
-    const affected = tokens
+    const affected = s.tokens
       .filter((t) => Math.hypot(t.position.x - center.x, t.position.y - center.y) <= radiusPx + 24)
       .map((t) => t.id);
-
     const tpl: ActiveAoeTemplate = {
       id: `aoe-${Date.now()}`,
       shape,
@@ -1023,48 +1270,47 @@ export const useAppStore = create<AppState>((set, get) => ({
       spellName: label,
       targetTokenIds: affected,
     };
-    set((s) => ({ aoeTemplates: [...s.aoeTemplates.slice(-1), tpl] }));
+    set((st) => ({ aoeTemplates: [...st.aoeTemplates.slice(-1), tpl] }));
+    if (s.liveObrMode) livePlaceAoeTemplate(tpl);
     return affected;
   },
 
-  clearAoeTemplates: () => set({ aoeTemplates: [] }),
+  clearAoeTemplates: () => {
+    set({ aoeTemplates: [] });
+    if (get().liveObrMode) liveClearAoeTemplates();
+  },
 
   rollInitiativeAll: () => {
-    const { tokens, actors } = get();
-    const order = tokens
+    const s = get();
+    const order = s.tokens
       .map((t) => {
-        const a = actors[t.metadata.actorId as string];
+        const a = s.actors[t.metadata.actorId as string];
         const dexMod = a ? Math.floor((a.abilities.dex - 10) / 2) : 0;
         const initMod = a ? getInitiativeModifier(a) : 0;
-        const rolled = Math.floor(Math.random() * 20) + 1 + initMod;
-        return { tokenId: t.id, name: t.name, initiative: rolled, dexMod };
+        return { tokenId: t.id, name: t.name, initiative: Math.floor(Math.random() * 20) + 1 + initMod, dexMod };
       })
       .sort((a, b) => b.initiative - a.initiative || b.dexMod - a.dexMod);
-
-    set((s) => ({ combat: { ...s.combat, active: true, round: 1, turnIndex: 0, order } }));
-    get().addLog({
-      id: `log-init-${Date.now()}`,
-      timestamp: Date.now(),
-      actorName: 'Initiative Tracker',
-      kind: 'system',
-      title: 'ทอย Initiative ทั้งหมดแล้ว!',
-      body: order.map((o, i) => `${i + 1}. ${o.name} (${o.initiative})`).join(' • '),
+    const nextCombat = { ...s.combat, active: true, round: 1, turnIndex: 0, order };
+    set({
+      combat: nextCombat,
+      obrStats: computeStats(s.settings, nextCombat, s.tokens, s.actors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
     });
+    if (s.liveObrMode) livePersistSceneCombat({ combat: nextCombat, lockedBeforePause: s.settings.lockedBeforePause });
+    get().addLog({ id: `log-init-${Date.now()}`, timestamp: Date.now(), actorName: 'Initiative Tracker', kind: 'system', title: 'ทอย Initiative ทั้งหมดแล้ว!', body: order.map((o, i) => `${i + 1}. ${o.name} (${o.initiative})`).join(' • ') });
   },
 
   nextTurn: () => {
-    const { combat, tokens, actors } = get();
-    if (combat.order.length === 0) return;
+    const s = get();
+    if (s.combat.order.length === 0) return;
+    const prevEntry = s.combat.order[s.combat.turnIndex];
+    const prevTok = s.tokens.find((t) => t.id === prevEntry?.tokenId);
+    const prevActor = prevTok ? s.actors[prevTok.metadata.actorId as string] : undefined;
 
-    const prevEntry = combat.order[combat.turnIndex];
-    const prevTok = tokens.find((t) => t.id === prevEntry?.tokenId);
-    const prevActor = prevTok ? actors[prevTok.metadata.actorId as string] : undefined;
-
-    const nextIdx = (combat.turnIndex + 1) % combat.order.length;
-    const nextRound = nextIdx === 0 ? combat.round + 1 : combat.round;
-    const nextEntry = combat.order[nextIdx];
-    const nextTok = tokens.find((t) => t.id === nextEntry?.tokenId);
-    const nextActor = nextTok ? actors[nextTok.metadata.actorId as string] : undefined;
+    const nextIdx = (s.combat.turnIndex + 1) % s.combat.order.length;
+    const nextRound = nextIdx === 0 ? s.combat.round + 1 : s.combat.round;
+    const nextEntry = s.combat.order[nextIdx];
+    const nextTok = s.tokens.find((t) => t.id === nextEntry?.tokenId);
+    const nextActor = nextTok ? s.actors[nextTok.metadata.actorId as string] : undefined;
 
     const newPrompts: PendingCheckPrompt[] = [];
     const recharged: string[] = [];
@@ -1081,23 +1327,23 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().updateActor(nextActor.id, () => startRes.updatedActor);
     }
 
-    set((s) => ({
-      combat: { ...s.combat, round: nextRound, turnIndex: nextIdx },
-      pendingPrompts: [...newPrompts, ...s.pendingPrompts],
+    const nextCombat = { ...s.combat, round: nextRound, turnIndex: nextIdx };
+    set((st) => ({
+      combat: nextCombat,
+      pendingPrompts: [...newPrompts, ...st.pendingPrompts],
+      obrStats: computeStats(st.settings, nextCombat, st.tokens, st.actors, st.perspective, st.obrStats.batchWriteCount, st.settings.lockedBeforePause, true),
     }));
-
+    if (s.liveObrMode) {
+      livePersistSceneCombat({ combat: nextCombat, lockedBeforePause: s.settings.lockedBeforePause });
+      newPrompts.forEach((p) => liveBroadcastEvent({ type: 'prompt_add', prompt: p }));
+    }
     get().addLog({
       id: `log-turn-${Date.now()}`,
       timestamp: Date.now(),
       actorName: nextEntry.name,
       kind: 'system',
       title: `Round ${nextRound} — เทิร์นของ ${nextEntry.name}`,
-      body: [
-        recharged.length ? `Recharge สำเร็จ: ${recharged.join(', ')}` : '',
-        newPrompts.length ? `Auto Check/Save: ${newPrompts.map((p) => p.title).join(', ')}` : '',
-      ]
-        .filter(Boolean)
-        .join(' • ') || 'เริ่มเทิร์นใหม่',
+      body: [recharged.length ? `Recharge สำเร็จ: ${recharged.join(', ')}` : '', newPrompts.length ? `Auto Check/Save: ${newPrompts.map((p) => p.title).join(', ')}` : ''].filter(Boolean).join(' • ') || 'เริ่มเทิร์นใหม่',
     });
   },
 
@@ -1105,17 +1351,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => {
       const nextActors: Record<string, ActorSheet> = {};
       for (const [id, a] of Object.entries(s.actors)) {
-        if (a.kind !== 'pc') {
-          nextActors[id] = a;
-          continue;
-        }
+        if (a.kind !== 'pc') { nextActors[id] = a; continue; }
         const heal = Math.floor(a.hitDice.die / 2) + 1 + Math.floor((a.abilities.con - 10) / 2);
         const isWarlock = a.classes.some((c) => c.className === 'Warlock');
-        nextActors[id] = {
-          ...a,
-          hp: Math.min(a.maxHp, a.hp + Math.max(1, heal)),
-          spellSlots: isWarlock ? a.spellSlots.map((p) => ({ ...p, current: p.max })) : a.spellSlots,
-        };
+        nextActors[id] = { ...a, hp: Math.min(a.maxHp, a.hp + Math.max(1, heal)), spellSlots: isWarlock ? a.spellSlots.map((p) => ({ ...p, current: p.max })) : a.spellSlots };
       }
       return { actors: nextActors };
     });
@@ -1126,21 +1365,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => {
       const nextActors: Record<string, ActorSheet> = {};
       for (const [id, a] of Object.entries(s.actors)) {
-        if (a.kind !== 'pc') {
-          nextActors[id] = a;
-          continue;
-        }
+        if (a.kind !== 'pc') { nextActors[id] = a; continue; }
         nextActors[id] = {
-          ...a,
-          hp: a.maxHp,
-          tempHp: 0,
-          deathSaves: { successes: 0, failures: 0 },
+          ...a, hp: a.maxHp, tempHp: 0, deathSaves: { successes: 0, failures: 0 },
           spellSlots: a.spellSlots.map((p) => ({ ...p, current: p.max })),
           spells: a.spells.map((sp) => ({ ...sp, freeUsesCurrent: sp.freeUsesMax })),
           hitDice: { ...a.hitDice, current: a.hitDice.max },
-          inventory: a.inventory.map((it) =>
-            it.chargesMax ? { ...it, chargesCurrent: it.chargesMax } : it
-          ),
+          inventory: a.inventory.map((it) => (it.chargesMax ? { ...it, chargesCurrent: it.chargesMax } : it)),
         };
       }
       return { actors: nextActors };
@@ -1149,53 +1380,32 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   grantSpellToActor: (actorId, spell) => {
-    if (get().perspective !== 'GM') return;
+    if (currentRoleAndPlayer(get()).role !== 'GM') return;
     get().updateActor(actorId, (a) => grantSpellAsDm(a, spell, { alwaysPrepared: true, freeUsesMax: spell.level > 0 ? 1 : undefined }));
-    get().addLog({
-      id: `log-gsp-${Date.now()}`,
-      timestamp: Date.now(),
-      actorName: 'GM Grant',
-      kind: 'system',
-      title: `DM มอบคาถา ${spell.name} (ไม่สนคลาส)`,
-      body: `มอบให้กับ ${get().actors[actorId]?.name || actorId} พร้อมเตรียมใช้งานทันที`,
-    });
+    get().addLog({ id: `log-gsp-${Date.now()}`, timestamp: Date.now(), actorName: 'GM Grant', kind: 'system', title: `DM มอบคาถา ${spell.name} (ไม่สนคลาส)`, body: `มอบให้กับ ${get().actors[actorId]?.name || actorId} พร้อมเตรียมใช้งานทันที` });
   },
 
   grantFeatToActor: (actorId, feat) => {
-    if (get().perspective !== 'GM') return;
+    if (currentRoleAndPlayer(get()).role !== 'GM') return;
     get().updateActor(actorId, (a) => applyFeatToActor(a, feat, { grantedByDm: true }));
-    get().addLog({
-      id: `log-gft-${Date.now()}`,
-      timestamp: Date.now(),
-      actorName: 'GM Grant',
-      kind: 'system',
-      title: `DM มอบ Feat ${feat.name} (ข้าม Prerequisite)`,
-      body: `มอบให้กับ ${get().actors[actorId]?.name || actorId} และคำนวณโบนัสเรียบร้อยแล้ว`,
-    });
+    get().addLog({ id: `log-gft-${Date.now()}`, timestamp: Date.now(), actorName: 'GM Grant', kind: 'system', title: `DM มอบ Feat ${feat.name} (ข้าม Prerequisite)`, body: `มอบให้กับ ${get().actors[actorId]?.name || actorId} และคำนวณโบนัสเรียบร้อยแล้ว` });
   },
 
   grantItemToActor: (actorId, item) => {
-    get().updateActor(actorId, (a) => ({
-      ...a,
-      inventory: [...a.inventory, item5eToInventory(item, 1, { grantedByDm: get().perspective === 'GM' })],
-      updatedAt: Date.now(),
-    }));
+    const isGm = currentRoleAndPlayer(get()).role === 'GM';
+    get().updateActor(actorId, (a) => ({ ...a, inventory: [...a.inventory, item5eToInventory(item, 1, { grantedByDm: isGm })], updatedAt: Date.now() }));
   },
 
   pushToast: (tokenId, text, color) => {
-    const toast: FloatingToast = {
-      id: `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      tokenId,
-      text,
-      color,
-      createdAt: Date.now(),
-    };
+    const toast: FloatingToast = { id: `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, tokenId, text, color, createdAt: Date.now() };
     set((s) => ({ toasts: [...s.toasts.slice(-6), toast] }));
-    setTimeout(() => {
-      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== toast.id) }));
-    }, 1850);
+    setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== toast.id) })), 1850);
   },
 
-  addLog: (entry) => set((s) => ({ logs: [entry, ...s.logs].slice(0, 80) })),
+  addLog: (entry) => {
+    set((s) => ({ logs: [entry, ...s.logs].slice(0, 80) }));
+    if (get().liveObrMode) liveBroadcastEvent({ type: 'log', entry });
+  },
+
   clearLogs: () => set({ logs: [] }),
 }));

@@ -16,6 +16,47 @@ export function sizeToGridCells(size: CreatureSize): number {
   }
 }
 
+const HOSTED_TOKEN_KEYS = [
+  'dragon',
+  'undead',
+  'beast',
+  'humanoid',
+  'fey',
+  'giant',
+  'ooze',
+  'monstrosity',
+  'fiend',
+] as const;
+
+export function resolveTokenTypeKey(type: string, isPc?: boolean): string {
+  if (isPc) return 'pc';
+  const lower = type.toLowerCase();
+  return HOSTED_TOKEN_KEYS.find((k) => lower.includes(k)) || 'default';
+}
+
+/**
+ * Returns a compact static HTTPS SVG token URL suitable for OBR.scene.items `buildImage`.
+ * Avoids embedding bulky base64 data URIs inside Owlbear Scene JSON.
+ */
+export function getHostedTokenUrl(
+  type: string,
+  isPc?: boolean,
+  baseUrl?: string
+): string {
+  const key = resolveTokenTypeKey(type, isPc);
+  const rawBase =
+    baseUrl ??
+    (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
+      ? import.meta.env.BASE_URL
+      : '/');
+  const normBase = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : '';
+  return `${origin}${normBase}tokens/${key}.svg`;
+}
+
 const TYPE_STYLE: Record<string, { bg: string; ring: string; glyph: string }> = {
   dragon: { bg: '#7f1d1d', ring: '#f59e0b', glyph: 'DR' },
   undead: { bg: '#312e81', ring: '#a78bfa', glyph: 'UD' },
@@ -27,6 +68,7 @@ const TYPE_STYLE: Record<string, { bg: string; ring: string; glyph: string }> = 
   monstrosity: { bg: '#581c87', ring: '#c084fc', glyph: 'MN' },
   fiend: { bg: '#450a0a', ring: '#ef4444', glyph: 'FN' },
   pc: { bg: '#0f172a', ring: '#38bdf8', glyph: 'PC' },
+  default: { bg: '#1e293b', ring: '#94a3b8', glyph: '5e' },
 };
 
 /**

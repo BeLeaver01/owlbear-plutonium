@@ -22,9 +22,11 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { getHealthStatusLabel } from '../../obr/metadata';
+import { openPlutoniumModal, openPlutoniumSheet } from '../../obr/windowManager';
 
 export const ActionPopover: React.FC = () => {
   const perspective = useAppStore((s) => s.perspective);
+  const sceneReady = useAppStore((s) => s.sceneReady);
   const settings = useAppStore((s) => s.settings);
   const tokens = useAppStore((s) => s.tokens);
   const actors = useAppStore((s) => s.actors);
@@ -98,41 +100,50 @@ export const ActionPopover: React.FC = () => {
       {/* Quick Feature Launchers */}
       <div className="grid grid-cols-5 gap-1 border-b border-slate-800 bg-slate-950/50 p-1.5 text-[10px]">
         <button
-          onClick={() => setActiveModalTab('compendium')}
+          onClick={() => openPlutoniumModal('compendium', setActiveModalTab)}
           className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-sky-300 cursor-pointer"
         >
           <BookOpen className="h-3.5 w-3.5" />
           <span>{settings.streamerMode ? 'SRD' : '5e.tools'}</span>
         </button>
         <button
-          onClick={() => setActiveModalTab('charactermancer')}
+          onClick={() => openPlutoniumModal('charactermancer', setActiveModalTab)}
           className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-emerald-300 cursor-pointer"
         >
           <UserPlus className="h-3.5 w-3.5" />
           <span>สร้าง PC</span>
         </button>
         <button
-          onClick={() => setActiveModalTab('vault')}
+          onClick={() => openPlutoniumModal('vault', setActiveModalTab)}
           className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-purple-300 cursor-pointer"
         >
           <Users className="h-3.5 w-3.5" />
           <span>คลัง PC</span>
         </button>
         <button
-          onClick={() => setActiveModalTab('blocklist')}
+          onClick={() => openPlutoniumModal('blocklist', setActiveModalTab)}
           className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-amber-300 cursor-pointer"
         >
           <ShieldAlert className="h-3.5 w-3.5" />
           <span>Blocklist</span>
         </button>
         <button
-          onClick={() => setActiveModalTab('dm_tools')}
+          onClick={() => openPlutoniumModal('dm_tools', setActiveModalTab)}
           className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-rose-300 cursor-pointer"
         >
           <Wrench className="h-3.5 w-3.5" />
           <span>DM Tools</span>
         </button>
       </div>
+
+      {!sceneReady && (
+        <div className="mx-2.5 mt-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-center text-xs text-amber-200">
+          <div className="font-bold">ยังไม่ได้เปิด Scene (แมพ) ในห้อง Owlbear</div>
+          <div className="mt-1 text-[11px] text-slate-300">
+            กรุณาเปิดแมพก่อนเริ่ม Combat หรือเสก Token (สถานะ <code className="text-amber-300">OBR.scene.isReady() === false</code>)
+          </div>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex border-b border-slate-800 bg-slate-900 text-xs font-semibold">
@@ -271,7 +282,7 @@ export const ActionPopover: React.FC = () => {
                   >
                     <div className="flex items-center justify-between gap-1.5">
                       <button
-                        onClick={() => setActiveSheetTokenId(tok.id)}
+                        onClick={() => openPlutoniumSheet(tok.id, setActiveSheetTokenId)}
                         className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
                       >
                         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-slate-800 font-mono text-[11px] font-bold text-sky-300">

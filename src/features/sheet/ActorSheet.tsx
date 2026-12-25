@@ -45,14 +45,19 @@ import {
 import { SRD_CONDITIONS, SRD_FEATS, SRD_ITEMS, SRD_SPELLS } from '../../data/srd';
 import { formatWeight } from '../../data/tagParser';
 import { RichTagText } from '../../components/RichTagText';
+import { canEditActor, getSheetAccessLevel } from '../../rules/permissions';
+import { closePlutoniumSheet } from '../../obr/windowManager';
 import type { AbilityKey, SkillKey } from '../../types/dnd';
 
-export const ActorSheet: React.FC = () => {
+export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false }) => {
   const tokenId = useAppStore((s) => s.activeSheetTokenId);
   const tokens = useAppStore((s) => s.tokens);
   const actors = useAppStore((s) => s.actors);
   const settings = useAppStore((s) => s.settings);
   const perspective = useAppStore((s) => s.perspective);
+  const liveObrMode = useAppStore((s) => s.liveObrMode);
+  const obrRole = useAppStore((s) => s.obrRole);
+  const obrPlayerId = useAppStore((s) => s.obrPlayerId);
 
   const setActiveSheetTokenId = useAppStore((s) => s.setActiveSheetTokenId);
   const setPolymorphTokenId = useAppStore((s) => s.setPolymorphTokenId);
@@ -65,7 +70,6 @@ export const ActorSheet: React.FC = () => {
   const grantSpellToActor = useAppStore((s) => s.grantSpellToActor);
   const grantFeatToActor = useAppStore((s) => s.grantFeatToActor);
   const saveActorToVault = useAppStore((s) => s.saveActorToVault);
-  const addLog = useAppStore((s) => s.addLog);
 
   const [tab, setTab] = useState<'main' | 'actions' | 'spells' | 'feats' | 'inventory' | 'effects'>('actions');
   const [hpInput, setHpInput] = useState('');
@@ -81,8 +85,11 @@ export const ActorSheet: React.FC = () => {
   const actor = tok ? actors[tok.metadata.actorId as string] : undefined;
   if (!tok || !actor) return null;
 
-  const isGm = perspective === 'GM';
-  const isFrozenForUser = !isGm && settings.paused;
+  const role = liveObrMode ? obrRole : perspective === 'GM' ? 'GM' : 'PLAYER';
+  const playerId = liveObrMode ? obrPlayerId : perspective;
+  const isGm = role === 'GM';
+  const accessLevel = getSheetAccessLevel(actor, role, playerId);
+  const isFrozenForUser = !canEditActor(actor, role, playerId, settings.paused);
   const effAbilities = getEffectiveAbilities(actor);
   const weaponActions = buildWeaponActionsFromInventory(actor);
   const allActions = [
@@ -130,8 +137,35 @@ export const ActorSheet: React.FC = () => {
     }
   };
 
+  if (accessLevel === 'protected') {
+    return (
+      <div className={`${fullPage ? 'h-screen w-screen' : 'fixed right-3 top-14 z-50 w-[92vw] max-w-md rounded-2xl'} flex flex-col border border-rose-500/40 bg-slate-900/98 shadow-2xl overflow-hidden`}>
+        <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950 px-4 py-3">
+          <div className="flex items-center gap-2 font-bold text-sm text-white">
+            <Lock className="h-4 w-4 text-rose-400" />
+            <span>{actor.name} — ข้อมูลถูกจำกัดสิทธิ์</span>
+          </div>
+          <button
+            onClick={() => closePlutoniumSheet(setActiveSheetTokenId)}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+            aria-label="ปิด Sheet"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="p-5 text-center space-y-2 text-xs text-slate-300">
+          <img src={tok.imageUrl} alt={actor.name} className="mx-auto h-16 w-16 rounded-full border-2 border-rose-500/60" />
+          <div className="text-sm font-bold text-rose-300">สิทธิ์เฉพาะ GM เท่านั้น (Protected Statblock)</div>
+          <p className="text-slate-400">
+            ผู้เล่นไม่สามารถเปิดดูหรือแก้ไข Statblock, AC, HP ลับ หรือ Actions ของมอนสเตอร์ได้
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="fixed right-3 top-14 bottom-3 z-50 w-[94vw] max-w-xl flex flex-col rounded-2xl border border-slate-700 bg-slate-900/98 shadow-2xl backdrop-blur-md overflow-hidden">
+    <div className={`${fullPage ? 'h-screen w-screen' : 'fixed right-3 top-14 bottom-12 z-50 w-[94vw] max-w-[540px] rounded-2xl'} flex flex-col border border-slate-700 bg-slate-900/98 shadow-2xl backdrop-blur-md overflow-hidden`}>
       {/* Header */}
       <div className="flex items-start justify-between gap-2 border-b border-slate-800 bg-slate-950 px-4 py-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -148,7 +182,12 @@ export const ActorSheet: React.FC = () => {
                   Polymorphed
                 </span>
               )}
-              {isFrozenForUser && (
+              {accessLevel === 'readonly' && (
+                <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
+                  <Lock className="h-3 w-3" /> Read-Only
+                </span>
+              )}
+              {settings.paused && !isGm && (
                 <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
                   <Lock className="h-3 w-3" /> PAUSED
                 </span>
@@ -162,13 +201,15 @@ export const ActorSheet: React.FC = () => {
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          <button
-            onClick={() => setPolymorphTokenId(tok.id)}
-            className="rounded-lg bg-slate-800 p-1.5 text-purple-300 hover:bg-slate-700 cursor-pointer"
-            title="Polymorph / Wild Shape"
-          >
-            <Wand2 className="h-4 w-4" />
-          </button>
+          {isGm && (
+            <button
+              onClick={() => setPolymorphTokenId(tok.id)}
+              className="rounded-lg bg-slate-800 p-1.5 text-purple-300 hover:bg-slate-700 cursor-pointer"
+              title="Polymorph / Wild Shape"
+            >
+              <Wand2 className="h-4 w-4" />
+            </button>
+          )}
           <button
             onClick={async () => {
               await saveActorToVault(actor);
@@ -187,7 +228,7 @@ export const ActorSheet: React.FC = () => {
             <ExternalLink className="h-4 w-4" />
           </button>
           <button
-            onClick={() => setActiveSheetTokenId(null)}
+            onClick={() => closePlutoniumSheet(setActiveSheetTokenId)}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
           >
             <X className="h-4 w-4" />

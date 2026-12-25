@@ -5,6 +5,7 @@ import { BlocklistAndMirrorView, CompendiumView } from '../features/compendium/C
 import { CharactermancerModal } from '../features/charactermancer/CharactermancerModal';
 import { CharacterVaultView } from '../features/vault/CharacterVaultView';
 import { DmToolsView } from '../features/dm-tools/DmToolsView';
+import { closePlutoniumModal } from '../obr/windowManager';
 
 const TABS: { id: ModalTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'compendium', label: '5e.tools Compendium', icon: BookOpen },
@@ -21,6 +22,8 @@ export const MainModalShell: React.FC<{ fullPage?: boolean }> = ({ fullPage = fa
 
   const tab = fullPage ? activeTab || 'compendium' : activeTab;
   if (!tab) return null;
+
+  const handleClose = () => closePlutoniumModal(setActiveModalTab);
 
   const content = (
     <div className={`flex flex-col bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden ${fullPage ? 'h-screen w-screen' : 'h-[86vh] w-[96vw] max-w-5xl rounded-2xl'}`}>
@@ -42,21 +45,20 @@ export const MainModalShell: React.FC<{ fullPage?: boolean }> = ({ fullPage = fa
             </button>
           ))}
         </div>
-        {!fullPage && (
-          <button
-            onClick={() => setActiveModalTab(null)}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        )}
+        <button
+          onClick={handleClose}
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+          aria-label="ปิดหน้าต่าง"
+        >
+          <X className="h-4 w-4" />
+        </button>
       </div>
 
       {/* Body */}
       <div className="flex-1 min-h-0 p-4">
-        {tab === 'compendium' && <CompendiumView onSpawned={() => !fullPage && setActiveModalTab(null)} />}
-        {tab === 'charactermancer' && <CharactermancerModal onDone={() => !fullPage && setActiveModalTab(null)} />}
-        {tab === 'vault' && <CharacterVaultView onSpawned={() => !fullPage && setActiveModalTab(null)} />}
+        {tab === 'compendium' && <CompendiumView onSpawned={handleClose} />}
+        {tab === 'charactermancer' && <CharactermancerModal onDone={handleClose} />}
+        {tab === 'vault' && <CharacterVaultView onSpawned={handleClose} />}
         {tab === 'blocklist' && <BlocklistAndMirrorView />}
         {tab === 'dm_tools' && <DmToolsView />}
       </div>

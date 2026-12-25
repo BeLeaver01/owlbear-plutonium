@@ -332,3 +332,99 @@ describe('Charactermancer, Polymorph, Pause & Metadata Budget', () => {
     expect(decoded?.spells[0].name).toBe('Fireball');
   });
 });
+
+import {
+  validateRoomMetadataBudget,
+  measureJsonBytes,
+  ROOM_META_HARD_LIMIT_BYTES,
+} from '../obr/metadata';
+import { canEditActor, canUseGmMenu, getSheetAccessLevel } from '../rules/permissions';
+import { computeTokenOverlayPlan, diffOverlayPlans } from '../obr/localOverlayRenderer';
+import { getHostedTokenUrl, resolveTokenTypeKey } from '../obr/svgTokenGenerator';
+import { createInitialScenes } from '../store/useAppStore';
+
+describe('v1.1.0 Owlbear Rodeo Live Architecture & Compliance', () => {
+  it('enforces shared 16 KB Room Metadata quota guard (warn > 8 KB, block > 12 KB)', () => {
+    const ok = validateRoomMetadataBudget(DEFAULT_ROOM_SETTINGS);
+    expect(ok.status).toBe('ok');
+    expect(ok.bytes).toBeLessThan(2048);
+
+    const warn = validateRoomMetadataBudget(DEFAULT_ROOM_SETTINGS, 9 * 1024);
+    expect(warn.status).toBe('warn');
+
+    const exceeded = validateRoomMetadataBudget(DEFAULT_ROOM_SETTINGS, ROOM_META_HARD_LIMIT_BYTES);
+    expect(exceeded.status).toBe('exceeded');
+    expect(exceeded.error).toBeTruthy();
+    expect(measureJsonBytes({ hello: 'world' })).toBeGreaterThan(10);
+  });
+
+  it('enforces strict GM/Player permissions and protected enemy sheets', () => {
+    const pcAldric = { kind: 'pc' as const, ownerPlayerId: 'player-aldric' };
+    const pcLyra = { kind: 'pc' as const, ownerPlayerId: 'player-lyra' };
+    const enemy = { kind: 'npc' as const, ownerPlayerId: undefined };
+
+    expect(canUseGmMenu('GM')).toBe(true);
+    expect(canUseGmMenu('PLAYER')).toBe(false);
+
+    expect(canEditActor(enemy, 'GM', 'GM', true)).toBe(true);
+    expect(canEditActor(pcAldric, 'PLAYER', 'player-aldric', false)).toBe(true);
+    expect(canEditActor(pcAldric, 'PLAYER', 'player-aldric', true)).toBe(false);
+    expect(canEditActor(pcLyra, 'PLAYER', 'player-aldric', false)).toBe(false);
+    expect(canEditActor(enemy, 'PLAYER', 'player-aldric', false)).toBe(false);
+
+    expect(getSheetAccessLevel(enemy, 'GM', 'GM')).toBe('full');
+    expect(getSheetAccessLevel(enemy, 'PLAYER', 'player-aldric')).toBe('protected');
+    expect(getSheetAccessLevel(pcLyra, 'PLAYER', 'player-aldric')).toBe('readonly');
+    expect(getSheetAccessLevel(pcAldric, 'PLAYER', 'player-aldric')).toBe('full');
+  });
+
+  it('computes per-client local overlays (GM exact vs Player Mode A/B/C) and diffs unchanged tokens to 0 writes', () => {
+    const scenes = createInitialScenes();
+    const s1 = scenes['scene-dragon-lair'];
+    const gmPlan = computeTokenOverlayPlan(s1.tokens, s1.actors, {
+      role: 'GM',
+      visibilityMode: 'missing_health',
+      activeTurnTokenId: 'tok-aldric',
+      myTargets: ['tok-goblin'],
+    });
+    expect(gmPlan['tok-goblin'].showAc).toBe(true);
+    expect(gmPlan['tok-goblin'].hpLabel).toContain('/21');
+    expect(gmPlan['tok-goblin'].isTargeted).toBe(true);
+
+    const playerPlan = computeTokenOverlayPlan(s1.tokens, s1.actors, {
+      role: 'PLAYER',
+      visibilityMode: 'missing_health',
+      activeTurnTokenId: 'tok-aldric',
+      myTargets: [],
+    });
+    expect(playerPlan['tok-goblin'].showAc).toBe(false);
+    expect(playerPlan['tok-goblin'].hpLabel).toBe('-7');
+    expect(playerPlan['tok-goblin'].isTargeted).toBe(false);
+
+    const noDiff = diffOverlayPlans(gmPlan, gmPlan);
+    expect(noDiff.changedCount).toBe(0);
+    const oneDiff = diffOverlayPlans(gmPlan, {
+      ...gmPlan,
+      'tok-goblin': { ...gmPlan['tok-goblin'], signature: 'changed' },
+    });
+    expect(oneDiff.toUpdateIds).toEqual(['tok-goblin']);
+  });
+
+  it('isolates Scene 1, Scene 2, and Empty Scene cleanly', () => {
+    const scenes = createInitialScenes();
+    expect(scenes['scene-dragon-lair'].ready).toBe(true);
+    expect(scenes['scene-tavern-ambush'].ready).toBe(true);
+    expect(scenes['scene-empty'].ready).toBe(false);
+    expect(scenes['scene-dragon-lair'].combat.round).not.toBe(scenes['scene-tavern-ambush'].combat.round);
+    expect(scenes['scene-empty'].tokens.length).toBe(0);
+  });
+
+  it('resolves static hosted SVG token URLs under configured base path', () => {
+    expect(resolveTokenTypeKey('Dragon')).toBe('dragon');
+    expect(resolveTokenTypeKey('Humanoid', true)).toBe('pc');
+    expect(resolveTokenTypeKey('Unknown Alien')).toBe('default');
+    const url = getHostedTokenUrl('Young Red Dragon', false, '/owlbear-plutonium/');
+    expect(url).toContain('/owlbear-plutonium/tokens/dragon.svg');
+  });
+});
+

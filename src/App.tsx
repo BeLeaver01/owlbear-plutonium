@@ -1,51 +1,145 @@
 import React, { useEffect, useState } from 'react';
+import OBR from '@owlbear-rodeo/sdk';
+import { Pause } from 'lucide-react';
 import { ActionPopover } from './features/combat/ActionPopover';
 import { ActorSheet } from './features/sheet/ActorSheet';
 import { MainModalShell } from './components/MainModalShell';
 import { VirtualDiceOverlay } from './features/dice/VirtualDiceOverlay';
 import { PretendRoomApp } from './pretend-room/PretendRoomApp';
-import { useAppStore } from './store/useAppStore';
+import { useAppStore, type ModalTab } from './store/useAppStore';
 import { initLiveObrContextMenus, isInsideOwlbearRodeo } from './obr/liveAdapter';
-import OBR from '@owlbear-rodeo/sdk';
+import {
+  openDiceToastOverlay,
+  startLiveObrBridge,
+  syncPauseBannerModal,
+  updateActionBadge,
+} from './obr/liveBridge';
+import { openPlutoniumModal, openPlutoniumSheet } from './obr/windowManager';
+import type { VirtualDiceRoll } from './types/dnd';
 
-const BASE = import.meta.env.BASE_URL.endsWith('/')
-  ? import.meta.env.BASE_URL
-  : `${import.meta.env.BASE_URL}/`;
-
-function BackgroundController() {
+function useLiveObrBootstrap() {
   const bootstrap = useAppStore((s) => s.bootstrap);
-  const toggleTokenTarget = useAppStore((s) => s.toggleTokenTarget);
-  const setActiveSheetTokenId = useAppStore((s) => s.setActiveSheetTokenId);
-  const setPolymorphTokenId = useAppStore((s) => s.setPolymorphTokenId);
+  const attachLiveState = useAppStore((s) => s.attachLiveState);
+  const applyLiveBroadcast = useAppStore((s) => s.applyLiveBroadcast);
+  const setLiveOverlayStats = useAppStore((s) => s.setLiveOverlayStats);
 
   useEffect(() => {
     bootstrap();
     if (!OBR.isAvailable) return;
+    let cleanup: (() => void) | undefined;
+    OBR.onReady(async () => {
+      cleanup = await startLiveObrBridge({
+        onIdentity: (role, playerId) =>
+          attachLiveState({ liveObrMode: true, obrRole: role, obrPlayerId: playerId, perspective: role === 'GM' ? 'GM' : 'player-aldric' }),
+        onRoomSettings: (settings) => {
+          const st = useAppStore.getState();
+          attachLiveState({ settings });
+          syncPauseBannerModal(settings.paused, st.obrRole);
+          updateActionBadge(settings.paused ? '⏸' : undefined, settings.paused ? '#f59e0b' : '#ef4444');
+        },
+        onSceneReady: (sceneReady) => attachLiveState({ sceneReady }),
+        onSceneData: (tokens, actors, combat) => attachLiveState({ tokens, actors, combat }),
+        onBroadcast: (ev) => {
+          applyLiveBroadcast(ev);
+          if (ev.type === 'roll') openDiceToastOverlay(ev.roll);
+        },
+        onOverlayStats: (shapeCount, changed) => setLiveOverlayStats(shapeCount, changed),
+      });
+    });
+    return () => cleanup?.();
+  }, [applyLiveBroadcast, attachLiveState, bootstrap, setLiveOverlayStats]);
+}
+
+function BackgroundController() {
+  const toggleTokenTarget = useAppStore((s) => s.toggleTokenTarget);
+  const setActiveSheetTokenId = useAppStore((s) => s.setActiveSheetTokenId);
+  const setActiveModalTab = useAppStore((s) => s.setActiveModalTab);
+  const setPolymorphTokenId = useAppStore((s) => s.setPolymorphTokenId);
+
+  useLiveObrBootstrap();
+
+  useEffect(() => {
+    if (!OBR.isAvailable) return;
     OBR.onReady(() => {
       initLiveObrContextMenus({
         onOpenSheet: (id) => {
-          setActiveSheetTokenId(id);
-          OBR.popover.open({ id: 'com.plutonium.obr/sheet', url: `${BASE}#/sheet?tokenId=${id}`, width: 540, height: 680 });
+          openPlutoniumSheet(id, setActiveSheetTokenId);
         },
         onToggleTarget: (id) => toggleTokenTarget(id),
         onOpenCompendium: () => {
-          OBR.modal.open({ id: 'com.plutonium.obr/modal', url: `${BASE}#/modal`, fullScreen: true });
+          openPlutoniumModal('compendium', setActiveModalTab);
         },
         onOpenPolymorph: (id) => {
           setPolymorphTokenId(id);
-          OBR.popover.open({ id: 'com.plutonium.obr/sheet', url: `${BASE}#/sheet?tokenId=${id}`, width: 540, height: 680 });
+          openPlutoniumSheet(id, setActiveSheetTokenId);
         },
       });
     });
-  }, [bootstrap, setActiveSheetTokenId, setPolymorphTokenId, toggleTokenTarget]);
+  }, [setActiveModalTab, setActiveSheetTokenId, setPolymorphTokenId, toggleTokenTarget]);
 
   return null;
+}
+
+function PauseBannerRoute() {
+  const role = useAppStore((s) => s.obrRole);
+  useLiveObrBootstrap();
+  return (
+    <div className="flex h-screen w-screen flex-col items-center justify-center bg-transparent">
+      <div className="flex w-full flex-col items-center justify-center border-y border-amber-500/40 bg-slate-950/90 py-5 backdrop-blur-sm">
+        <div className="relative flex h-16 w-16 items-center justify-center">
+          <div className="absolute inset-0 rounded-full border-4 border-dashed border-amber-400/75 animate-pause-spin" />
+          <Pause className="h-7 w-7 text-amber-300" />
+        </div>
+        <div className="mt-2 text-2xl font-black tracking-[0.28em] text-amber-300 drop-shadow">
+          GAME PAUSED
+        </div>
+        <div className="mt-1 text-xs text-slate-300">
+          {role === 'GM'
+            ? 'คุณอยู่ในโหมด GM — ยังควบคุมแมพและ Token ได้ (ผู้เล่นถูก Freeze)'
+            : 'GM ได้หยุดเกมชั่วคราว — กรุณารอสักครู่'}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DiceToastRoute({ search }: { search: string }) {
+  const [roll, setRoll] = useState<VirtualDiceRoll | null>(null);
+  useEffect(() => {
+    const params = new URLSearchParams(search);
+    const raw = params.get('data');
+    if (raw) {
+      try {
+        setRoll(JSON.parse(decodeURIComponent(raw)) as VirtualDiceRoll);
+      } catch {
+        // ignore malformed payload
+      }
+    }
+    const timer = setTimeout(() => {
+      if (OBR.isAvailable) OBR.popover.close('com.plutonium.obr/dice-toast');
+    }, 4500);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  if (!roll) return null;
+  return (
+    <div className="flex h-screen w-screen items-end justify-center bg-transparent p-2">
+      <div className="w-full max-w-md rounded-2xl border border-sky-500/50 bg-slate-900/95 p-3 shadow-2xl">
+        <div className="text-xs font-bold text-sky-300">{roll.actorName} — {roll.label}</div>
+        <div className="mt-1 flex items-center justify-between">
+          <span className="font-mono text-xs text-slate-300 truncate max-w-[75%]">{roll.breakdownText}</span>
+          <span className="rounded bg-sky-500/20 px-2 py-0.5 font-mono text-lg font-black text-sky-200">{roll.total}</span>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export const App: React.FC = () => {
   const [hash, setHash] = useState(() => window.location.hash || '');
   const bootstrap = useAppStore((s) => s.bootstrap);
   const setActiveSheetTokenId = useAppStore((s) => s.setActiveSheetTokenId);
+  const setActiveModalTab = useAppStore((s) => s.setActiveModalTab);
   const tokens = useAppStore((s) => s.tokens);
 
   useEffect(() => {
@@ -54,54 +148,86 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
+  const search = hash.includes('?') ? hash.split('?')[1] : '';
+
   useEffect(() => {
     bootstrap();
     if (hash.startsWith('#/sheet')) {
-      const params = new URLSearchParams(hash.split('?')[1] || '');
+      const params = new URLSearchParams(search);
       const tid = params.get('tokenId') || tokens[0]?.id || 'tok-aldric';
       setActiveSheetTokenId(tid);
+    } else if (hash.startsWith('#/modal')) {
+      const params = new URLSearchParams(search);
+      const tab = (params.get('tab') as ModalTab | null) || 'compendium';
+      setActiveModalTab(tab);
     }
-  }, [bootstrap, hash, setActiveSheetTokenId, tokens]);
+  }, [bootstrap, hash, search, setActiveModalTab, setActiveSheetTokenId, tokens]);
 
   if (hash.startsWith('#/background')) {
     return <BackgroundController />;
   }
 
+  if (hash.startsWith('#/pause-banner')) {
+    return <PauseBannerRoute />;
+  }
+
+  if (hash.startsWith('#/dice-toast')) {
+    return <DiceToastRoute search={search} />;
+  }
+
   if (hash.startsWith('#/popover')) {
-    return (
-      <div className="h-screen w-screen bg-slate-950 p-1">
-        <ActionPopover />
-        <ActorSheet />
-        <MainModalShell />
-        <VirtualDiceOverlay />
-      </div>
-    );
+    return <LivePopoverRoute />;
   }
 
   if (hash.startsWith('#/modal')) {
-    return (
-      <>
-        <MainModalShell fullPage />
-        <VirtualDiceOverlay />
-      </>
-    );
+    return <LiveModalRoute />;
   }
 
   if (hash.startsWith('#/sheet')) {
-    return (
-      <div className="h-screen w-screen bg-slate-950">
-        <ActorSheet />
-        <VirtualDiceOverlay />
-      </div>
-    );
+    return <LiveSheetRoute />;
   }
 
-  // Default route (or inside browser directly): launch Pretend Room!
   if (!isInsideOwlbearRodeo() || hash.startsWith('#/pretend-room')) {
     return <PretendRoomApp />;
   }
 
   return <PretendRoomApp />;
 };
+
+function LivePopoverRoute() {
+  useLiveObrBootstrap();
+  return (
+    <div className="h-screen w-screen bg-slate-950 p-1">
+      <ActionPopover />
+      {!OBR.isAvailable && (
+        <>
+          <ActorSheet />
+          <MainModalShell />
+          <VirtualDiceOverlay />
+        </>
+      )}
+    </div>
+  );
+}
+
+function LiveModalRoute() {
+  useLiveObrBootstrap();
+  return (
+    <>
+      <MainModalShell fullPage />
+      <VirtualDiceOverlay />
+    </>
+  );
+}
+
+function LiveSheetRoute() {
+  useLiveObrBootstrap();
+  return (
+    <div className="h-screen w-screen bg-slate-950">
+      <ActorSheet fullPage />
+      <VirtualDiceOverlay />
+    </div>
+  );
+}
 
 export default App;

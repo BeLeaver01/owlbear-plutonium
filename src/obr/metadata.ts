@@ -4,10 +4,61 @@ import { EMPTY_BLOCKLIST } from '../data/blocklist';
 
 export const EXT_ID = 'com.plutonium.obr';
 export const ACTOR_META_KEY = `${EXT_ID}/actor`;
-export const ROOM_SETTINGS_KEY = `${EXT_ID}/settings`;
-export const COMBAT_STATE_KEY = `${EXT_ID}/combat`;
+export const ROOM_SETTINGS_KEY = `${EXT_ID}/room`;
+export const SCENE_COMBAT_KEY = `${EXT_ID}/scene-combat`;
+/** @deprecated Use SCENE_COMBAT_KEY for per-map combat state */
+export const COMBAT_STATE_KEY = SCENE_COMBAT_KEY;
 export const BROADCAST_CHANNEL = `${EXT_ID}/events`;
-export const SAFE_METADATA_BYTES = 14 * 1024; // stay safely under OBR 16KB limit
+export const SAFE_METADATA_BYTES = 14 * 1024; // stay safely under OBR 16KB item limit
+
+/** Owlbear Rodeo enforces a shared 16 KB quota across ALL extensions in Room Metadata */
+export const OBR_ROOM_QUOTA_BYTES = 16 * 1024;
+export const ROOM_META_WARN_BYTES = 8 * 1024;
+export const ROOM_META_HARD_LIMIT_BYTES = 12 * 1024;
+
+export interface SceneCombatMetadata {
+  combat: CombatState;
+  lockedBeforePause?: Record<string, boolean>;
+}
+
+export interface MetadataBudgetReport {
+  bytes: number;
+  quotaBytes: number;
+  pct: number;
+  status: 'ok' | 'warn' | 'exceeded';
+  error?: string;
+}
+
+export function measureJsonBytes(data: unknown): number {
+  const serialized = JSON.stringify(data ?? null);
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(serialized).length;
+  }
+  return serialized.length;
+}
+
+export function validateRoomMetadataBudget(
+  settings: RoomSettings,
+  existingRoomBytes = 0
+): MetadataBudgetReport {
+  // Keep lockedBeforePause in Scene Metadata, not Room Metadata
+  const roomOnlySettings = { ...settings, lockedBeforePause: undefined };
+  const bytes = existingRoomBytes + measureJsonBytes({ [ROOM_SETTINGS_KEY]: roomOnlySettings });
+  const pct = Math.min(100, Math.round((bytes / OBR_ROOM_QUOTA_BYTES) * 100));
+  if (bytes > ROOM_META_HARD_LIMIT_BYTES) {
+    return {
+      bytes,
+      quotaBytes: OBR_ROOM_QUOTA_BYTES,
+      pct,
+      status: 'exceeded',
+      error: `Room Metadata เกินโควต้าปลอดภัย (${(bytes / 1024).toFixed(2)} KB / 12 KB max เพื่อเหลือพื้นที่ให้ Extension อื่นในห้อง 16 KB)`,
+    };
+  }
+  if (bytes > ROOM_META_WARN_BYTES) {
+    return { bytes, quotaBytes: OBR_ROOM_QUOTA_BYTES, pct, status: 'warn' };
+  }
+  return { bytes, quotaBytes: OBR_ROOM_QUOTA_BYTES, pct, status: 'ok' };
+}
 
 export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   ruleset: 'both',

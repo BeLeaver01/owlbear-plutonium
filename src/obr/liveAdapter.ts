@@ -22,6 +22,13 @@ const BASE = import.meta.env.BASE_URL.endsWith('/')
   : `${import.meta.env.BASE_URL}/`;
 const ICON_URL = `${BASE}icon.svg`;
 
+const TOKEN_LAYER_FILTER = {
+  some: [
+    { key: 'layer' as const, value: 'CHARACTER' },
+    { key: 'layer' as const, value: 'MOUNT' },
+  ],
+};
+
 export async function initLiveObrContextMenus(callbacks: {
   onOpenSheet: (tokenId: string) => void;
   onToggleTarget: (tokenId: string) => void;
@@ -32,7 +39,7 @@ export async function initLiveObrContextMenus(callbacks: {
 
   await OBR.contextMenu.create({
     id: 'com.plutonium.obr/menu-sheet',
-    icons: [{ icon: ICON_URL, label: 'Plutonium Sheet / HP', filter: { every: [{ key: 'layer', value: 'CHARACTER' }] } }],
+    icons: [{ icon: ICON_URL, label: 'Plutonium Sheet / HP', filter: TOKEN_LAYER_FILTER }],
     onClick(context) {
       const first = context.items[0];
       if (first) callbacks.onOpenSheet(first.id);
@@ -41,7 +48,7 @@ export async function initLiveObrContextMenus(callbacks: {
 
   await OBR.contextMenu.create({
     id: 'com.plutonium.obr/menu-target',
-    icons: [{ icon: ICON_URL, label: '🎯 Target / เล็งเป้า', filter: { every: [{ key: 'layer', value: 'CHARACTER' }] } }],
+    icons: [{ icon: ICON_URL, label: '🎯 Target / เล็งเป้า', filter: TOKEN_LAYER_FILTER }],
     onClick(context) {
       context.items.forEach((it) => callbacks.onToggleTarget(it.id));
     },
@@ -49,7 +56,7 @@ export async function initLiveObrContextMenus(callbacks: {
 
   await OBR.contextMenu.create({
     id: 'com.plutonium.obr/menu-polymorph',
-    icons: [{ icon: ICON_URL, label: 'Polymorph / Wild Shape', filter: { every: [{ key: 'layer', value: 'CHARACTER' }] } }],
+    icons: [{ icon: ICON_URL, label: 'Polymorph / Wild Shape', filter: { roles: ['GM'], ...TOKEN_LAYER_FILTER } }],
     onClick(context) {
       const first = context.items[0];
       if (first) callbacks.onOpenPolymorph(first.id);
@@ -58,7 +65,7 @@ export async function initLiveObrContextMenus(callbacks: {
 
   await OBR.contextMenu.create({
     id: 'com.plutonium.obr/menu-compendium',
-    icons: [{ icon: ICON_URL, label: 'ผูก Statblock จาก 5e.tools', filter: { every: [{ key: 'layer', value: 'CHARACTER' }] } }],
+    icons: [{ icon: ICON_URL, label: 'ผูก Statblock จาก 5e.tools', filter: { roles: ['GM'], ...TOKEN_LAYER_FILTER } }],
     onClick() {
       callbacks.onOpenCompendium();
     },
