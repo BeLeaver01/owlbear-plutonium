@@ -16,7 +16,10 @@ export function getSpellSlotsForClassLevels(classes: ActorSheet['classes']): Spe
 
   for (const cl of classes) {
     const def = SRD_CLASSES.find((c) => c.className === cl.className);
-    if (!def) continue;
+    if (!def) {
+      if (cl.className === 'Artificer') effectiveCasterLevel += Math.ceil(cl.level / 2);
+      continue;
+    }
     if (def.spellcastingType === 'full') effectiveCasterLevel += cl.level;
     else if (def.spellcastingType === 'half') effectiveCasterLevel += Math.ceil(cl.level / 2);
     else if (def.spellcastingType === 'pact') pactLevel = Math.max(pactLevel, cl.level);
@@ -148,6 +151,7 @@ export function spellToActorEntry(
     conditionOnFail: spell.conditionOnFail,
     conditionDuration: spell.conditionDuration,
     autoTriggers: spell.autoTriggers,
+    grantsEffect: spell.grantsEffect,
     description: spell.description,
   };
 }

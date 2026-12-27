@@ -38,6 +38,7 @@ import {
   item5eToInventory,
   MAX_ATTUNEMENT_SLOTS,
   purchaseItem,
+  recalculateActorAc,
   spendChargeOrConsume,
   toggleAttuneItem,
   toggleEquipItem,
@@ -48,7 +49,17 @@ import { formatWeight } from '../../data/tagParser';
 import { RichTagText } from '../../components/RichTagText';
 import { canEditActor, getSheetAccessLevel } from '../../rules/permissions';
 import { closePlutoniumSheet } from '../../obr/windowManager';
-import type { AbilityKey, Condition5e, Feat5e, Item5e, SkillKey, Spell5e } from '../../types/dnd';
+import type {
+  AbilityKey,
+  ActiveEffectModifier,
+  Condition5e,
+  DamageType,
+  Feat5e,
+  Item5e,
+  ResourceResetType,
+  SkillKey,
+  Spell5e,
+} from '../../types/dnd';
 
 export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false }) => {
   const tokenId = useAppStore((s) => s.activeSheetTokenId);
@@ -72,8 +83,15 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
   const grantFeatToActor = useAppStore((s) => s.grantFeatToActor);
   const saveActorToVault = useAppStore((s) => s.saveActorToVault);
   const adjustActorResource = useAppStore((s) => s.adjustActorResource);
+  const addActorResource = useAppStore((s) => s.addActorResource);
+  const removeActorResource = useAppStore((s) => s.removeActorResource);
   const useActorResourceAction = useAppStore((s) => s.useActorResourceAction);
   const toggleCombatOption = useAppStore((s) => s.toggleCombatOption);
+  const addCombatToggle = useAppStore((s) => s.addCombatToggle);
+  const removeCombatToggle = useAppStore((s) => s.removeCombatToggle);
+  const addActorBuff = useAppStore((s) => s.addActorBuff);
+  const removeActorBuff = useAppStore((s) => s.removeActorBuff);
+  const clearActorConcentration = useAppStore((s) => s.clearActorConcentration);
 
   const { items: compendiumSpells } = useCompendiumCategory<Spell5e>('spell');
   const { items: compendiumFeats } = useCompendiumCategory<Feat5e>('feat');
@@ -91,6 +109,28 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
   const [showShop, setShowShop] = useState(false);
   const [shopSearch, setShopSearch] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  // Master Engine inline builders
+  const [showAddCounter, setShowAddCounter] = useState(false);
+  const [ctrName, setCtrName] = useState('');
+  const [ctrMax, setCtrMax] = useState('3');
+  const [ctrReset, setCtrReset] = useState<ResourceResetType>('short_rest');
+  const [ctrScalePb, setCtrScalePb] = useState(false);
+
+  const [showAddToggle, setShowAddToggle] = useState(false);
+  const [togLabel, setTogLabel] = useState('');
+  const [togAtk, setTogAtk] = useState('0');
+  const [togDmg, setTogDmg] = useState('0');
+  const [togDice, setTogDice] = useState('');
+  const [togDmgType, setTogDmgType] = useState<DamageType>('radiant');
+  const [togAdv, setTogAdv] = useState(false);
+  const [togAutoReset, setTogAutoReset] = useState(true);
+
+  const [showAddBuff, setShowAddBuff] = useState(false);
+  const [buffName, setBuffName] = useState('');
+  const [buffTarget, setBuffTarget] = useState<ActiveEffectModifier['target']>('ac');
+  const [buffValue, setBuffValue] = useState('2');
+  const [buffRounds, setBuffRounds] = useState('10');
 
   const activeTok = tokenId ? tokens.find((t) => t.id === tokenId) : undefined;
   const activeActorId = activeTok?.metadata.actorId as string | undefined;
@@ -391,7 +431,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
               <div className="flex items-center justify-between rounded-lg border border-indigo-500/50 bg-indigo-500/15 px-3 py-2 text-xs">
                 <span>🎯 กำลัง Concentration: <strong>{actor.concentratingOn.spellName}</strong></span>
                 <button
-                  onClick={() => updateActor(actor.id, (a) => ({ ...a, concentratingOn: undefined }))}
+                  onClick={() => clearActorConcentration(actor.id)}
                   className="text-indigo-200 hover:text-white underline cursor-pointer"
                 >
                   เลิกใช้
@@ -399,12 +439,81 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
               </div>
             )}
 
-            {/* Resource Pools Bar */}
-            {actor.resources && actor.resources.length > 0 && (
-              <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-2.5 space-y-1.5">
+            {/* Resource Pools Bar (Always visible so custom Counters can be added for ANY book/class!) */}
+            <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
                 <div className="text-[10px] font-bold uppercase tracking-wide text-cyan-300">
-                  Resource Pools ({actor.race || 'Character'})
+                  Resource Counters ({actor.race || 'Character'})
                 </div>
+                <button
+                  disabled={isFrozenForUser}
+                  onClick={() => setShowAddCounter((v) => !v)}
+                  className="inline-flex items-center gap-0.5 rounded bg-cyan-600/25 border border-cyan-500/40 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-600/40 cursor-pointer disabled:opacity-40"
+                >
+                  <Plus className="h-3 w-3" /> Counter
+                </button>
+              </div>
+
+              {showAddCounter && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-slate-900 p-2 text-[10px]">
+                  <input
+                    value={ctrName}
+                    onChange={(e) => setCtrName(e.target.value)}
+                    placeholder="ชื่อ เช่น Ki Points"
+                    className="min-w-[110px] flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={ctrMax}
+                    onChange={(e) => setCtrMax(e.target.value)}
+                    disabled={ctrScalePb}
+                    className="w-12 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-center font-mono"
+                    title="Max Uses"
+                  />
+                  <select
+                    value={ctrReset}
+                    onChange={(e) => setCtrReset(e.target.value as ResourceResetType)}
+                    className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-100"
+                  >
+                    <option value="short_rest">SR</option>
+                    <option value="long_rest">LR</option>
+                    <option value="dawn">Dawn</option>
+                    <option value="turn">Turn</option>
+                  </select>
+                  <label className="inline-flex items-center gap-1 text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ctrScalePb}
+                      onChange={(e) => setCtrScalePb(e.target.checked)}
+                    />
+                    Scale PB
+                  </label>
+                  <button
+                    onClick={() => {
+                      const clean = ctrName.trim();
+                      if (!clean) return;
+                      const maxVal = ctrScalePb ? Math.max(1, actor.proficiencyBonus) : Math.max(1, Number(ctrMax) || 1);
+                      addActorResource(actor.id, {
+                        name: clean,
+                        source: 'Custom',
+                        current: maxVal,
+                        max: maxVal,
+                        reset: ctrReset,
+                        scaleWithPb: ctrScalePb,
+                      });
+                      setCtrName('');
+                      setShowAddCounter(false);
+                      notify(`เพิ่ม Counter "${clean}" แล้ว`);
+                    }}
+                    className="rounded bg-emerald-600 px-2 py-1 font-bold text-white hover:bg-emerald-500 cursor-pointer"
+                  >
+                    บันทึก
+                  </button>
+                </div>
+              )}
+
+              {actor.resources && actor.resources.length > 0 ? (
                 <div className="flex flex-wrap gap-1.5">
                   {actor.resources.map((res) => (
                     <div
@@ -434,37 +543,153 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                       >
                         +
                       </button>
+                      <button
+                        disabled={isFrozenForUser}
+                        onClick={() => removeActorResource(actor.id, res.id)}
+                        className="ml-0.5 text-slate-500 hover:text-rose-400 cursor-pointer disabled:opacity-30"
+                        title={`ลบ ${res.name}`}
+                        aria-label={`ลบ ${res.name}`}
+                      >
+                        ×
+                      </button>
                     </div>
                   ))}
                 </div>
-              </div>
-            )}
+              ) : (
+                <div className="text-[10px] text-slate-500">ยังไม่มี Counter — กด + Counter เพื่อเพิ่มแต้มทรัพยากรจากเล่มเสริมได้ทันที</div>
+              )}
+            </div>
 
-            {/* Pre-Roll Combat Toggles Bar */}
-            {actor.combatToggles && actor.combatToggles.length > 0 && (
-              <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-2.5 space-y-1.5">
+            {/* Pre-Roll Combat Toggles Bar (Always visible so custom Bonus Dice Toggles can be added!) */}
+            <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
                 <div className="text-[10px] font-bold uppercase tracking-wide text-amber-300">
-                  Pre-Roll Combat Toggles
+                  Pre-Roll Combat Toggles &amp; Bonus Dice
                 </div>
+                <button
+                  disabled={isFrozenForUser}
+                  onClick={() => setShowAddToggle((v) => !v)}
+                  className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-500/35 cursor-pointer disabled:opacity-40"
+                >
+                  <Plus className="h-3 w-3" /> Dice Toggle
+                </button>
+              </div>
+
+              {showAddToggle && (
+                <div className="space-y-1.5 rounded-lg border border-amber-500/30 bg-slate-900 p-2 text-[10px]">
+                  <div className="flex flex-wrap gap-1.5">
+                    <input
+                      value={togLabel}
+                      onChange={(e) => setTogLabel(e.target.value)}
+                      placeholder="ชื่อ เช่น Smite +2d8"
+                      className="min-w-[120px] flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+                    />
+                    <input
+                      value={togDice}
+                      onChange={(e) => setTogDice(e.target.value)}
+                      placeholder="เต๋า เช่น 2d8"
+                      className="w-20 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-amber-200"
+                    />
+                    <select
+                      value={togDmgType}
+                      onChange={(e) => setTogDmgType(e.target.value as DamageType)}
+                      className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-100"
+                    >
+                      {(['radiant', 'fire', 'cold', 'lightning', 'necrotic', 'force', 'psychic', 'poison', 'acid', 'thunder', 'slashing', 'piercing', 'bludgeoning'] as DamageType[]).map((dt) => (
+                        <option key={dt} value={dt}>{dt}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1 text-slate-300">
+                      Atk Δ
+                      <input type="number" value={togAtk} onChange={(e) => setTogAtk(e.target.value)} className="w-11 rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-center font-mono" />
+                    </label>
+                    <label className="inline-flex items-center gap-1 text-slate-300">
+                      Flat Dmg Δ
+                      <input type="number" value={togDmg} onChange={(e) => setTogDmg(e.target.value)} className="w-11 rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-center font-mono" />
+                    </label>
+                    <label className="inline-flex items-center gap-1 text-slate-300 cursor-pointer">
+                      <input type="checkbox" checked={togAdv} onChange={(e) => setTogAdv(e.target.checked)} />
+                      Adv
+                    </label>
+                    <label className="inline-flex items-center gap-1 text-slate-300 cursor-pointer">
+                      <input type="checkbox" checked={togAutoReset} onChange={(e) => setTogAutoReset(e.target.checked)} />
+                      Auto-reset
+                    </label>
+                    <button
+                      onClick={() => {
+                        const clean = togLabel.trim();
+                        if (!clean) return;
+                        addCombatToggle(actor.id, {
+                          label: clean,
+                          source: 'Custom',
+                          kind: togDice.trim() ? 'bonus_dice' : 'custom',
+                          attackDelta: Number(togAtk) || undefined,
+                          damageDelta: Number(togDmg) || undefined,
+                          damageDice: togDice.trim() || undefined,
+                          damageType: togDice.trim() ? togDmgType : undefined,
+                          critDoubles: true,
+                          appliesTo: 'all',
+                          grantsAdvantage: togAdv || undefined,
+                          autoResetAfterRoll: togAutoReset,
+                          enabled: false,
+                        });
+                        setTogLabel('');
+                        setTogDice('');
+                        setTogAtk('0');
+                        setTogDmg('0');
+                        setShowAddToggle(false);
+                        notify(`เพิ่ม Toggle "${clean}" แล้ว`);
+                      }}
+                      className="ml-auto rounded bg-emerald-600 px-2.5 py-1 font-bold text-white hover:bg-emerald-500 cursor-pointer"
+                    >
+                      บันทึก
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {actor.combatToggles && actor.combatToggles.length > 0 ? (
                 <div className="flex flex-wrap gap-1.5">
                   {actor.combatToggles.map((tog) => (
-                    <button
+                    <div
                       key={tog.id}
-                      disabled={isFrozenForUser}
-                      onClick={() => toggleCombatOption(actor.id, tog.id)}
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                      className={`inline-flex items-center gap-1 rounded-lg border pl-2 pr-1 py-1 text-[11px] font-bold transition ${
                         tog.enabled
                           ? 'border-amber-400 bg-amber-500/25 text-amber-200 shadow'
                           : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
                       }`}
                     >
-                      <span>{tog.enabled ? '✓' : '○'}</span>
-                      <span>{tog.label}</span>
-                    </button>
+                      <button
+                        disabled={isFrozenForUser}
+                        onClick={() => toggleCombatOption(actor.id, tog.id)}
+                        className="inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      >
+                        <span>{tog.enabled ? '✓' : '○'}</span>
+                        <span>{tog.label}</span>
+                        {tog.damageDice && (
+                          <span className="rounded bg-amber-500/20 px-1 py-0.5 font-mono text-[9px] text-amber-300">
+                            +{tog.damageDice}
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        disabled={isFrozenForUser}
+                        onClick={() => removeCombatToggle(actor.id, tog.id)}
+                        className="px-1 text-slate-500 hover:text-rose-400 cursor-pointer disabled:opacity-30"
+                        title={`ลบ ${tog.label}`}
+                        aria-label={`ลบ ${tog.label}`}
+                      >
+                        ×
+                      </button>
+                    </div>
                   ))}
                 </div>
-              </div>
-            )}
+              ) : (
+                <div className="text-[10px] text-slate-500">ยังไม่มี Toggle — กด + Dice Toggle เพื่อเพิ่มเต๋าดาเมจเสริม (เช่น Sneak Attack, Divine Smite)</div>
+              )}
+            </div>
 
             {allActions.map((act) => {
               const linkedRes = act.resourceId
@@ -943,7 +1168,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
           </div>
         )}
 
-        {/* === CONDITIONS === */}
+        {/* === CONDITIONS & BUFFS === */}
         {tab === 'effects' && (
           <div className="space-y-3">
             <div className="font-bold text-slate-200">Conditions (คลิกเพื่อเปิด/ปิดบน Token แมพ)</div>
@@ -966,28 +1191,225 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                 );
               })}
             </div>
-            {actor.activeEffects.length > 0 && (
-              <div className="space-y-1.5 pt-2 border-t border-slate-800">
-                <div className="font-bold text-slate-200">Active Effects</div>
-                {actor.activeEffects.map((eff) => (
-                  <label key={eff.id} className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 cursor-pointer">
-                    <span>
-                      <strong>{eff.name}</strong> <span className="text-slate-400">({eff.source})</span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={eff.enabled}
-                      onChange={() =>
-                        updateActor(actor.id, (a) => ({
-                          ...a,
-                          activeEffects: a.activeEffects.map((e) => (e.id === eff.id ? { ...e, enabled: !e.enabled } : e)),
-                        }))
-                      }
-                    />
-                  </label>
+
+            {/* Quick Buff Presets + Custom Buff Builder */}
+            <div className="space-y-2 pt-2 border-t border-slate-800">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-bold text-slate-200">Active Effects &amp; Buffs</div>
+                <button
+                  disabled={isFrozenForUser}
+                  onClick={() => setShowAddBuff((v) => !v)}
+                  className="inline-flex items-center gap-0.5 rounded bg-emerald-600/25 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-bold text-emerald-200 hover:bg-emerald-600/40 cursor-pointer disabled:opacity-40"
+                >
+                  <Plus className="h-3 w-3" /> Custom Buff
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  {
+                    label: 'Bless (+1d4)',
+                    name: 'Bless',
+                    source: 'Buff Preset',
+                    durationRounds: 10,
+                    modifiers: [
+                      { target: 'attack_bonus' as const, value: '+1d4' },
+                      { target: 'save_bonus' as const, value: '+1d4' },
+                    ],
+                  },
+                  {
+                    label: 'Shield of Faith (+2 AC)',
+                    name: 'Shield of Faith (+2 AC)',
+                    source: 'Buff Preset',
+                    durationRounds: 100,
+                    modifiers: [{ target: 'ac' as const, value: 2 }],
+                  },
+                  {
+                    label: 'Haste (+2 AC/+30ft)',
+                    name: 'Haste (+2 AC, +30 ft)',
+                    source: 'Buff Preset',
+                    durationRounds: 10,
+                    modifiers: [
+                      { target: 'ac' as const, value: 2 },
+                      { target: 'speed' as const, value: 30 },
+                    ],
+                  },
+                  {
+                    label: 'Rage (+2 DMG/Resist)',
+                    name: 'Rage (+2 DMG, Resist B/P/S)',
+                    source: 'Buff Preset',
+                    durationRounds: 10,
+                    modifiers: [
+                      { target: 'damage_bonus' as const, value: 2 },
+                      { target: 'resist_add' as const, value: 'bludgeoning' },
+                      { target: 'resist_add' as const, value: 'piercing' },
+                      { target: 'resist_add' as const, value: 'slashing' },
+                    ],
+                  },
+                  {
+                    label: "Hex/Hunter's Mark (+1d6)",
+                    name: "Hex / Hunter's Mark (+1d6)",
+                    source: 'Buff Preset',
+                    durationRounds: 600,
+                    modifiers: [{ target: 'damage_bonus' as const, value: '+1d6' }],
+                  },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    disabled={isFrozenForUser}
+                    onClick={() => {
+                      addActorBuff(actor.id, {
+                        name: preset.name,
+                        source: preset.source,
+                        durationRounds: preset.durationRounds,
+                        enabled: true,
+                        modifiers: preset.modifiers,
+                      });
+                      notify(`ใส่บัฟ "${preset.name}" แล้ว!`);
+                    }}
+                    className="rounded-lg border border-sky-500/35 bg-sky-500/15 px-2 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-500/30 cursor-pointer disabled:opacity-40"
+                  >
+                    + {preset.label}
+                  </button>
                 ))}
               </div>
-            )}
+
+              {showAddBuff && (
+                <div className="space-y-1.5 rounded-lg border border-emerald-500/30 bg-slate-900 p-2 text-[10px]">
+                  <div className="flex flex-wrap gap-1.5">
+                    <input
+                      value={buffName}
+                      onChange={(e) => setBuffName(e.target.value)}
+                      placeholder="ชื่อบัฟ เช่น Bardic Aura"
+                      className="min-w-[120px] flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
+                    />
+                    <select
+                      value={buffTarget}
+                      onChange={(e) => setBuffTarget(e.target.value as ActiveEffectModifier['target'])}
+                      className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-100"
+                    >
+                      <option value="ac">AC</option>
+                      <option value="ac_set">AC Set (13+dex / 16)</option>
+                      <option value="attack_bonus">Attack Bonus</option>
+                      <option value="damage_bonus">Damage Bonus (เลข หรือ +1d6)</option>
+                      <option value="save_bonus">Save Bonus</option>
+                      <option value="check_bonus">Check Bonus</option>
+                      <option value="spell_dc_bonus">Spell DC Bonus</option>
+                      <option value="spell_attack_bonus">Spell Attack Bonus</option>
+                      <option value="resist_add">Resist Damage</option>
+                      <option value="immune_add">Immune Damage</option>
+                      <option value="crit_threshold">Crit Threshold (19)</option>
+                    </select>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      value={buffValue}
+                      onChange={(e) => setBuffValue(e.target.value)}
+                      placeholder="ค่า เช่น 2 หรือ +1d4 หรือ fire"
+                      className="w-36 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-emerald-200"
+                    />
+                    <label className="inline-flex items-center gap-1 text-slate-300">
+                      Rounds
+                      <input
+                        type="number"
+                        value={buffRounds}
+                        onChange={(e) => setBuffRounds(e.target.value)}
+                        className="w-14 rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-center font-mono"
+                      />
+                    </label>
+                    <button
+                      onClick={() => {
+                        const clean = buffName.trim();
+                        if (!clean) return;
+                        const trimmedVal = buffValue.trim();
+                        const parsedVal =
+                          /^-?\d+$/.test(trimmedVal) ? Number(trimmedVal) : trimmedVal;
+                        addActorBuff(actor.id, {
+                          name: clean,
+                          source: 'Custom Buff',
+                          enabled: true,
+                          durationRounds: Number(buffRounds) > 0 ? Number(buffRounds) : undefined,
+                          modifiers: [{ target: buffTarget, value: parsedVal }],
+                        });
+                        setBuffName('');
+                        setShowAddBuff(false);
+                        notify(`เพิ่มบัฟ "${clean}" แล้ว!`);
+                      }}
+                      className="ml-auto rounded bg-emerald-600 px-2.5 py-1 font-bold text-white hover:bg-emerald-500 cursor-pointer"
+                    >
+                      บันทึก
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {actor.activeEffects.length > 0 ? (
+                <div className="space-y-1.5">
+                  {actor.activeEffects.map((eff) => (
+                    <div
+                      key={eff.id}
+                      className="flex items-start justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 px-3 py-2"
+                    >
+                      <label className="flex-1 min-w-0 cursor-pointer space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <input
+                            type="checkbox"
+                            checked={eff.enabled}
+                            onChange={() =>
+                              updateActor(actor.id, (a) => {
+                                const nextActor = {
+                                  ...a,
+                                  activeEffects: a.activeEffects.map((e) =>
+                                    e.id === eff.id ? { ...e, enabled: !e.enabled } : e
+                                  ),
+                                  updatedAt: Date.now(),
+                                };
+                                return { ...nextActor, ac: recalculateActorAc(nextActor) };
+                              })
+                            }
+                          />
+                          <strong className={eff.enabled ? 'text-slate-100' : 'text-slate-500 line-through'}>
+                            {eff.name}
+                          </strong>
+                          <span className="text-[10px] text-slate-400">({eff.source})</span>
+                          {typeof eff.durationRounds === 'number' && (
+                            <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[9px] text-indigo-300">
+                              {eff.durationRounds} rd
+                            </span>
+                          )}
+                          {eff.linkedConcentration && (
+                            <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[9px] text-purple-300">
+                              Conc.
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1 pl-5">
+                          {eff.modifiers.map((m, idx) => (
+                            <span
+                              key={`${eff.id}-m-${idx}`}
+                              className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-cyan-300"
+                            >
+                              {m.target}: {String(m.value)}
+                            </span>
+                          ))}
+                        </div>
+                      </label>
+                      <button
+                        disabled={isFrozenForUser}
+                        onClick={() => removeActorBuff(actor.id, eff.id)}
+                        className="rounded p-1 text-slate-500 hover:text-rose-400 cursor-pointer disabled:opacity-30 shrink-0"
+                        title={`ลบ ${eff.name}`}
+                        aria-label={`ลบ ${eff.name}`}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[10px] text-slate-500">ยังไม่มี Active Effect — คลิก Quick Preset หรือ + Custom Buff ด้านบนได้ทันที</div>
+              )}
+            </div>
           </div>
         )}
       </div>

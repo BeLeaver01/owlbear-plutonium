@@ -1,5 +1,6 @@
 import type {
   AbilityKey,
+  ActiveEffect,
   ActorSheet,
   ActorSpellEntry,
   AutoTriggerEffect,
@@ -30,6 +31,7 @@ import {
   hasPbToHeavyDamage,
   hasRerollNat1,
 } from '../../rules/actorMath';
+import { recalculateActorAc } from '../../rules/inventoryEngine';
 import { rollDiceExpression } from '../dice/avraeParser';
 
 export interface DamageCalcResult {
@@ -116,6 +118,7 @@ export function applyDamageToActor(
   const conditions = [...actor.conditions];
   let concentratingOn = actor.concentratingOn;
 
+  let activeEffects = actor.activeEffects;
   if (calc.droppedToZero) {
     if (!conditions.some((c) => c.name === 'Unconscious')) {
       conditions.push({ name: 'Unconscious' });
@@ -123,17 +126,28 @@ export function applyDamageToActor(
     if (!conditions.some((c) => c.name === 'Prone')) {
       conditions.push({ name: 'Prone' });
     }
+    if (actor.concentratingOn?.spellName) {
+      const prevSpell = actor.concentratingOn.spellName.toLowerCase();
+      activeEffects = activeEffects.filter(
+        (e) => !e.linkedConcentration || e.linkedConcentration.toLowerCase() !== prevSpell
+      );
+    }
     concentratingOn = undefined;
   }
 
-  const updated: ActorSheet = {
+  const baseUpdated: ActorSheet = {
     ...actor,
     hp: calc.newHp,
     tempHp: calc.newTempHp,
     conditions,
+    activeEffects,
     concentratingOn,
     updatedAt: Date.now(),
   };
+  const updated: ActorSheet =
+    activeEffects.length !== actor.activeEffects.length
+      ? { ...baseUpdated, ac: recalculateActorAc(baseUpdated) }
+      : baseUpdated;
 
   let concentrationPrompt: PendingCheckPrompt | undefined;
   if (calc.concentrationDc && !calc.droppedToZero && actor.concentratingOn) {
@@ -325,35 +339,83 @@ export function resolveAttackAction(
   const resetToggleIds: string[] = [];
 
   const activeToggles = (attacker.combatToggles || []).filter((t) => t.enabled);
+  const bonusDiceEntries: { expr: string; type?: DamageType; label: string; critDoubles: boolean }[] = [];
   let elvenAccToggled = false;
+  const effAttackType = action.attackType || 'melee';
+
   for (const tog of activeToggles) {
-    if (tog.kind === 'gwm_2014' && action.attackType === 'melee') {
+    if (tog.appliesTo && tog.appliesTo !== 'all' && tog.appliesTo !== effAttackType) {
+      continue;
+    }
+
+    const canPayResource =
+      !tog.usesResourceId ||
+      (attacker.resources || []).some((r) => r.id === tog.usesResourceId && r.current > 0);
+    if (!canPayResource) {
+      if (tog.autoResetAfterRoll) resetToggleIds.push(tog.id);
+      continue;
+    }
+
+    if (tog.kind === 'gwm_2014' && effAttackType === 'melee') {
       toggleAtkDelta += tog.attackDelta ?? -5;
       toggleDmgDelta += tog.damageDelta ?? 10;
       toggleNotes.push('GWM -5/+10');
-    } else if (tog.kind === 'sharpshooter_2014' && action.attackType === 'ranged') {
+    } else if (tog.kind === 'sharpshooter_2014' && effAttackType === 'ranged') {
       toggleAtkDelta += tog.attackDelta ?? -5;
       toggleDmgDelta += tog.damageDelta ?? 10;
       toggleNotes.push('Sharpshooter -5/+10');
     } else if (tog.kind === 'lucky_adv') {
-      const canPay =
-        !tog.usesResourceId ||
-        (attacker.resources || []).some((r) => r.id === tog.usesResourceId && r.current > 0);
-      if (canPay) {
-        if (mode === 'normal' || mode === 'dis') mode = 'adv';
-        toggleNotes.push('Lucky (Adv)');
-        if (tog.usesResourceId) consumedResourceIds.push(tog.usesResourceId);
-      }
+      if (mode === 'normal' || mode === 'dis') mode = 'adv';
+      toggleNotes.push('Lucky (Adv)');
+      if (tog.usesResourceId) consumedResourceIds.push(tog.usesResourceId);
       if (tog.autoResetAfterRoll) resetToggleIds.push(tog.id);
     } else if (tog.kind === 'elven_accuracy') {
       elvenAccToggled = true;
-    } else if (tog.kind === 'custom') {
+    } else if (tog.kind === 'reckless' && effAttackType === 'melee') {
+      if (mode === 'normal') mode = 'adv';
+      toggleNotes.push(tog.label || 'Reckless (Adv)');
+      if (tog.usesResourceId) consumedResourceIds.push(tog.usesResourceId);
+      if (tog.autoResetAfterRoll) resetToggleIds.push(tog.id);
+    } else if (
+      tog.kind === 'sneak_attack' ||
+      tog.kind === 'divine_smite' ||
+      tog.kind === 'bonus_dice' ||
+      tog.kind === 'custom'
+    ) {
       if (tog.attackDelta) toggleAtkDelta += tog.attackDelta;
       if (tog.damageDelta) toggleDmgDelta += tog.damageDelta;
       if (tog.grantsAdvantage && mode === 'normal') mode = 'adv';
+      if (tog.damageDice && tog.damageDice.trim()) {
+        bonusDiceEntries.push({
+          expr: tog.damageDice.trim(),
+          type: tog.damageType,
+          label: tog.label,
+          critDoubles: tog.critDoubles ?? true,
+        });
+      }
       if (tog.usesResourceId) consumedResourceIds.push(tog.usesResourceId);
       if (tog.autoResetAfterRoll) resetToggleIds.push(tog.id);
       toggleNotes.push(tog.label);
+    }
+  }
+
+  // Add bonus damage dice from Active Effects / attuned items (e.g. Hex, Hunter's Mark, Holy Weapon)
+  for (const rawFormula of getDiceModifierFormulas(attacker, 'damage_bonus')) {
+    const clean = rawFormula.replace(/^\+/, '').trim();
+    if (!clean) continue;
+    bonusDiceEntries.push({
+      expr: clean,
+      label: `Buff ${rawFormula}`,
+      critDoubles: true,
+    });
+  }
+
+  // For non-synthesized actions (monster/species/spell attacks), include flat damage_bonus from buffs (avoid double-counting wpn-*)
+  if (!action.id.startsWith('wpn-')) {
+    const flatBuffDmg = getFlatModifierBonus(attacker, 'damage_bonus');
+    if (flatBuffDmg !== 0) {
+      toggleDmgDelta += flatBuffDmg;
+      toggleNotes.push(`Buff ${formatSigned(flatBuffDmg)} DMG`);
     }
   }
 
@@ -401,6 +463,7 @@ export function resolveAttackAction(
   const dmgType = action.damageType || 'slashing';
   let dmgTotal = 0;
   const dmgExpr = action.damageDice || '1d4';
+  const dmgParts: string[] = [];
   if (hit && action.damageDice) {
     const finalDmgExpr =
       toggleDmgDelta !== 0
@@ -412,10 +475,24 @@ export function resolveAttackAction(
       isCrit,
       rng: options.rng,
     });
-    dmgTotal = Math.max(0, dmgRoll.total);
+    const baseDmg = Math.max(0, dmgRoll.total);
+    dmgTotal = baseDmg;
+    dmgParts.push(`${baseDmg} ${dmgType}`);
     if (action.secondaryDamageDice) {
       const sec = rollDiceExpression(action.secondaryDamageDice, { isCrit, rng: options.rng });
       dmgTotal += sec.total;
+      dmgParts.push(`+${sec.total}${action.secondaryDamageType ? ` ${action.secondaryDamageType}` : ''}`);
+    }
+    for (const extra of bonusDiceEntries) {
+      const extraRoll = rollDiceExpression(extra.expr, {
+        label: extra.label,
+        actorName: attacker.name,
+        isCrit: isCrit && extra.critDoubles,
+        rng: options.rng,
+      });
+      const val = Math.max(0, extraRoll.total);
+      dmgTotal += val;
+      dmgParts.push(`+${val}${extra.type ? ` ${extra.type}` : ''} (${extra.label})`);
     }
   }
 
@@ -461,7 +538,7 @@ export function resolveAttackAction(
       actorTokenId: options.attackerTokenId,
       kind: 'attack',
       title: `${attacker.name} → ${action.name} ใส่ ${target.name}`,
-      body: `${statusText}${toggleNotes.length ? ` [${toggleNotes.join(', ')}]` : ''}${hit ? ` • ความเสียหาย ${dmgTotal} ${dmgType}` : ''}${autoPrompts.length ? ` • ⚠️ Trigger: ${autoPrompts.map((p) => p.title).join(', ')}` : ''}`,
+      body: `${statusText}${toggleNotes.length ? ` [${toggleNotes.join(', ')}]` : ''}${hit ? ` • ความเสียหาย ${dmgTotal} ${dmgType}${dmgParts.length > 1 ? ` (${dmgParts.join(' ')})` : ''}` : ''}${autoPrompts.length ? ` • ⚠️ Trigger: ${autoPrompts.map((p) => p.title).join(', ')}` : ''}`,
       roll: atkRoll,
       attackSummary: {
         targetTokenId,
@@ -536,7 +613,11 @@ export function resolveSpellCast(
     slotLevel?: number;
     rng?: (sides: number) => number;
   } = {}
-): { logs: CombatLogEntry[]; pendingPrompt?: PendingCheckPrompt } {
+): {
+  logs: CombatLogEntry[];
+  pendingPrompt?: PendingCheckPrompt;
+  appliedEffects?: { targetTokenIds: string[]; effect: ActiveEffect }[];
+} {
   const dc = getSpellSaveDc(caster);
   const atkBonus = getSpellAttackBonus(caster);
   const logs: CombatLogEntry[] = [];
@@ -664,6 +745,39 @@ export function resolveSpellCast(
       roll,
     });
     return { logs };
+  }
+
+  if (spell.grantsEffect) {
+    const eff: ActiveEffect = {
+      id: `eff-sp-${spell.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      name: spell.grantsEffect.name,
+      source: spell.name,
+      enabled: true,
+      durationRounds: spell.grantsEffect.durationRounds,
+      linkedConcentration: spell.concentration ? spell.name : undefined,
+      modifiers: spell.grantsEffect.modifiers,
+    };
+    const targetTokenIds =
+      spell.grantsEffect.targetScope === 'self'
+        ? options.casterTokenId
+          ? [options.casterTokenId]
+          : [caster.id]
+        : targets.length > 0
+          ? targets.map((t) => t.tokenId)
+          : options.casterTokenId
+            ? [options.casterTokenId]
+            : [caster.id];
+    const modSummary = eff.modifiers.map((m) => `${m.target} ${m.value}`).join(', ');
+    logs.push({
+      id: `log-sp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: Date.now(),
+      actorName: caster.name,
+      actorTokenId: options.casterTokenId,
+      kind: 'spell',
+      title: `${caster.name} ร่าย ${spell.name} (Buff)`,
+      body: `ใส่ Active Effect "${eff.name}" [${modSummary}]${eff.durationRounds ? ` • ${eff.durationRounds} รอบ` : ''}${spell.concentration ? ' • Concentration' : ''} ให้เป้าหมาย ${targetTokenIds.length} ตัว`,
+    });
+    return { logs, appliedEffects: [{ targetTokenIds, effect: eff }] };
   }
 
   logs.push({

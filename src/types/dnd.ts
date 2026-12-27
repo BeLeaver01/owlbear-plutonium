@@ -24,6 +24,7 @@ export type SkillKey =
   | 'survival';
 
 export type ClassName =
+  | 'Artificer'
   | 'Barbarian'
   | 'Bard'
   | 'Cleric'
@@ -184,6 +185,13 @@ export interface Monster5e extends BaseEntity5e {
   };
 }
 
+export interface SpellEffectGrant {
+  name: string;
+  targetScope: 'self' | 'targets';
+  durationRounds?: number;
+  modifiers: ActiveEffectModifier[];
+}
+
 export interface Spell5e extends BaseEntity5e {
   category: 'spell';
   level: number; // 0 = cantrip
@@ -212,6 +220,7 @@ export interface Spell5e extends BaseEntity5e {
   conditionOnFail?: string;
   conditionDuration?: number;
   autoTriggers?: AutoTriggerEffect[];
+  grantsEffect?: SpellEffectGrant;
 }
 
 export type ItemCategory =
@@ -247,9 +256,22 @@ export interface CombatToggleOption {
   id: string;
   label: string;
   source: string;
-  kind: 'gwm_2014' | 'sharpshooter_2014' | 'lucky_adv' | 'elven_accuracy' | 'custom';
+  kind:
+    | 'gwm_2014'
+    | 'sharpshooter_2014'
+    | 'lucky_adv'
+    | 'elven_accuracy'
+    | 'sneak_attack'
+    | 'divine_smite'
+    | 'bonus_dice'
+    | 'reckless'
+    | 'custom';
   attackDelta?: number;
   damageDelta?: number;
+  damageDice?: string;
+  damageType?: DamageType;
+  appliesTo?: 'all' | 'melee' | 'ranged' | 'spell';
+  critDoubles?: boolean;
   grantsAdvantage?: boolean;
   usesResourceId?: string;
   autoResetAfterRoll?: boolean;
@@ -284,6 +306,8 @@ export interface ActiveEffectModifier {
     | 'damage_bonus'
     | 'save_bonus'
     | 'check_bonus'
+    | 'spell_dc_bonus'
+    | 'spell_attack_bonus'
     | 'initiative'
     | 'speed'
     | 'hp_max_per_level'
@@ -356,6 +380,14 @@ export interface Item5e extends BaseEntity5e {
   modifiers?: ActiveEffectModifier[];
 }
 
+export interface BuffPreset {
+  id: string;
+  name: string;
+  durationRounds?: number;
+  resourceId?: string;
+  modifiers: ActiveEffectModifier[];
+}
+
 export interface Subclass5e {
   name: string;
   source: string;
@@ -364,6 +396,11 @@ export interface Subclass5e {
   description: string;
   expandedSpells?: Record<number, string[]>;
   features: { level: number; name: string; description: string }[];
+  modifiers?: ActiveEffectModifier[];
+  resources?: Omit<ResourcePool, 'current'>[];
+  toggles?: Omit<CombatToggleOption, 'enabled'>[];
+  grantsActions?: MonsterAction[];
+  buffPresets?: BuffPreset[];
 }
 
 export interface Class5e extends BaseEntity5e {
@@ -381,6 +418,11 @@ export interface Class5e extends BaseEntity5e {
   features: { level: number; name: string; description: string }[];
   subclasses: Subclass5e[];
   startingEquipment: { label: string; items: string[]; goldGp?: number }[];
+  modifiers?: ActiveEffectModifier[];
+  resources?: Omit<ResourcePool, 'current'>[];
+  toggles?: Omit<CombatToggleOption, 'enabled'>[];
+  grantsActions?: MonsterAction[];
+  buffPresets?: BuffPreset[];
 }
 
 export interface SpeciesSpellGrant {
@@ -580,6 +622,7 @@ export interface ActorSpellEntry {
   conditionOnFail?: string;
   conditionDuration?: number;
   autoTriggers?: AutoTriggerEffect[];
+  grantsEffect?: SpellEffectGrant;
   description: string;
 }
 
@@ -598,6 +641,7 @@ export interface ActiveEffect {
   name: string;
   source: string;
   durationRounds?: number;
+  linkedConcentration?: string;
   enabled: boolean;
   modifiers: ActiveEffectModifier[];
 }

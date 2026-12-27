@@ -91,7 +91,16 @@ export function collectActiveModifiers(actor: ActorSheet) {
 
 export function getFlatModifierBonus(
   actor: ActorSheet,
-  target: 'ac' | 'attack_bonus' | 'damage_bonus' | 'save_bonus' | 'check_bonus' | 'initiative' | 'damage_reduction'
+  target:
+    | 'ac'
+    | 'attack_bonus'
+    | 'damage_bonus'
+    | 'save_bonus'
+    | 'check_bonus'
+    | 'spell_dc_bonus'
+    | 'spell_attack_bonus'
+    | 'initiative'
+    | 'damage_reduction'
 ): number {
   let sum = 0;
   for (const m of collectActiveModifiers(actor)) {
@@ -148,13 +157,18 @@ export function getAbilityCheckModifier(actor: ActorSheet, ability: AbilityKey):
 export function getSpellSaveDc(actor: ActorSheet): number {
   const ab = actor.spellcastingAbility || 'int';
   const eff = getEffectiveAbilities(actor);
-  return 8 + actor.proficiencyBonus + abilityMod(eff[ab]);
+  return 8 + actor.proficiencyBonus + abilityMod(eff[ab]) + getFlatModifierBonus(actor, 'spell_dc_bonus');
 }
 
 export function getSpellAttackBonus(actor: ActorSheet): number {
   const ab = actor.spellcastingAbility || 'int';
   const eff = getEffectiveAbilities(actor);
-  return actor.proficiencyBonus + abilityMod(eff[ab]) + getFlatModifierBonus(actor, 'attack_bonus');
+  return (
+    actor.proficiencyBonus +
+    abilityMod(eff[ab]) +
+    getFlatModifierBonus(actor, 'attack_bonus') +
+    getFlatModifierBonus(actor, 'spell_attack_bonus')
+  );
 }
 
 export function hasConcentrationAdvantage(actor: ActorSheet): boolean {

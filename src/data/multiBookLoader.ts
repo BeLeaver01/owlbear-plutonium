@@ -7,6 +7,7 @@ import {
   type Full5eToolsBundle,
   type SpellSourcesMap,
 } from './deepParser5e';
+import { getOfficialBookTitle } from './sourceRegistry';
 
 export interface ScannedMirror {
   baseUrl: string;
@@ -53,6 +54,8 @@ function mergeBundles(target: Full5eToolsBundle, incoming: Record<string, unknow
     'baseitem',
     'class',
     'subclass',
+    'classFeature',
+    'subclassFeature',
     'race',
     'background',
     'feat',
@@ -91,7 +94,7 @@ async function saveGroupedEntitiesAsBooks(
     const book: InstalledBookRecord = {
       id: `book-${origin}-${sourceCode.toLowerCase()}`,
       sourceCode,
-      title: labelPrefix ? `${labelPrefix} (${sourceCode})` : `Book: ${sourceCode}`,
+      title: getOfficialBookTitle(sourceCode, labelPrefix),
       origin,
       edition: detectEdition(sourceCode, origin === 'homebrew'),
       counts: computeCountsByCategory(list),

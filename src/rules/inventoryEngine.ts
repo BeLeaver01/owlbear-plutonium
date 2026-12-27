@@ -5,7 +5,7 @@ import type {
   Item5e,
   MonsterAction,
 } from '../types/dnd';
-import { abilityMod, getEffectiveAbilities, getFlatModifierBonus } from './actorMath';
+import { abilityMod, collectActiveModifiers, getEffectiveAbilities, getFlatModifierBonus } from './actorMath';
 
 export const MAX_ATTUNEMENT_SLOTS = 3;
 
@@ -70,6 +70,7 @@ export function recalculateActorAc(actor: ActorSheet): number {
   );
 
   let ac = 10 + dexMod;
+  const activeMods = collectActiveModifiers(actor);
 
   if (equippedArmor?.armor) {
     const a = equippedArmor.armor;
@@ -82,6 +83,16 @@ export function recalculateActorAc(actor: ActorSheet): number {
     const isMonk = actor.classes.some((c) => c.className === 'Monk');
     if (isBarb) ac = Math.max(ac, 10 + dexMod + abilityMod(eff.con));
     if (isMonk) ac = Math.max(ac, 10 + dexMod + abilityMod(eff.wis));
+
+    // Apply unarmored ac_set formulas like Mage Armor ("13+dex") or Natural Armor (numeric)
+    for (const m of activeMods) {
+      if (m.target !== 'ac_set') continue;
+      if (typeof m.value === 'string' && m.value.toLowerCase().replace(/\s+/g, '') === '13+dex') {
+        ac = Math.max(ac, 13 + dexMod);
+      } else if (typeof m.value === 'number' && Number.isFinite(m.value)) {
+        ac = Math.max(ac, m.value);
+      }
+    }
   }
 
   if (equippedShield?.armor) {
@@ -89,6 +100,16 @@ export function recalculateActorAc(actor: ActorSheet): number {
   }
 
   ac += getFlatModifierBonus(actor, 'ac');
+
+  // Apply floor ac_set like Barkskin (numeric) after bonuses so AC cannot drop below floor
+  if (equippedArmor?.armor) {
+    for (const m of activeMods) {
+      if (m.target === 'ac_set' && typeof m.value === 'number' && Number.isFinite(m.value)) {
+        ac = Math.max(ac, m.value);
+      }
+    }
+  }
+
   return ac;
 }
 

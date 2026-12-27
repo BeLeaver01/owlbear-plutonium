@@ -1041,5 +1041,286 @@ describe('v1.3.0 Unified Automation Core, Species, Feats & Magic Items', () => {
   });
 });
 
+describe('v1.4.0 Official 5e.tools Source Registry & Master Automation Engine', () => {
+  it('classifies 2014 vs 2024–2026 official 5e.tools sources accurately and resolves full titles', async () => {
+    const { is2024SourceCode, getOfficialBookTitle } = await import('../data/sourceRegistry');
+    const { detectEdition } = await import('../data/deepParser5e');
+
+    for (const code of ['FRHoF', 'FRAiF', 'EFA', 'AU', 'WoW', 'RHW', 'XPHB', 'XDMG', 'XMM', 'DrDe-DaS']) {
+      expect(is2024SourceCode(code), `${code} should be 2024`).toBe(true);
+      expect(detectEdition(code)).toBe('2024');
+    }
+    for (const code of ['XGE', 'TCE', 'PHB', 'CoS', 'FTD', 'MPMM', 'XMtS']) {
+      expect(is2024SourceCode(code), `${code} should be 2014`).toBe(false);
+      expect(detectEdition(code)).toBe('2014');
+    }
+    expect(getOfficialBookTitle('FRHoF')).toBe('Forgotten Realms: Heroes of Faerûn (FRHoF)');
+    expect(getOfficialBookTitle('EFA')).toBe('Eberron: Forge of the Artificer (EFA)');
+    expect(getOfficialBookTitle('AU')).toBe('Arcana Unleashed (AU)');
+    expect(getOfficialBookTitle('CoS')).toBe('Curse of Strahd (CoS)');
+  });
+
+  it('rolls bonus damage dice from toggles, ActiveEffects, and weapon extra damage with crit doubling', async () => {
+    const { recalculateActorAc } = await import('../rules/inventoryEngine');
+    const attacker = {
+      ...makeFighterLv1(),
+      ac: 16,
+      combatToggles: [
+        {
+          id: 'tog-sa',
+          label: 'Sneak Attack (+3d6)',
+          source: 'Rogue',
+          kind: 'sneak_attack' as const,
+          damageDice: '3d6',
+          appliesTo: 'all' as const,
+          critDoubles: true,
+          enabled: true,
+        },
+      ],
+      activeEffects: [
+        {
+          id: 'eff-hex',
+          name: 'Hex (+1d6)',
+          source: 'Hex',
+          enabled: true,
+          modifiers: [{ target: 'damage_bonus' as const, value: '+1d6' }],
+        },
+      ],
+    };
+    const defender = monsterToActorSheet(SRD_MONSTERS[0]);
+    const action = {
+      id: 'wpn-flametongue',
+      name: 'Flame Tongue Longsword',
+      category: 'action' as const,
+      attackBonus: 7,
+      attackType: 'melee' as const,
+      damageDice: '1d8+4',
+      damageType: 'slashing' as const,
+      secondaryDamageDice: '2d6',
+      secondaryDamageType: 'fire' as const,
+      description: 'Flaming sword',
+    };
+
+    // Roll sequence: d20=20 (crit!), then every damage die = 1
+    // Crit doubles: 1d8->2d8(2)+4=6, 2d6->4d6(4), 3d6->6d6(6), 1d6->2d6(2) => total 18
+    const critRes = resolveAttackAction(attacker, defender, 'tok-def', action, {
+      rng: makeDeterministicRng([20, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]),
+    });
+    expect(critRes.log.attackSummary?.isCrit).toBe(true);
+    expect(critRes.log.attackSummary?.damageTotal).toBe(18);
+    expect(critRes.log.body).toContain('Sneak Attack (+3d6)');
+    expect(critRes.log.body).toContain('Buff +1d6');
+
+    // Verify Mage Armor ac_set ('13+dex') works without equipped armor
+    const mage = {
+      ...makeWizardLv5(),
+      abilities: { str: 8, dex: 16, con: 12, int: 18, wis: 10, cha: 10 },
+      inventory: [],
+      activeEffects: [
+        {
+          id: 'eff-ma',
+          name: 'Mage Armor',
+          source: 'Mage Armor',
+          enabled: true,
+          modifiers: [{ target: 'ac_set' as const, value: '13+dex' }],
+        },
+      ],
+    };
+    expect(recalculateActorAc(mage)).toBe(16);
+  });
+
+  it('applies buff spell ActiveEffects (Bless, Shield of Faith) and cleans linked concentration buffs', async () => {
+    const { enrichSpellAutomation } = await import('../data/automationParsers');
+    const { useAppStore } = await import('../store/useAppStore');
+    const { spellToActorEntry } = await import('../rules/spellClassRules');
+
+    const blessDef = enrichSpellAutomation({
+      id: 'sp-test-bless',
+      name: 'Bless',
+      category: 'spell',
+      source: 'PHB',
+      edition: '2014',
+      level: 1,
+      school: 'Enchantment',
+      castingTime: '1 Action',
+      range: '30 ft',
+      components: 'V, S, M',
+      duration: 'Concentration, 1 minute',
+      concentration: true,
+      ritual: false,
+      classes: ['Cleric', 'Paladin'],
+      description: 'Add a d4 to attack rolls and saving throws.',
+    });
+    const sofDef = enrichSpellAutomation({
+      id: 'sp-test-sof',
+      name: 'Shield of Faith',
+      category: 'spell',
+      source: 'PHB',
+      edition: '2014',
+      level: 1,
+      school: 'Abjuration',
+      castingTime: '1 Bonus Action',
+      range: '60 ft',
+      components: 'V, S, M',
+      duration: 'Concentration, 10 minutes',
+      concentration: true,
+      ritual: false,
+      classes: ['Cleric', 'Paladin'],
+      description: 'A shimmering field grants +2 bonus to AC.',
+    });
+
+    const caster = makeFighterLv1();
+    const resBless = resolveSpellCast(caster, spellToActorEntry(blessDef), [{ tokenId: 'tok-ally', actor: caster }], {
+      casterTokenId: 'tok-caster',
+    });
+    expect(resBless.appliedEffects?.[0].effect.linkedConcentration).toBe('Bless');
+    expect(resBless.appliedEffects?.[0].effect.modifiers).toEqual([
+      { target: 'attack_bonus', value: '+1d4' },
+      { target: 'save_bonus', value: '+1d4' },
+    ]);
+
+    // Store test: apply Shield of Faith (+2 AC) and verify AC increases & clears on clearActorConcentration
+    const st = useAppStore.getState();
+    const firstTok = st.tokens[0];
+    const firstActorId = firstTok.metadata.actorId as string;
+    const baseAc = st.actors[firstActorId].ac;
+    st.updateActor(firstActorId, (a) => ({
+      ...a,
+      concentratingOn: { spellName: 'Shield of Faith' },
+    }));
+    st.addActorBuff(firstActorId, {
+      name: sofDef.grantsEffect!.name,
+      source: 'Shield of Faith',
+      durationRounds: 100,
+      linkedConcentration: 'Shield of Faith',
+      enabled: true,
+      modifiers: sofDef.grantsEffect!.modifiers,
+    });
+    expect(useAppStore.getState().actors[firstActorId].ac).toBe(baseAc + 2);
+
+    st.clearActorConcentration(firstActorId);
+    const afterClear = useAppStore.getState().actors[firstActorId];
+    expect(afterClear.concentratingOn).toBeUndefined();
+    expect(afterClear.ac).toBe(baseAc);
+    expect(afterClear.activeEffects.some((e) => e.name === sofDef.grantsEffect!.name)).toBe(false);
+  });
+
+  it('auto-parses 5e.tools class/subclass features, Flame Tongue, Arcane Grimoire, Harengon, and reparses DB', async () => {
+    const { parseFull5eToolsDataset } = await import('../data/deepParser5e');
+    const { getSpellSaveDc, getInitiativeModifier } = await import('../rules/actorMath');
+    const { applyClassAndSubclassToActor } = await import('../rules/characterBuilders');
+    const { db, reparseInstalledBooks } = await import('../data/db');
+
+    const bundle = {
+      class: [{ name: 'Fighter', source: 'XPHB', hd: { faces: 10 }, proficiency: ['str', 'con'] }],
+      classFeature: [
+        {
+          name: 'Tactical Mind',
+          className: 'Fighter',
+          classSource: 'XPHB',
+          level: 2,
+          entries: ['You can use this feature a number of times equal to your proficiency bonus before a long rest.'],
+        },
+      ],
+      subclass: [{ name: 'Champion', shortName: 'Champion', className: 'Fighter', source: 'XPHB', entries: ['Master of combat'] }],
+      subclassFeature: [
+        {
+          name: 'Improved Critical',
+          className: 'Fighter',
+          subclassShortName: 'Champion',
+          level: 3,
+          entries: ['Your attacks score a critical hit on a roll of 19 or 20.'],
+        },
+      ],
+      item: [
+        {
+          name: 'Flame Tongue Longsword',
+          source: 'DMG',
+          type: 'M',
+          rarity: 'rare',
+          reqAttune: true,
+          dmg1: '1d8',
+          dmgType: 'S',
+          entries: ['While the sword is ablaze, it deals an extra 2d6 fire damage to any target it hits.'],
+        },
+        {
+          name: 'Arcane Grimoire +2',
+          source: 'TCE',
+          type: 'G',
+          rarity: 'rare',
+          reqAttune: true,
+          entries: ['You gain a +2 bonus to spell attack rolls and to the saving throw DCs of your wizard spells.'],
+        },
+      ],
+      race: [
+        {
+          name: 'Harengon',
+          source: 'MPMM',
+          size: ['M'],
+          speed: 30,
+          entries: ['Hare-Trigger: You can add your proficiency bonus to your initiative rolls.'],
+        },
+      ],
+    };
+
+    const parsed = parseFull5eToolsDataset(bundle);
+    const cls = parsed.entities.find((e) => e.category === 'class')!;
+    const flame = parsed.entities.find((e) => e.name === 'Flame Tongue Longsword')!;
+    const grim = parsed.entities.find((e) => e.name === 'Arcane Grimoire +2')!;
+    const hare = parsed.entities.find((e) => e.name === 'Harengon')!;
+
+    if (cls.category === 'class') {
+      expect(cls.edition).toBe('2024');
+      expect(cls.resources?.some((r) => r.name === 'Second Wind')).toBe(true);
+      expect(cls.resources?.some((r) => r.name === 'Tactical Mind' && r.scaleWithPb)).toBe(true);
+      expect(cls.subclasses[0].modifiers?.some((m) => m.target === 'crit_threshold' && m.value === 19)).toBe(true);
+      const built = applyClassAndSubclassToActor(makeFighterLv1(), cls, 'Champion');
+      expect(built.activeEffects.some((e) => e.modifiers.some((m) => m.target === 'crit_threshold'))).toBe(true);
+    }
+    if (flame.category === 'item') {
+      expect(flame.weapon?.extraDamageDice).toBe('2d6');
+      expect(flame.weapon?.extraDamageType).toBe('fire');
+    }
+    if (grim.category === 'item') {
+      expect(grim.modifiers?.some((m) => m.target === 'spell_dc_bonus' && m.value === 2)).toBe(true);
+      expect(grim.modifiers?.some((m) => m.target === 'spell_attack_bonus' && m.value === 2)).toBe(true);
+      const wiz = makeWizardLv5();
+      const baseDc = getSpellSaveDc(wiz);
+      const withGrim = {
+        ...wiz,
+        inventory: [...wiz.inventory, item5eToInventory(grim, 1, { equipped: true, attuned: true })],
+      };
+      expect(getSpellSaveDc(withGrim)).toBe(baseDc + 2);
+    }
+    if (hare.category === 'race') {
+      expect(hare.modifiers?.some((m) => m.target === 'pb_to_initiative')).toBe(true);
+      const hero = {
+        ...makeFighterLv1(),
+        activeEffects: [{ id: 'sp-hare', name: 'Harengon', source: 'MPMM', enabled: true, modifiers: hare.modifiers! }],
+      };
+      expect(getInitiativeModifier(hero)).toBe(1 + hero.proficiencyBonus); // DEX 12 (+1) + PB
+    }
+
+    // Verify reparseInstalledBooks upgrades stored un-enriched book title & spell
+    await db.books.put({
+      id: 'book-test-frhof',
+      sourceCode: 'FRHOF',
+      title: '5e.tools Local (FRHOF)',
+      origin: '5etools_local',
+      edition: '2014',
+      counts: {},
+      totalCount: 0,
+      enabled: true,
+      installedAt: Date.now(),
+    });
+    const rep = await reparseInstalledBooks();
+    expect(rep.scanned).toBeGreaterThan(0);
+    const updatedBook = await db.books.get('book-test-frhof');
+    expect(updatedBook?.title).toBe('Forgotten Realms: Heroes of Faerûn (FRHoF)');
+    expect(updatedBook?.edition).toBe('2024');
+  });
+});
+
+
 
 

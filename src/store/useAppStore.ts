@@ -1,13 +1,16 @@
 import { create } from 'zustand';
 import type {
   ActiveAoeTemplate,
+  ActiveEffect,
   ActorSheet,
   CombatLogEntry,
   CombatState,
+  CombatToggleOption,
   FloatingToast,
   JournalEntry,
   PendingCheckPrompt,
   ReactionPrompt,
+  ResourcePool,
   RoomSettings,
   SceneTokenItem,
   VirtualDiceRoll,
@@ -639,8 +642,15 @@ interface AppState {
   pendingPrompts: PendingCheckPrompt[];
   pendingReactions: ReactionPrompt[];
   adjustActorResource: (actorId: string, resourceId: string, delta: number) => void;
+  addActorResource: (actorId: string, pool: Omit<ResourcePool, 'id'>) => void;
+  removeActorResource: (actorId: string, resourceId: string) => void;
   useActorResourceAction: (tokenId: string, action: MonsterAction) => void;
   toggleCombatOption: (actorId: string, toggleId: string) => void;
+  addCombatToggle: (actorId: string, toggle: Omit<CombatToggleOption, 'id'>) => void;
+  removeCombatToggle: (actorId: string, toggleId: string) => void;
+  addActorBuff: (actorId: string, buff: Omit<ActiveEffect, 'id'>) => void;
+  removeActorBuff: (actorId: string, effectId: string) => void;
+  clearActorConcentration: (actorId: string) => void;
   resolveReactionPrompt: (promptId: string, accept: boolean) => void;
   aoeTemplates: ActiveAoeTemplate[];
   toasts: FloatingToast[];
@@ -1391,11 +1401,20 @@ export const useAppStore = create<AppState>((set, get) => ({
         }));
       }
     }
-    if (spell.concentration) get().updateActor(caster.id, (a) => ({ ...a, concentratingOn: { spellName: spell.name } }));
+    if (spell.concentration) {
+      const prevSpell = caster.concentratingOn?.spellName;
+      if (prevSpell && prevSpell.toLowerCase() !== spell.name.toLowerCase()) {
+        get().clearActorConcentration(caster.id);
+      }
+      get().updateActor(caster.id, (a) => ({ ...a, concentratingOn: { spellName: spell.name } }));
+    }
 
     let targetIds = get().getMyTargets();
     if (targetIds.length === 0) {
-      targetIds = spell.healDice ? [casterTokenId] : s.tokens.filter((t) => t.metadata.kind === 'npc').map((t) => t.id).slice(0, 2);
+      targetIds =
+        spell.healDice || spell.grantsEffect
+          ? [casterTokenId]
+          : s.tokens.filter((t) => t.metadata.kind === 'npc').map((t) => t.id).slice(0, 2);
     }
     if (spell.aoe && targetIds.length > 0) {
       const firstTok = s.tokens.find((t) => t.id === targetIds[0]);
@@ -1414,6 +1433,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (spell.healDice && res.logs[0]?.roll) {
       const amount = res.logs[0].roll.total;
       targets.forEach((t) => get().adjustTokenHp(t.tokenId, amount));
+    }
+    if (res.appliedEffects && res.appliedEffects.length > 0) {
+      for (const ae of res.appliedEffects) {
+        for (const tid of ae.targetTokenIds) {
+          const tok = get().tokens.find((tk) => tk.id === tid);
+          const targetActorId = (tok?.metadata.actorId as string | undefined) || (get().actors[tid] ? tid : undefined);
+          if (!targetActorId) continue;
+          get().updateActor(targetActorId, (a) => {
+            const nextEffs = [
+              ...a.activeEffects.filter((e) => e.name.toLowerCase() !== ae.effect.name.toLowerCase()),
+              ae.effect,
+            ];
+            const nextActor = { ...a, activeEffects: nextEffs, updatedAt: Date.now() };
+            return { ...nextActor, ac: recalculateActorAc(nextActor) };
+          });
+          if (tok) get().pushToast(tok.id, `✨ ${ae.effect.name}`, 'cyan');
+        }
+      }
     }
     set((st) => ({
       latestRoll: res.logs[0]?.roll || st.latestRoll,
@@ -1455,7 +1492,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         const tok = get().tokens.find((tk) => tk.id === t.tokenId);
         const actorId = tok?.metadata?.actorId as string | undefined;
         if (actorId) {
-          get().updateActor(actorId, (a) => ({ ...a, concentratingOn: undefined }));
+          get().clearActorConcentration(actorId);
           get().pushToast(t.tokenId, 'Conc. Lost!', 'purple');
         }
       } else if (t.isDeathSave) {
@@ -1654,6 +1691,113 @@ export const useAppStore = create<AppState>((set, get) => ({
       ),
       updatedAt: Date.now(),
     }));
+  },
+
+  addActorResource: (actorId, pool) => {
+    get().updateActor(actorId, (a) => {
+      const nextMax = pool.scaleWithPb ? Math.max(1, a.proficiencyBonus) : Math.max(1, pool.max);
+      const nextPool: ResourcePool = {
+        ...pool,
+        id: `res-custom-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        max: nextMax,
+        current: Math.min(nextMax, Math.max(0, pool.current ?? nextMax)),
+      };
+      return {
+        ...a,
+        resources: [...(a.resources || []), nextPool],
+        updatedAt: Date.now(),
+      };
+    });
+  },
+
+  removeActorResource: (actorId, resourceId) => {
+    get().updateActor(actorId, (a) => ({
+      ...a,
+      resources: (a.resources || []).filter((r) => r.id !== resourceId),
+      updatedAt: Date.now(),
+    }));
+  },
+
+  addCombatToggle: (actorId, toggle) => {
+    get().updateActor(actorId, (a) => {
+      const nextToggle: CombatToggleOption = {
+        ...toggle,
+        id: `tog-custom-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      };
+      return {
+        ...a,
+        combatToggles: [...(a.combatToggles || []), nextToggle],
+        updatedAt: Date.now(),
+      };
+    });
+  },
+
+  removeCombatToggle: (actorId, toggleId) => {
+    get().updateActor(actorId, (a) => ({
+      ...a,
+      combatToggles: (a.combatToggles || []).filter((t) => t.id !== toggleId),
+      updatedAt: Date.now(),
+    }));
+  },
+
+  addActorBuff: (actorId, buff) => {
+    get().updateActor(actorId, (a) => {
+      const nextEffect: ActiveEffect = {
+        ...buff,
+        id: `eff-custom-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      };
+      const nextActor = {
+        ...a,
+        activeEffects: [
+          ...a.activeEffects.filter((e) => e.name.toLowerCase() !== buff.name.toLowerCase()),
+          nextEffect,
+        ],
+        updatedAt: Date.now(),
+      };
+      return { ...nextActor, ac: recalculateActorAc(nextActor) };
+    });
+  },
+
+  removeActorBuff: (actorId, effectId) => {
+    get().updateActor(actorId, (a) => {
+      const nextActor = {
+        ...a,
+        activeEffects: a.activeEffects.filter((e) => e.id !== effectId),
+        updatedAt: Date.now(),
+      };
+      return { ...nextActor, ac: recalculateActorAc(nextActor) };
+    });
+  },
+
+  clearActorConcentration: (actorId) => {
+    const s = get();
+    const actor = s.actors[actorId];
+    if (!actor) return;
+    const prevSpell = actor.concentratingOn?.spellName;
+    get().updateActor(actorId, (a) => ({
+      ...a,
+      concentratingOn: undefined,
+      updatedAt: Date.now(),
+    }));
+    if (prevSpell) {
+      const lower = prevSpell.toLowerCase();
+      for (const [id, other] of Object.entries(get().actors)) {
+        const hasLinked = other.activeEffects.some(
+          (e) => e.linkedConcentration?.toLowerCase() === lower
+        );
+        if (!hasLinked) continue;
+        get().updateActor(id, (a) => {
+          const nextActor = {
+            ...a,
+            activeEffects: a.activeEffects.filter(
+              (e) => e.linkedConcentration?.toLowerCase() !== lower
+            ),
+            updatedAt: Date.now(),
+          };
+          return { ...nextActor, ac: recalculateActorAc(nextActor) };
+        });
+      }
+    }
   },
 
   useActorResourceAction: (tokenId, action) => {

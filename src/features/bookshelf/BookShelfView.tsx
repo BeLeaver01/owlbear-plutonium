@@ -23,6 +23,7 @@ import {
 import { reparseInstalledBooks, toggleBookEnabled, uninstallBookBySource } from '../../data/db';
 import { useInstalledBooks } from '../../data/compendiumHooks';
 import { useAppStore } from '../../store/useAppStore';
+import { getOfficialBookTitle } from '../../data/sourceRegistry';
 
 export const BookShelfView: React.FC = () => {
   const { books } = useInstalledBooks();
@@ -83,7 +84,13 @@ export const BookShelfView: React.FC = () => {
       return;
     }
     setScanned(res);
-    setSelectedMirrorSources(res.sources.filter((s) => ['PHB', 'XPHB', 'MM', 'XMM', 'XGE', 'TCE', 'DMG', 'XDMG', 'MPMM', 'FTD'].includes(s)).slice(0, 6));
+    setSelectedMirrorSources(
+      res.sources
+        .filter((s) =>
+          ['PHB', 'XPHB', 'MM', 'XMM', 'XGE', 'TCE', 'DMG', 'XDMG', 'MPMM', 'FTD', 'FRHoF', 'EFA', 'AU'].includes(s)
+        )
+        .slice(0, 8)
+    );
     setProgressMsg(`✅ พบ ${res.sources.length} เล่มบน Mirror — ติ๊กเลือกเล่มที่ต้องการแล้วกดโหลดได้เลย`);
   };
 
@@ -323,6 +330,7 @@ export const BookShelfView: React.FC = () => {
                     return (
                       <label
                         key={src}
+                        title={getOfficialBookTitle(src)}
                         className={`rounded px-1.5 py-0.5 font-mono text-[10px] cursor-pointer border ${
                           checked ? 'border-indigo-400 bg-indigo-500/30 text-white' : 'border-slate-700 bg-slate-900 text-slate-400'
                         }`}

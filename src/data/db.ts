@@ -20,12 +20,16 @@ export interface MirrorMeta {
 }
 
 import {
+  enrichClassAutomation,
   enrichFeatAutomation,
   enrichMagicItemAutomation,
   enrichSpeciesAutomation,
+  enrichSpellAutomation,
 } from './automationParsers';
+import { detectEdition } from './deepParser5e';
+import { getOfficialBookTitle } from './sourceRegistry';
 
-const STARTER_SEED_VERSION = 'starter_v1.3.0';
+const STARTER_SEED_VERSION = 'starter_v1.4.0';
 
 class PlutoniumDB extends Dexie {
   entities!: Table<StoredEntity, string>;
@@ -141,7 +145,14 @@ export async function ensureSeeded(): Promise<void> {
 export async function reparseInstalledBooks(): Promise<{ scanned: number; upgraded: number }> {
   await ensureSeeded();
   const targets = await db.entities
-    .filter((e) => e.category === 'race' || e.category === 'feat' || e.category === 'item')
+    .filter(
+      (e) =>
+        e.category === 'race' ||
+        e.category === 'feat' ||
+        e.category === 'item' ||
+        e.category === 'spell' ||
+        e.category === 'class'
+    )
     .toArray();
 
   const updated: StoredEntity[] = [];
@@ -154,6 +165,10 @@ export async function reparseInstalledBooks(): Promise<{ scanned: number; upgrad
       next = enrichFeatAutomation(row);
     } else if (row.category === 'item') {
       next = enrichMagicItemAutomation(row);
+    } else if (row.category === 'spell') {
+      next = enrichSpellAutomation(row);
+    } else if (row.category === 'class') {
+      next = enrichClassAutomation(row);
     }
     const stored = toStoredEntity(next);
     if (JSON.stringify(stored) !== before) {
@@ -164,6 +179,19 @@ export async function reparseInstalledBooks(): Promise<{ scanned: number; upgrad
   if (updated.length > 0) {
     await db.entities.bulkPut(updated);
   }
+
+  // Also refresh official book titles and 2014/2024 editions for previously imported 5e.tools/campaign packs
+  const books = await db.books.toArray();
+  for (const b of books) {
+    if (b.origin === '5etools_mirror' || b.origin === '5etools_local' || b.origin === 'campaign_pack') {
+      const nextTitle = getOfficialBookTitle(b.sourceCode);
+      const nextEdition = detectEdition(b.sourceCode);
+      if (b.title !== nextTitle || b.edition !== nextEdition) {
+        await db.books.update(b.id, { title: nextTitle, edition: nextEdition });
+      }
+    }
+  }
+
   return { scanned: targets.length, upgraded: updated.length };
 }
 

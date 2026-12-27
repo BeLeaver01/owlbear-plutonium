@@ -1,8 +1,11 @@
 import {
+  enrichClassAutomation,
   enrichFeatAutomation,
   enrichMagicItemAutomation,
   enrichSpeciesAutomation,
+  enrichSpellAutomation,
 } from './automationParsers';
+import { is2024SourceCode } from './sourceRegistry';
 import type {
   AbilityKey,
   AnyEntity5e,
@@ -107,15 +110,11 @@ const SCHOOL_MAP: Record<string, Spell5e['school']> = {
   transmutation: 'Transmutation',
 };
 
-export const KNOWN_2024_SOURCES = new Set(['XPHB', 'XMM', 'XDMG', 'XScreen', 'XUA']);
+export const KNOWN_2024_SOURCES = new Set(['XPHB', 'XMM', 'XDMG', 'XScreen', 'XUA', 'FRHoF', 'FRAiF', 'EFA', 'RHW', 'AU', 'WoW', 'ABH', 'NF', 'LFL']);
 
 export function detectEdition(source: string, isHomebrew?: boolean): SourceEdition {
   if (isHomebrew) return 'homebrew';
-  if (KNOWN_2024_SOURCES.has(source) || source.startsWith('X')) {
-    // Exclude older XGE (Xanathar's Guide to Everything) which is 2014!
-    if (source === 'XGE') return '2014';
-    return '2024';
-  }
+  if (is2024SourceCode(source)) return '2024';
   return '2014';
 }
 
@@ -437,6 +436,8 @@ export interface Full5eToolsBundle {
   baseitem?: Record<string, unknown>[];
   class?: Record<string, unknown>[];
   subclass?: Record<string, unknown>[];
+  classFeature?: Record<string, unknown>[];
+  subclassFeature?: Record<string, unknown>[];
   race?: Record<string, unknown>[];
   background?: Record<string, unknown>[];
   feat?: Record<string, unknown>[];
@@ -646,7 +647,7 @@ export function parseSpell5e(
   const attackType = spellAttack[0] === 'M' ? 'melee' : spellAttack[0] === 'R' ? 'ranged' : undefined;
   const healMatch = description.match(/regains?\s+(?:\{@dice\s+([^}|]+)\}|(\d+d\d+(?:\s*\+\s*\d+)?))\s+hit\s+points/i);
 
-  return {
+  return enrichSpellAutomation({
     id: slugifyId('sp', source, name),
     name,
     category: 'spell',
@@ -673,7 +674,7 @@ export function parseSpell5e(
     healDice: healMatch ? (healMatch[1] || healMatch[2]).replace(/\s+/g, '') : undefined,
     aoe: auto.aoe,
     conditionOnFail: normalizeCondition(condInflict[0]) || auto.autoTriggers?.[0]?.conditionOnFail,
-  };
+  });
 }
 
 export function parseItem5e(raw: Record<string, unknown>, isHomebrew?: boolean): Item5e {
@@ -903,6 +904,8 @@ export function parseFull5eToolsDataset(
   }
 
   if (Array.isArray(bundle.class)) {
+    const allClassFeatures = Array.isArray(bundle.classFeature) ? bundle.classFeature : [];
+    const allSubFeatures = Array.isArray(bundle.subclassFeature) ? bundle.subclassFeature : [];
     for (const raw of bundle.class) {
       if (!keepSource(raw.source)) continue;
       const name = String(raw.name || 'Class');
@@ -910,37 +913,67 @@ export function parseFull5eToolsDataset(
       const hd = Number((raw.hd as Record<string, unknown> | undefined)?.faces || 8);
       const profs = Array.isArray(raw.proficiency) ? (raw.proficiency as AbilityKey[]) : [];
       const spellAb = raw.spellcastingAbility ? ABILITY_WORD_MAP[String(raw.spellcastingAbility).toLowerCase()] : undefined;
+      const clsFeatures = allClassFeatures
+        .filter(
+          (cf) =>
+            String(cf.className || '').toLowerCase() === name.toLowerCase() &&
+            (!cf.classSource || String(cf.classSource).toUpperCase() === source.toUpperCase())
+        )
+        .map((cf) => ({
+          level: Number(cf.level || 1),
+          name: String(cf.name || 'Feature'),
+          description: flatten5eEntries(cf.entries),
+        }));
       const subs = (Array.isArray(bundle.subclass) ? bundle.subclass : [])
         .filter((sc) => String(sc.className || '').toLowerCase() === name.toLowerCase())
-        .map((sc) => ({
-          name: String(sc.name || 'Subclass'),
-          source: String(sc.source || source),
-          edition: detectEdition(String(sc.source || source), options.isHomebrew),
-          level: 3,
-          description: flatten5eEntries(sc.entries),
-          features: [],
-        }));
-      entities.push({
-        id: slugifyId('cls', source, name),
-        name,
-        className: name as ClassName,
-        category: 'class',
-        source,
-        edition: detectEdition(source, options.isHomebrew),
-        isHomebrew: options.isHomebrew,
-        hitDie: hd,
-        primaryAbility: profs.slice(0, 1),
-        savingThrows: profs.slice(0, 2),
-        armorProficiencies: [],
-        weaponProficiencies: [],
-        skillChoices: { count: 2, from: [] },
-        spellcastingType: spellAb ? 'full' : 'none',
-        spellcastingAbility: spellAb,
-        description: `${name} (${source})`,
-        features: [],
-        subclasses: subs,
-        startingEquipment: [],
-      } as Class5e);
+        .map((sc) => {
+          const scName = String(sc.name || 'Subclass');
+          const scShort = String(sc.shortName || scName);
+          const scSource = String(sc.source || source);
+          const scFeatures = allSubFeatures
+            .filter(
+              (sf) =>
+                String(sf.className || '').toLowerCase() === name.toLowerCase() &&
+                (String(sf.subclassShortName || '').toLowerCase() === scShort.toLowerCase() ||
+                  String(sf.subclassName || '').toLowerCase() === scName.toLowerCase())
+            )
+            .map((sf) => ({
+              level: Number(sf.level || 3),
+              name: String(sf.name || 'Subclass Feature'),
+              description: flatten5eEntries(sf.entries),
+            }));
+          return {
+            name: scName,
+            source: scSource,
+            edition: detectEdition(scSource, options.isHomebrew),
+            level: Number(scFeatures[0]?.level || 3),
+            description: flatten5eEntries(sc.entries),
+            features: scFeatures,
+          };
+        });
+      entities.push(
+        enrichClassAutomation({
+          id: slugifyId('cls', source, name),
+          name,
+          className: name as ClassName,
+          category: 'class',
+          source,
+          edition: detectEdition(source, options.isHomebrew),
+          isHomebrew: options.isHomebrew,
+          hitDie: hd,
+          primaryAbility: profs.slice(0, 1),
+          savingThrows: profs.slice(0, 2),
+          armorProficiencies: [],
+          weaponProficiencies: [],
+          skillChoices: { count: 2, from: [] },
+          spellcastingType: spellAb ? 'full' : name.toLowerCase() === 'artificer' ? 'half' : 'none',
+          spellcastingAbility: spellAb,
+          description: `${name} (${source})`,
+          features: clsFeatures,
+          subclasses: subs,
+          startingEquipment: [],
+        } as Class5e)
+      );
     }
   }
 

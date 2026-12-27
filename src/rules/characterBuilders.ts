@@ -17,6 +17,7 @@ import {
 import { getSpellSlotsForClassLevels, spellToActorEntry } from '../rules/spellClassRules';
 import { applyFeatToActor } from '../rules/featPrereqRules';
 import { item5eToInventory, recalculateActorAc } from '../rules/inventoryEngine';
+import { enrichClassAutomation } from '../data/automationParsers';
 
 export const STANDARD_ARRAY = [15, 14, 13, 12, 10, 8];
 
@@ -339,6 +340,80 @@ export interface BuildCharacterInput {
   edition: '2014' | '2024';
 }
 
+export function applyClassAndSubclassToActor(
+  actor: ActorSheet,
+  classDef: Class5e,
+  subclassName?: string
+): ActorSheet {
+  const enriched = enrichClassAutomation(classDef);
+  const clsLower = enriched.className.toLowerCase();
+  const chosenSub = subclassName
+    ? enriched.subclasses.find((sc) => sc.name.toLowerCase() === subclassName.toLowerCase())
+    : undefined;
+
+  const nextResources: ResourcePool[] = [...(actor.resources || [])];
+  const rawResources = [...(enriched.resources || []), ...(chosenSub?.resources || [])];
+  for (const r of rawResources) {
+    if (nextResources.some((x) => x.id === r.id)) continue;
+    let max = r.scaleWithPb ? Math.max(1, actor.proficiencyBonus) : r.max;
+    if (r.id === 'res-rage') {
+      max = actor.level >= 17 ? 6 : actor.level >= 12 ? 5 : actor.level >= 6 ? 4 : actor.level >= 3 ? 3 : 2;
+    } else if (r.id === 'res-ki-points' || r.id === 'res-sorcery-points') {
+      max = Math.max(1, actor.level);
+    } else if (r.id === 'res-lay-on-hands') {
+      max = actor.level * 5;
+    } else if (r.id === 'res-channel-divinity' && actor.level >= 6) {
+      max = 2;
+    }
+    nextResources.push({ ...r, max, current: max });
+  }
+
+  const nextToggles: CombatToggleOption[] = [...(actor.combatToggles || [])];
+  const rawToggles = [...(enriched.toggles || []), ...(chosenSub?.toggles || [])];
+  for (const tg of rawToggles) {
+    if (nextToggles.some((x) => x.id === tg.id)) continue;
+    let label = tg.label;
+    let damageDice = tg.damageDice;
+    if (tg.kind === 'sneak_attack' || (clsLower === 'rogue' && tg.id === 'tog-sneak-attack')) {
+      const saDice = `${Math.ceil(Math.max(1, actor.level) / 2)}d6`;
+      damageDice = saDice;
+      label = `Sneak Attack (+${saDice})`;
+    }
+    nextToggles.push({ ...tg, label, damageDice, enabled: false });
+  }
+
+  const nextActions: MonsterAction[] = [...actor.actions];
+  const rawActions = [...(enriched.grantsActions || []), ...(chosenSub?.grantsActions || [])];
+  for (const act of rawActions) {
+    if (nextActions.some((a) => a.id === act.id)) continue;
+    nextActions.push({
+      ...act,
+      healDice: act.id === 'cls-second-wind' ? `1d10+${actor.level}` : act.healDice,
+    });
+  }
+
+  const classMods = [...(enriched.modifiers || []), ...(chosenSub?.modifiers || [])];
+  const nextActiveEffects: ActiveEffect[] = actor.activeEffects.filter((e) => e.id !== 'eff-class-traits');
+  if (classMods.length > 0) {
+    nextActiveEffects.push({
+      id: 'eff-class-traits',
+      name: `Class: ${enriched.className}${chosenSub ? ` (${chosenSub.name})` : ''}`,
+      source: enriched.source,
+      enabled: true,
+      modifiers: classMods,
+    });
+  }
+
+  return {
+    ...actor,
+    resources: nextResources,
+    combatToggles: nextToggles,
+    actions: nextActions,
+    activeEffects: nextActiveEffects,
+    updatedAt: Date.now(),
+  };
+}
+
 export function buildCharacterFromWizard(input: BuildCharacterInput): ActorSheet {
   const pb = proficiencyBonusForLevel(input.level);
   const maxHp = calculateMaxHpForClass(input.classDef.hitDie, input.level, input.abilities.con);
@@ -412,6 +487,7 @@ export function buildCharacterFromWizard(input: BuildCharacterInput): ActorSheet
   };
 
   actor = applySpeciesToActor(actor, input.raceDef, input.speciesAncestry);
+  actor = applyClassAndSubclassToActor(actor, input.classDef, input.subclassName);
 
   for (const f of input.selectedFeatDefs) {
     actor = applyFeatToActor(actor, f);

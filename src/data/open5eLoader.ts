@@ -17,6 +17,7 @@ import {
   enrichFeatAutomation,
   enrichMagicItemAutomation,
   enrichSpeciesAutomation,
+  enrichSpellAutomation,
 } from './automationParsers';
 
 export interface Open5eBookDef {
@@ -433,7 +434,7 @@ export async function installOpen5eBook(
       if (ep === 'monsters') {
         collected.push(...rows.map((r) => normalizeOpen5eMonster(r, def.sourceCode)));
       } else if (ep === 'spells') {
-        collected.push(...rows.map((r) => normalizeOpen5eSpell(r, def.sourceCode)));
+        collected.push(...rows.map((r) => enrichSpellAutomation(normalizeOpen5eSpell(r, def.sourceCode))));
       } else if (ep === 'magicitems') {
         collected.push(...rows.map((r) => normalizeOpen5eMagicItem(r, def.sourceCode)));
       } else if (ep === 'weapons') {

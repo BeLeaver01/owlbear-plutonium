@@ -1,6 +1,8 @@
 import type {
   ActiveEffectModifier,
+  BuffPreset,
   CombatToggleOption,
+  Class5e,
   DamageType,
   Feat5e,
   FeatPrerequisite,
@@ -8,6 +10,8 @@ import type {
   MonsterAction,
   Race5e,
   ResourcePool,
+  Spell5e,
+  SpellEffectGrant,
   SpeciesSpellGrant,
 } from '../types/dnd';
 
@@ -242,6 +246,54 @@ export function enrichSpeciesAutomation(race: Race5e, rawText?: string): Race5e 
     resists.add('fire');
   }
 
+  // Harengon Hare-Trigger (+PB to initiative)
+  if (/hare-trigger|add your proficiency bonus to your initiative/i.test(lower)) {
+    extraMods.push({ target: 'pb_to_initiative', value: 1 });
+  }
+
+  // Natural armor (e.g. Tortle AC 17 or Lizardfolk 13 + DEX)
+  const natArmorFlat = text.match(/base AC (?:of |is )?(\d{2})\b|armor class is (\d{2})\b/i);
+  if (natArmorFlat) {
+    const val = Number(natArmorFlat[1] || natArmorFlat[2]);
+    if (val >= 12 && val <= 20) extraMods.push({ target: 'ac_set', value: val });
+  } else if (/13\s*\+\s*your\s+dexterity\s+modifier/i.test(lower)) {
+    extraMods.push({ target: 'ac_set', value: '13+dex' });
+  }
+
+  // Condition immunities
+  const condImmMatch = text.match(/immune to (?:the )?(blinded|charmed|deafened|frightened|paralyzed|petrified|poisoned|prone|restrained|stunned)\s+condition/i);
+  if (condImmMatch) {
+    const condName = condImmMatch[1].charAt(0).toUpperCase() + condImmMatch[1].slice(1).toLowerCase();
+    extraMods.push({ target: 'condition_immune_add', value: condName });
+  }
+
+  // Generic PB-scaled / per-rest species counter (when no curated counter matched)
+  if (extraResources.length === 0 && !(race.resources && race.resources.length > 0)) {
+    if (/number of times equal to your proficiency bonus/i.test(lower)) {
+      const isSr = /short or long rest|short rest/i.test(lower);
+      extraResources.push({
+        id: `res-sp-${race.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        name: `${race.name} Trait`,
+        source: `Species: ${race.name}`,
+        max: 2,
+        scaleWithPb: true,
+        reset: isSr ? 'short_rest' : 'long_rest',
+      });
+    } else {
+      const onceMatch = text.match(/once per (short or long rest|short rest|long rest)/i);
+      if (onceMatch) {
+        const isSr = /short/i.test(onceMatch[1]);
+        extraResources.push({
+          id: `res-sp-${race.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+          name: `${race.name} Trait`,
+          source: `Species: ${race.name}`,
+          max: 1,
+          reset: isSr ? 'short_rest' : 'long_rest',
+        });
+      }
+    }
+  }
+
   return {
     ...race,
     darkvision,
@@ -387,6 +439,49 @@ export function enrichFeatAutomation(feat: Feat5e): Feat5e {
     grantsSpells.push('Fire Bolt', 'Guidance', 'Shield');
   }
 
+  // Generic feat counter & extra damage dice parsing (for feats from XGE, TCE, FRHoF, AU, etc.)
+  const desc = feat.description || '';
+  if (extraResources.length === 0 && !(feat.resources && feat.resources.length > 0)) {
+    if (/number of times equal to your proficiency bonus/i.test(desc)) {
+      extraResources.push({
+        id: `res-ft-${feat.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        name: feat.name,
+        source: `Feat: ${feat.name}`,
+        max: 2,
+        scaleWithPb: true,
+        reset: /short or long rest|short rest/i.test(desc) ? 'short_rest' : 'long_rest',
+      });
+    } else {
+      const ftRest = desc.match(/(?:once|(\d+)\s+times)\s+(?:per|before you finish a)\s+(short or long rest|short rest|long rest)/i);
+      if (ftRest) {
+        extraResources.push({
+          id: `res-ft-${feat.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+          name: feat.name,
+          source: `Feat: ${feat.name}`,
+          max: ftRest[1] ? Number(ftRest[1]) : 1,
+          reset: /short/i.test(ftRest[2]) ? 'short_rest' : 'long_rest',
+        });
+      }
+    }
+  }
+
+  if (extraToggles.length === 0 && !(feat.toggles && feat.toggles.length > 0)) {
+    const extraDmg = desc.match(/(?:deals?|adds?)\s+an?\s+extra\s+(\d+d\d+)\s+(acid|bludgeoning|cold|fire|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder)\s+damage/i);
+    if (extraDmg) {
+      extraToggles.push({
+        id: `tog-ft-${feat.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        label: `${feat.name} (+${extraDmg[1]})`,
+        source: `Feat: ${feat.name}`,
+        kind: 'bonus_dice',
+        damageDice: extraDmg[1],
+        damageType: extraDmg[2].toLowerCase() as DamageType,
+        critDoubles: true,
+        appliesTo: 'all',
+        autoResetAfterRoll: true,
+      });
+    }
+  }
+
   return {
     ...feat,
     prerequisite,
@@ -526,6 +621,45 @@ export function enrichMagicItemAutomation(item: Item5e): Item5e {
     }
   }
 
+  // Weapon extra damage dice (e.g., Flame Tongue +2d6 fire, Frost Brand +1d6 cold)
+  if (weapon && !weapon.extraDamageDice) {
+    const extraWpnDmg = desc.match(
+      /deals?\s+an?\s+extra\s+(\d+d\d+)\s+(acid|bludgeoning|cold|fire|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder)\s+damage/i
+    );
+    if (extraWpnDmg) {
+      weapon.extraDamageDice = extraWpnDmg[1];
+      weapon.extraDamageType = extraWpnDmg[2].toLowerCase() as DamageType;
+    }
+  }
+
+  // Spell attack & Spell Save DC bonus (e.g., Arcane Grimoire, Rod of the Pact Keeper, Wand of the War Mage)
+  const spBoth = desc.match(
+    /\+(\d)\s+bonus to spell attack rolls?\s+and\s+(?:to\s+)?the saving throw DCs?/i
+  );
+  if (spBoth) {
+    const b = Number(spBoth[1]);
+    extraMods.push({ target: 'spell_attack_bonus', value: b }, { target: 'spell_dc_bonus', value: b });
+  } else {
+    const spAtk = desc.match(/\+(\d)\s+bonus to spell attack rolls?/i);
+    if (spAtk) extraMods.push({ target: 'spell_attack_bonus', value: Number(spAtk[1]) });
+    const spDc = desc.match(/saving throw DCs?\s+of\s+your[^.]{0,40}\+(\d)/i);
+    if (spDc) extraMods.push({ target: 'spell_dc_bonus', value: Number(spDc[1]) });
+  }
+
+  // Damage immunities & condition immunities
+  const dmgImm = desc.match(/immunity to ([^.;]+)\s+damage/i);
+  if (dmgImm) {
+    const seg = dmgImm[1].toLowerCase();
+    for (const dt of DAMAGE_TYPES) {
+      if (seg.includes(dt)) extraMods.push({ target: 'immune_add', value: dt });
+    }
+  }
+  const condImm = desc.match(/immune to (?:the )?(blinded|charmed|deafened|frightened|paralyzed|petrified|poisoned|prone|restrained|stunned)\s+condition/i);
+  if (condImm) {
+    const condName = condImm[1].charAt(0).toUpperCase() + condImm[1].slice(1).toLowerCase();
+    extraMods.push({ target: 'condition_immune_add', value: condName });
+  }
+
   return {
     ...item,
     reqAttune,
@@ -534,5 +668,459 @@ export function enrichMagicItemAutomation(item: Item5e): Item5e {
     charges,
     consumableEffect,
     modifiers: mergeModifiers(item.modifiers, extraMods),
+  };
+}
+
+const CURATED_SPELL_BUFFS: Record<string, SpellEffectGrant> = {
+  bless: {
+    name: 'Bless',
+    targetScope: 'targets',
+    durationRounds: 10,
+    modifiers: [
+      { target: 'attack_bonus', value: '+1d4' },
+      { target: 'save_bonus', value: '+1d4' },
+    ],
+  },
+  bane: {
+    name: 'Bane',
+    targetScope: 'targets',
+    durationRounds: 10,
+    modifiers: [
+      { target: 'attack_bonus', value: '-1d4' },
+      { target: 'save_bonus', value: '-1d4' },
+    ],
+  },
+  guidance: {
+    name: 'Guidance',
+    targetScope: 'targets',
+    durationRounds: 10,
+    modifiers: [{ target: 'check_bonus', value: '+1d4' }],
+  },
+  'shield of faith': {
+    name: 'Shield of Faith (+2 AC)',
+    targetScope: 'targets',
+    durationRounds: 100,
+    modifiers: [{ target: 'ac', value: 2 }],
+  },
+  shield: {
+    name: 'Shield (+5 AC)',
+    targetScope: 'self',
+    durationRounds: 1,
+    modifiers: [{ target: 'ac', value: 5 }],
+  },
+  haste: {
+    name: 'Haste (+2 AC, +30 ft)',
+    targetScope: 'targets',
+    durationRounds: 10,
+    modifiers: [
+      { target: 'ac', value: 2 },
+      { target: 'speed', value: 30 },
+    ],
+  },
+  'mage armor': {
+    name: 'Mage Armor (13 + DEX)',
+    targetScope: 'targets',
+    durationRounds: 4800,
+    modifiers: [{ target: 'ac_set', value: '13+dex' }],
+  },
+  barkskin: {
+    name: 'Barkskin (AC 16)',
+    targetScope: 'targets',
+    durationRounds: 600,
+    modifiers: [{ target: 'ac_set', value: 16 }],
+  },
+  "hunter's mark": {
+    name: "Hunter's Mark (+1d6)",
+    targetScope: 'self',
+    durationRounds: 600,
+    modifiers: [{ target: 'damage_bonus', value: '+1d6' }],
+  },
+  hex: {
+    name: 'Hex (+1d6)',
+    targetScope: 'self',
+    durationRounds: 600,
+    modifiers: [{ target: 'damage_bonus', value: '+1d6' }],
+  },
+  'divine favor': {
+    name: 'Divine Favor (+1d4)',
+    targetScope: 'self',
+    durationRounds: 10,
+    modifiers: [{ target: 'damage_bonus', value: '+1d4' }],
+  },
+  'spirit shroud': {
+    name: 'Spirit Shroud (+1d8)',
+    targetScope: 'self',
+    durationRounds: 10,
+    modifiers: [{ target: 'damage_bonus', value: '+1d8' }],
+  },
+  'holy weapon': {
+    name: 'Holy Weapon (+2d8)',
+    targetScope: 'self',
+    durationRounds: 600,
+    modifiers: [{ target: 'damage_bonus', value: '+2d8' }],
+  },
+  'elemental weapon': {
+    name: 'Elemental Weapon (+1 / +1d4)',
+    targetScope: 'self',
+    durationRounds: 600,
+    modifiers: [
+      { target: 'attack_bonus', value: 1 },
+      { target: 'damage_bonus', value: '+1d4' },
+    ],
+  },
+  stoneskin: {
+    name: 'Stoneskin (Resist B/P/S)',
+    targetScope: 'targets',
+    durationRounds: 600,
+    modifiers: [
+      { target: 'resist_add', value: 'bludgeoning' },
+      { target: 'resist_add', value: 'piercing' },
+      { target: 'resist_add', value: 'slashing' },
+    ],
+  },
+};
+
+/**
+ * Enriches a Spell5e (from Starter SRD, Open5e, 5e.tools, or Homebrew) with
+ * structured ActiveEffect grants for buff and damage-rider spells.
+ */
+export function enrichSpellAutomation(spell: Spell5e): Spell5e {
+  if (spell.grantsEffect) return spell;
+  const lowerName = spell.name.trim().toLowerCase();
+  const curated = CURATED_SPELL_BUFFS[lowerName];
+  if (curated) {
+    return { ...spell, grantsEffect: { ...curated, modifiers: [...curated.modifiers] } };
+  }
+
+  // Generic regex fallback for spells from other books (TCE, XGE, FTD, FRHoF, AU, WoW, etc.)
+  const desc = spell.description || '';
+  const mods: ActiveEffectModifier[] = [];
+  const acBonus = desc.match(/\+(\d+)\s+bonus to AC\b/i);
+  if (acBonus) mods.push({ target: 'ac', value: Number(acBonus[1]) });
+
+  const extraDmg = desc.match(/extra\s+(\d+d\d+)\s+(?:acid|bludgeoning|cold|fire|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder)?\s*damage/i);
+  if (extraDmg && !spell.damageDice && !spell.saveAbility) {
+    mods.push({ target: 'damage_bonus', value: `+${extraDmg[1]}` });
+  }
+
+  for (const dt of extractResistances(desc)) {
+    mods.push({ target: 'resist_add', value: dt });
+  }
+
+  if (mods.length > 0 && !spell.saveAbility && !spell.attackType) {
+    return {
+      ...spell,
+      grantsEffect: {
+        name: spell.name,
+        targetScope: /range:\s*self|^\s*self\b/i.test(spell.range) ? 'self' : 'targets',
+        durationRounds: spell.concentration ? 10 : undefined,
+        modifiers: mods,
+      },
+    };
+  }
+
+  return spell;
+}
+
+/**
+ * Enriches a Class5e (and its Subclasses) from ANY 5e.tools book or SRD with
+ * universal resource counters, pre-roll combat toggles, passive modifiers,
+ * actions, and quick buff presets.
+ */
+export function enrichClassAutomation(cls: Class5e): Class5e {
+  const clsLower = cls.className.toLowerCase();
+  const extraResources: Omit<ResourcePool, 'current'>[] = [];
+  const extraToggles: Omit<CombatToggleOption, 'enabled'>[] = [];
+  const extraMods: ActiveEffectModifier[] = [];
+  const extraActions: MonsterAction[] = [...(cls.grantsActions || [])];
+  const buffPresets: BuffPreset[] = [...(cls.buffPresets || [])];
+
+  if (clsLower === 'barbarian') {
+    extraResources.push({
+      id: 'res-rage',
+      name: 'Rage',
+      source: 'Class: Barbarian',
+      max: 2,
+      reset: 'long_rest',
+    });
+    if (!buffPresets.some((b) => b.id === 'buff-rage')) {
+      buffPresets.push({
+        id: 'buff-rage',
+        name: 'Rage (+2 DMG, Resist B/P/S)',
+        durationRounds: 10,
+        resourceId: 'res-rage',
+        modifiers: [
+          { target: 'damage_bonus', value: 2 },
+          { target: 'resist_add', value: 'bludgeoning' },
+          { target: 'resist_add', value: 'piercing' },
+          { target: 'resist_add', value: 'slashing' },
+        ],
+      });
+    }
+    extraToggles.push({
+      id: 'tog-reckless',
+      label: 'Reckless Attack (Adv)',
+      source: 'Class: Barbarian',
+      kind: 'reckless',
+      grantsAdvantage: true,
+      appliesTo: 'melee',
+      autoResetAfterRoll: true,
+    });
+  } else if (clsLower === 'rogue') {
+    extraToggles.push({
+      id: 'tog-sneak-attack',
+      label: 'Sneak Attack (+1d6)',
+      source: 'Class: Rogue',
+      kind: 'sneak_attack',
+      damageDice: '1d6',
+      appliesTo: 'all',
+      critDoubles: true,
+      autoResetAfterRoll: true,
+    });
+  } else if (clsLower === 'paladin') {
+    extraResources.push({
+      id: 'res-lay-on-hands',
+      name: 'Lay on Hands',
+      source: 'Class: Paladin',
+      max: 5,
+      reset: 'long_rest',
+    });
+    extraResources.push({
+      id: 'res-channel-divinity',
+      name: 'Channel Divinity',
+      source: 'Class: Paladin',
+      max: 1,
+      reset: 'short_rest',
+    });
+    extraToggles.push({
+      id: 'tog-divine-smite',
+      label: 'Divine Smite (+2d8 radiant)',
+      source: 'Class: Paladin',
+      kind: 'divine_smite',
+      damageDice: '2d8',
+      damageType: 'radiant',
+      appliesTo: 'melee',
+      critDoubles: true,
+      autoResetAfterRoll: true,
+    });
+  } else if (clsLower === 'fighter') {
+    extraResources.push({
+      id: 'res-second-wind',
+      name: 'Second Wind',
+      source: 'Class: Fighter',
+      max: 1,
+      reset: 'short_rest',
+    });
+    extraResources.push({
+      id: 'res-action-surge',
+      name: 'Action Surge',
+      source: 'Class: Fighter',
+      max: 1,
+      reset: 'short_rest',
+    });
+    if (!extraActions.some((a) => a.id === 'cls-second-wind')) {
+      extraActions.push({
+        id: 'cls-second-wind',
+        name: 'Second Wind (Heal)',
+        category: 'bonus',
+        resourceId: 'res-second-wind',
+        healDice: '1d10+1',
+        description: 'ฟื้นฟู HP 1d10 + Fighter Level (Bonus Action, Short Rest)',
+      });
+    }
+  } else if (clsLower === 'bard') {
+    extraResources.push({
+      id: 'res-bardic-insp',
+      name: 'Bardic Inspiration',
+      source: 'Class: Bard',
+      max: 3,
+      reset: 'long_rest',
+    });
+  } else if (clsLower === 'cleric') {
+    extraResources.push({
+      id: 'res-channel-divinity',
+      name: 'Channel Divinity',
+      source: 'Class: Cleric',
+      max: 1,
+      reset: 'short_rest',
+    });
+  } else if (clsLower === 'druid') {
+    extraResources.push({
+      id: 'res-wild-shape',
+      name: 'Wild Shape',
+      source: 'Class: Druid',
+      max: 2,
+      reset: 'short_rest',
+    });
+  } else if (clsLower === 'monk') {
+    extraResources.push({
+      id: 'res-ki-points',
+      name: cls.edition === '2024' ? 'Focus Points' : 'Ki Points',
+      source: 'Class: Monk',
+      max: 2,
+      reset: 'short_rest',
+    });
+  } else if (clsLower === 'sorcerer') {
+    extraResources.push({
+      id: 'res-sorcery-points',
+      name: 'Sorcery Points',
+      source: 'Class: Sorcerer',
+      max: 2,
+      reset: 'long_rest',
+    });
+  } else if (clsLower === 'artificer') {
+    extraResources.push({
+      id: 'res-flash-of-genius',
+      name: 'Flash of Genius',
+      source: 'Class: Artificer',
+      max: 3,
+      reset: 'long_rest',
+    });
+  }
+
+  // Generic feature scanner across class features
+  for (const feat of cls.features || []) {
+    const t = feat.description || '';
+    const fSlug = feat.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    if (/number of times equal to your proficiency bonus/i.test(t) && !extraResources.some((r) => r.name.toLowerCase() === feat.name.toLowerCase())) {
+      extraResources.push({
+        id: `res-cls-${fSlug}`,
+        name: feat.name,
+        source: `Class: ${cls.className}`,
+        max: 2,
+        scaleWithPb: true,
+        reset: /short or long rest|short rest/i.test(t) ? 'short_rest' : 'long_rest',
+      });
+    } else {
+      const restM = t.match(/(\d+)\s+times.*?(short or long rest|short rest|long rest)/i);
+      if (restM && !extraResources.some((r) => r.name.toLowerCase() === feat.name.toLowerCase())) {
+        extraResources.push({
+          id: `res-cls-${fSlug}`,
+          name: feat.name,
+          source: `Class: ${cls.className}`,
+          max: Number(restM[1]),
+          reset: /short/i.test(restM[2]) ? 'short_rest' : 'long_rest',
+        });
+      }
+    }
+    const extraDmg = t.match(/extra\s+(\d+d\d+)\s+(acid|bludgeoning|cold|fire|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder)\s+damage/i);
+    if (extraDmg && !extraToggles.some((tg) => tg.id === `tog-cls-${fSlug}`)) {
+      extraToggles.push({
+        id: `tog-cls-${fSlug}`,
+        label: `${feat.name} (+${extraDmg[1]})`,
+        source: `Class: ${cls.className}`,
+        kind: 'bonus_dice',
+        damageDice: extraDmg[1],
+        damageType: extraDmg[2].toLowerCase() as DamageType,
+        critDoubles: true,
+        appliesTo: 'all',
+        autoResetAfterRoll: true,
+      });
+    }
+    if (/critical hit on a roll of 19/i.test(t)) {
+      extraMods.push({ target: 'crit_threshold', value: 19 });
+    }
+    for (const dt of extractResistances(t)) {
+      extraMods.push({ target: 'resist_add', value: dt });
+    }
+  }
+
+  // Enrich Subclasses (Battle Master, Champion, and generic subclasses from XGE, TCE, FTD, FRHoF, AU, etc.)
+  const nextSubclasses = (cls.subclasses || []).map((sc) => {
+    const scLower = sc.name.toLowerCase();
+    const scRes: Omit<ResourcePool, 'current'>[] = [...(sc.resources || [])];
+    const scTog: Omit<CombatToggleOption, 'enabled'>[] = [...(sc.toggles || [])];
+    const scMods: ActiveEffectModifier[] = [...(sc.modifiers || [])];
+
+    if (scLower.includes('battle master')) {
+      if (!scRes.some((r) => r.id === 'res-superiority-dice')) {
+        scRes.push({
+          id: 'res-superiority-dice',
+          name: 'Superiority Dice',
+          source: `Subclass: ${sc.name}`,
+          max: 4,
+          reset: 'short_rest',
+        });
+      }
+      if (!scTog.some((tg) => tg.id === 'tog-maneuver')) {
+        scTog.push({
+          id: 'tog-maneuver',
+          label: 'Maneuver (+1d8)',
+          source: `Subclass: ${sc.name}`,
+          kind: 'bonus_dice',
+          damageDice: '1d8',
+          usesResourceId: 'res-superiority-dice',
+          critDoubles: true,
+          appliesTo: 'all',
+          autoResetAfterRoll: true,
+        });
+      }
+    }
+    if (scLower.includes('champion')) {
+      scMods.push({ target: 'crit_threshold', value: 19 });
+    }
+
+    for (const sf of sc.features || []) {
+      const t = sf.description || '';
+      const sfSlug = sf.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      if (/number of times equal to your proficiency bonus/i.test(t) && !scRes.some((r) => r.id === `res-sc-${sfSlug}`)) {
+        scRes.push({
+          id: `res-sc-${sfSlug}`,
+          name: sf.name,
+          source: `Subclass: ${sc.name}`,
+          max: 2,
+          scaleWithPb: true,
+          reset: /short or long rest|short rest/i.test(t) ? 'short_rest' : 'long_rest',
+        });
+      } else {
+        const restM = t.match(/(\d+)\s+times.*?(short or long rest|short rest|long rest)/i);
+        if (restM && !scRes.some((r) => r.id === `res-sc-${sfSlug}`)) {
+          scRes.push({
+            id: `res-sc-${sfSlug}`,
+            name: sf.name,
+            source: `Subclass: ${sc.name}`,
+            max: Number(restM[1]),
+            reset: /short/i.test(restM[2]) ? 'short_rest' : 'long_rest',
+          });
+        }
+      }
+      const extraDmg = t.match(/extra\s+(\d+d\d+)\s+(acid|bludgeoning|cold|fire|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder)\s+damage/i);
+      if (extraDmg && !scTog.some((tg) => tg.id === `tog-sc-${sfSlug}`)) {
+        scTog.push({
+          id: `tog-sc-${sfSlug}`,
+          label: `${sf.name} (+${extraDmg[1]})`,
+          source: `Subclass: ${sc.name}`,
+          kind: 'bonus_dice',
+          damageDice: extraDmg[1],
+          damageType: extraDmg[2].toLowerCase() as DamageType,
+          critDoubles: true,
+          appliesTo: 'all',
+          autoResetAfterRoll: true,
+        });
+      }
+      if (/critical hit on a roll of 19/i.test(t)) {
+        scMods.push({ target: 'crit_threshold', value: 19 });
+      }
+      for (const dt of extractResistances(t)) {
+        scMods.push({ target: 'resist_add', value: dt });
+      }
+    }
+
+    return {
+      ...sc,
+      modifiers: scMods.length > 0 ? scMods : undefined,
+      resources: scRes.length > 0 ? scRes : undefined,
+      toggles: scTog.length > 0 ? scTog : undefined,
+    };
+  });
+
+  return {
+    ...cls,
+    modifiers: mergeModifiers(cls.modifiers, extraMods),
+    resources: mergeResources(cls.resources, extraResources),
+    toggles: mergeToggles(cls.toggles, extraToggles),
+    grantsActions: extraActions.length > 0 ? extraActions : undefined,
+    buffPresets: buffPresets.length > 0 ? buffPresets : undefined,
+    subclasses: nextSubclasses,
   };
 }
