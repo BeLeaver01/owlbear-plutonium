@@ -1,3 +1,8 @@
+import {
+  enrichFeatAutomation,
+  enrichMagicItemAutomation,
+  enrichSpeciesAutomation,
+} from './automationParsers';
 import type {
   AbilityKey,
   AnyEntity5e,
@@ -799,7 +804,7 @@ export function parseFull5eToolsDataset(
   if (rawItems.length > 0) {
     const resolved = resolve5eCopies(rawItems);
     for (const it of resolved) {
-      if (keepSource(it.source)) entities.push(parseItem5e(it, options.isHomebrew));
+      if (keepSource(it.source)) entities.push(enrichMagicItemAutomation(parseItem5e(it, options.isHomebrew)));
     }
   }
 
@@ -811,17 +816,19 @@ export function parseFull5eToolsDataset(
       const catRaw = String(raw.category || 'G');
       const featCategory: Feat5e['featCategory'] =
         catRaw === 'O' ? 'Origin' : catRaw === 'FS' ? 'Fighting Style' : catRaw === 'EB' ? 'Epic Boon' : 'General';
-      entities.push({
-        id: slugifyId('ft', source, name),
-        name,
-        category: 'feat',
-        source,
-        edition: detectEdition(source, options.isHomebrew),
-        isHomebrew: options.isHomebrew,
-        featCategory,
-        prerequisite: parse5ePrerequisite(raw.prerequisite),
-        description: flatten5eEntries(raw.entries),
-      });
+      entities.push(
+        enrichFeatAutomation({
+          id: slugifyId('ft', source, name),
+          name,
+          category: 'feat',
+          source,
+          edition: detectEdition(source, options.isHomebrew),
+          isHomebrew: options.isHomebrew,
+          featCategory,
+          prerequisite: parse5ePrerequisite(raw.prerequisite),
+          description: flatten5eEntries(raw.entries),
+        })
+      );
     }
   }
 
@@ -852,20 +859,26 @@ export function parseFull5eToolsDataset(
       const source = String(raw.source || 'PHB');
       const size = (Array.isArray(raw.size) ? raw.size[0] : 'M') as CreatureSize;
       const speed = typeof raw.speed === 'number' ? raw.speed : Number((raw.speed as Record<string, unknown> | undefined)?.walk || 30);
-      entities.push({
-        id: slugifyId('rc', source, name),
-        name,
-        category: 'race',
-        source,
-        edition: detectEdition(source, options.isHomebrew),
-        isHomebrew: options.isHomebrew,
-        size,
-        speed,
-        darkvision: raw.darkvision ? Number(raw.darkvision) : undefined,
-        traits: [],
-        languages: ['Common'],
-        description: flatten5eEntries(raw.entries) || `${name} (${source})`,
-      });
+      const rawText = JSON.stringify(raw.resist || '') + ' ' + flatten5eEntries(raw.entries);
+      entities.push(
+        enrichSpeciesAutomation(
+          {
+            id: slugifyId('rc', source, name),
+            name,
+            category: 'race',
+            source,
+            edition: detectEdition(source, options.isHomebrew),
+            isHomebrew: options.isHomebrew,
+            size,
+            speed,
+            darkvision: raw.darkvision ? Number(raw.darkvision) : undefined,
+            traits: [],
+            languages: ['Common'],
+            description: flatten5eEntries(raw.entries) || `${name} (${source})`,
+          },
+          rawText
+        )
+      );
     }
   }
 

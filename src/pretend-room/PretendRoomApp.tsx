@@ -41,6 +41,7 @@ export const PretendRoomApp: React.FC = () => {
   const actors = useAppStore((s) => s.actors);
   const combat = useAppStore((s) => s.combat);
   const pendingPrompts = useAppStore((s) => s.pendingPrompts);
+  const pendingReactions = useAppStore((s) => s.pendingReactions);
   const aoeTemplates = useAppStore((s) => s.aoeTemplates);
   const toasts = useAppStore((s) => s.toasts);
   const activeSheetTokenId = useAppStore((s) => s.activeSheetTokenId);
@@ -78,7 +79,9 @@ export const PretendRoomApp: React.FC = () => {
   const isGm = canUseGmMenu(role);
   const myTargets = combat.targetsByPlayer[perspective] || [];
   const activeTurnTokenId = combat.order[combat.turnIndex]?.tokenId;
-  const unresolvedPrompts = pendingPrompts.filter((p) => !p.resolved).length;
+  const unresolvedPrompts =
+    pendingPrompts.filter((p) => !p.resolved).length +
+    pendingReactions.filter((r) => !r.resolved).length;
   const actionBadgeText = settings.paused ? '⏸' : unresolvedPrompts > 0 ? String(unresolvedPrompts) : '';
 
   const handlePointerDown = (e: React.PointerEvent, tokenId: string) => {
@@ -128,7 +131,7 @@ export const PretendRoomApp: React.FC = () => {
           <div>
             <div className="font-bold leading-tight text-white">
               Owlbear Rodeo <span className="text-sky-400">Pretend Room</span>{' '}
-              <span className="rounded bg-emerald-500/20 px-1 py-0.5 font-mono text-[10px] text-emerald-300">v1.2.0</span>
+              <span className="rounded bg-emerald-500/20 px-1 py-0.5 font-mono text-[10px] text-emerald-300">v1.3.0</span>
             </div>
             <div className="text-[10px] text-slate-400">
               {settings.streamerMode ? 'SRD Companion' : 'Plutonium OBR'} • จำลอง Multi-Scene &amp; Multi-Iframe

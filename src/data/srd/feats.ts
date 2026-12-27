@@ -10,7 +10,7 @@ export const SRD_FEATS: Feat5e[] = [
     source: 'XPHB',
     edition: '2024',
     description: 'เพิ่ม Proficiency Bonus ให้กับ Initiative และสามารถสลับลำดับ Initiative กับพันธมิตรที่สมัครใจได้หลังทอย',
-    modifiers: [{ target: 'initiative', value: 3 }],
+    modifiers: [{ target: 'pb_to_initiative', value: 1 }],
   },
   {
     id: 'feat-tough-2024',
@@ -30,6 +30,43 @@ export const SRD_FEATS: Feat5e[] = [
     source: 'XPHB',
     edition: '2024',
     description: 'มี Luck Points เท่ากับ Proficiency Bonus (รีเซ็ต Long Rest) ใช้เพื่อได้ Advantage หรือทำให้ศัตรูติด Disadvantage',
+    resources: [
+      { id: 'res-lucky', name: 'Luck Points', source: 'Feat: Lucky (2024)', max: 2, scaleWithPb: true, reset: 'long_rest' },
+    ],
+    toggles: [
+      {
+        id: 'tog-lucky-adv',
+        label: 'Use Lucky (Adv)',
+        source: 'Feat: Lucky (2024)',
+        kind: 'lucky_adv',
+        grantsAdvantage: true,
+        usesResourceId: 'res-lucky',
+        autoResetAfterRoll: true,
+      },
+    ],
+  },
+  {
+    id: 'feat-lucky-2014',
+    name: 'Lucky (2014)',
+    category: 'feat',
+    featCategory: 'General',
+    source: 'PHB',
+    edition: '2014',
+    description: 'มี Luck Points 3 แต้ม (รีเซ็ต Long Rest) ใช้ Reroll หรือได้ Advantage ในการทอย d20',
+    resources: [
+      { id: 'res-lucky', name: 'Luck Points', source: 'Feat: Lucky (2014)', max: 3, reset: 'long_rest' },
+    ],
+    toggles: [
+      {
+        id: 'tog-lucky-adv',
+        label: 'Use Lucky (Adv)',
+        source: 'Feat: Lucky (2014)',
+        kind: 'lucky_adv',
+        grantsAdvantage: true,
+        usesResourceId: 'res-lucky',
+        autoResetAfterRoll: true,
+      },
+    ],
   },
   {
     id: 'feat-magic-initiate-wizard',
@@ -105,7 +142,26 @@ export const SRD_FEATS: Feat5e[] = [
     },
     abilityIncrease: { str: 1 },
     description: 'เพิ่ม STR +1, โจมตีด้วย Heavy Weapon เพิ่มดาเมจเท่ากับ PB, และได้ Bonus Action Attack เมื่อ Crit หรือสังหารศัตรู',
-    modifiers: [{ target: 'damage_bonus', value: 3 }],
+    modifiers: [{ target: 'pb_to_heavy_damage', value: 1 }],
+  },
+  {
+    id: 'feat-gwm-2014',
+    name: 'Great Weapon Master (2014)',
+    category: 'feat',
+    featCategory: 'General',
+    source: 'PHB',
+    edition: '2014',
+    description: 'เปิดโหมด -5 to hit / +10 damage เมื่อโจมตีด้วยอาวุธประชิด Heavy Weapon และได้ Bonus Action Attack เมื่อ Crit หรือสังหาร',
+    toggles: [
+      {
+        id: 'tog-gwm-2014',
+        label: 'GWM (-5/+10)',
+        source: 'Great Weapon Master (2014)',
+        kind: 'gwm_2014',
+        attackDelta: -5,
+        damageDelta: 10,
+      },
+    ],
   },
   {
     id: 'feat-sharpshooter-2024',
@@ -121,6 +177,25 @@ export const SRD_FEATS: Feat5e[] = [
     },
     abilityIncrease: { dex: 1 },
     description: 'เพิ่ม DEX +1, เพิกเฉยต่อ Half/Three-Quarters Cover, และยิงระยะไกลได้โดยไม่ติด Disadvantage',
+  },
+  {
+    id: 'feat-sharpshooter-2014',
+    name: 'Sharpshooter (2014)',
+    category: 'feat',
+    featCategory: 'General',
+    source: 'PHB',
+    edition: '2014',
+    description: 'เปิดโหมด -5 to hit / +10 damage สำหรับอาวุธระยะไกล, เพิกเฉย Half/Three-Quarters Cover',
+    toggles: [
+      {
+        id: 'tog-ss-2014',
+        label: 'Sharpshooter (-5/+10)',
+        source: 'Sharpshooter (2014)',
+        kind: 'sharpshooter_2014',
+        attackDelta: -5,
+        damageDelta: 10,
+      },
+    ],
   },
   {
     id: 'feat-heavy-armor-master',
@@ -206,6 +281,7 @@ export const SRD_FEATS: Feat5e[] = [
     },
     abilityIncrease: { dex: 1 },
     description: 'เมื่อทอยโจมตีด้วย DEX/INT/WIS/CHA และได้ Advantage จะทอย d20 ได้ถึง 3 ลูกเลือกสูงสุด (3d20kh1 / ea)',
+    modifiers: [{ target: 'elven_accuracy', value: 1 }],
   },
   {
     id: 'feat-grappler-2024',

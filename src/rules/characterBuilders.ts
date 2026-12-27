@@ -10,6 +10,7 @@ import type {
   Spell5e,
 } from '../types/dnd';
 import {
+  abilityMod,
   calculateMaxHpForClass,
   proficiencyBonusForLevel,
 } from '../rules/actorMath';
@@ -168,12 +169,166 @@ export function restoreTransformation(actor: ActorSheet): ActorSheet {
   };
 }
 
+import { SRD_SPELLS } from '../data/srd/spells';
+import type { ActiveEffect, CombatToggleOption, DamageType, MonsterAction, ResourcePool } from '../types/dnd';
+
+export function getDragonbornBreathDice(level: number, edition: '2014' | '2024' | 'homebrew'): string {
+  if (edition === '2024') {
+    if (level >= 17) return '4d10';
+    if (level >= 11) return '3d10';
+    if (level >= 5) return '2d10';
+    return '1d10';
+  }
+  if (level >= 16) return '5d6';
+  if (level >= 11) return '4d6';
+  if (level >= 6) return '3d6';
+  return '2d6';
+}
+
+/**
+ * Applies a Race5e / Species5e and optional ancestry choice onto an ActorSheet:
+ * merges resistances, creates a Species ActiveEffect for passive modifiers,
+ * adds scaled ResourcePools (PB/LR, SR, LR), adds Breath Weapon / Healing Hands /
+ * Adrenaline Rush actions, grants innate spells meeting level requirement, and adds HP/Lv.
+ */
+export function applySpeciesToActor(
+  actor: ActorSheet,
+  raceDef: Race5e,
+  ancestryId?: string
+): ActorSheet {
+  const chosenAncestry =
+    (ancestryId && raceDef.ancestryChoices?.find((c) => c.id === ancestryId)) ||
+    raceDef.ancestryChoices?.[0];
+
+  const resists = new Set<DamageType>(actor.resist || []);
+  for (const r of raceDef.resist || []) resists.add(r);
+  if (chosenAncestry?.resist) resists.add(chosenAncestry.resist);
+
+  const mods = [...(raceDef.modifiers || []), ...(chosenAncestry?.modifiers || [])];
+  const nextActiveEffects: ActiveEffect[] = actor.activeEffects.filter(
+    (e) => e.id !== 'eff-species-traits'
+  );
+  if (mods.length > 0) {
+    nextActiveEffects.push({
+      id: 'eff-species-traits',
+      name: `Species: ${raceDef.name}${chosenAncestry ? ` (${chosenAncestry.label.split(' ')[0]})` : ''}`,
+      source: raceDef.source,
+      enabled: true,
+      modifiers: mods,
+    });
+  }
+
+  let nextMaxHp = actor.maxHp;
+  let nextHp = actor.hp;
+  const hpPerLvlMod = mods.find((m) => m.target === 'hp_max_per_level');
+  if (hpPerLvlMod && typeof hpPerLvlMod.value === 'number') {
+    const bonus = hpPerLvlMod.value * actor.level;
+    nextMaxHp += bonus;
+    nextHp += bonus;
+  }
+
+  const speedBonus = mods
+    .filter((m) => m.target === 'speed' && typeof m.value === 'number')
+    .reduce((s, m) => s + Number(m.value), 0);
+  const nextSpeed = `${raceDef.speed + speedBonus} ft`;
+
+  const nextResources: ResourcePool[] = [...(actor.resources || [])];
+  const rawResources = [
+    ...(raceDef.resources || []),
+    ...(chosenAncestry?.resource ? [chosenAncestry.resource] : []),
+  ];
+  for (const r of rawResources) {
+    if (!nextResources.some((x) => x.id === r.id)) {
+      const max = r.scaleWithPb ? Math.max(1, actor.proficiencyBonus) : r.max;
+      nextResources.push({ ...r, max, current: max });
+    }
+  }
+
+  const nextActions: MonsterAction[] = [...actor.actions];
+  const conMod = abilityMod(actor.abilities.con);
+  const speciesDc = 8 + conMod + actor.proficiencyBonus;
+  const rawActions = [
+    ...(raceDef.grantsActions || []),
+    ...(chosenAncestry?.grantsAction ? [chosenAncestry.grantsAction] : []),
+  ];
+  for (const act of rawActions) {
+    const resolved: MonsterAction = {
+      ...act,
+      saveDc: act.saveAbility ? speciesDc : act.saveDc,
+      healDice: act.healDice === 'PBd4' ? `${actor.proficiencyBonus}d4` : act.healDice,
+      tempHpDice: act.tempHpDice === 'PB' ? String(actor.proficiencyBonus) : act.tempHpDice,
+    };
+    if (!nextActions.some((a) => a.id === resolved.id)) nextActions.push(resolved);
+  }
+
+  // Synthesize Dragonborn Breath Weapon from chosen ancestry
+  if (chosenAncestry?.breathShape && chosenAncestry.resist && raceDef.name.toLowerCase().includes('dragonborn')) {
+    const dice = getDragonbornBreathDice(actor.level, raceDef.edition);
+    const shape = chosenAncestry.breathShape;
+    const sizeFt = chosenAncestry.breathSizeFt || (shape === 'line' ? 30 : 15);
+    const dmgType = chosenAncestry.resist;
+    const breathAction: MonsterAction = {
+      id: 'sp-breath-weapon',
+      name: `Breath Weapon (${dmgType.charAt(0).toUpperCase() + dmgType.slice(1)})`,
+      category: 'action',
+      resourceId: 'res-breath_weapon',
+      damageDice: dice,
+      damageType: dmgType,
+      saveAbility: 'dex',
+      saveDc: speciesDc,
+      halfOnSave: true,
+      aoe: { shape, sizeFt },
+      description: `พ่นพลัง ${dmgType} ${sizeFt}-ft ${shape} (${dice} ${dmgType}, DC ${speciesDc} DEX Save, Half on Save)`,
+    };
+    if (!nextActions.some((a) => a.id === breathAction.id)) nextActions.push(breathAction);
+  }
+
+  const nextSpells = [...actor.spells];
+  const spellGrants = [
+    ...(raceDef.grantsSpells || []),
+    ...(chosenAncestry?.innateSpells || []),
+  ];
+  for (const sg of spellGrants) {
+    if (actor.level < sg.minLevel) continue;
+    const spDef = SRD_SPELLS.find((s) => s.name.toLowerCase() === sg.name.toLowerCase());
+    if (spDef && !nextSpells.some((s) => s.name.toLowerCase() === spDef.name.toLowerCase())) {
+      nextSpells.push(
+        spellToActorEntry(spDef, {
+          prepared: true,
+          freeUsesMax: sg.freeUsesPerLr,
+        })
+      );
+    }
+  }
+
+  const nextToggles: CombatToggleOption[] = [...(actor.combatToggles || [])];
+
+  return {
+    ...actor,
+    race: raceDef.name,
+    raceId: raceDef.id,
+    speciesAncestry: chosenAncestry?.id,
+    speed: nextSpeed,
+    senses: raceDef.darkvision ? `Darkvision ${raceDef.darkvision} ft` : actor.senses,
+    resist: Array.from(resists),
+    maxHp: nextMaxHp,
+    hp: nextHp,
+    activeEffects: nextActiveEffects,
+    resources: nextResources,
+    actions: nextActions,
+    spells: nextSpells,
+    combatToggles: nextToggles,
+    updatedAt: Date.now(),
+  };
+}
+
 export interface BuildCharacterInput {
   name: string;
   level: number;
   classDef: Class5e;
   subclassName?: string;
   raceDef: Race5e;
+  speciesAncestry?: string;
   bgDef: Background5e;
   abilities: AbilityScores;
   selectedSpellDefs: Spell5e[];
@@ -210,6 +365,8 @@ export function buildCharacterFromWizard(input: BuildCharacterInput): ActorSheet
     level: input.level,
     classes,
     race: input.raceDef.name,
+    raceId: input.raceDef.id,
+    speciesAncestry: input.speciesAncestry,
     background: input.bgDef.name,
     speed: `${input.raceDef.speed} ft`,
     senses: input.raceDef.darkvision ? `Darkvision ${input.raceDef.darkvision} ft` : undefined,
@@ -248,9 +405,13 @@ export function buildCharacterFromWizard(input: BuildCharacterInput): ActorSheet
     ),
     currency: { pp: 0, gp: input.startingGoldGp, ep: 0, sp: 0, cp: 0 },
     activeEffects: [],
+    resources: [],
+    combatToggles: [],
     conditions: [],
     updatedAt: Date.now(),
   };
+
+  actor = applySpeciesToActor(actor, input.raceDef, input.speciesAncestry);
 
   for (const f of input.selectedFeatDefs) {
     actor = applyFeatToActor(actor, f);

@@ -65,6 +65,9 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
   const [classId, setClassId] = useState(SRD_CLASSES[11].id); // Wizard default
   const [subclassName, setSubclassName] = useState(SRD_CLASSES[11].subclasses[0].name);
   const [raceId, setRaceId] = useState(SRD_RACES[1].id); // Elf
+  const [speciesAncestry, setSpeciesAncestry] = useState<string | undefined>(
+    SRD_RACES[1].ancestryChoices?.[0]?.id
+  );
   const [bgId, setBgId] = useState(SRD_BACKGROUNDS[3].id); // Sage
   const [abilityMode, setAbilityMode] = useState<'point_buy' | 'standard' | 'roll'>('point_buy');
   const [abilities, setAbilities] = useState<AbilityScores>({ str: 8, dex: 14, con: 14, int: 15, wis: 12, cha: 10 });
@@ -89,6 +92,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
         classDef,
         subclassName,
         raceDef,
+        speciesAncestry,
         bgDef,
         abilities,
         selectedSpellDefs: [],
@@ -97,7 +101,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
         startingGoldGp: bgDef.startingGoldGp,
         edition: settings.ruleset === '2014' ? '2014' : '2024',
       }),
-    [name, level, classDef, subclassName, raceDef, bgDef, abilities, itemsList, selectedItemIds, settings.ruleset]
+    [name, level, classDef, subclassName, raceDef, speciesAncestry, bgDef, abilities, itemsList, selectedItemIds, settings.ruleset]
   );
 
   const spellResults = useMemo(
@@ -125,6 +129,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
       classDef,
       subclassName,
       raceDef,
+      speciesAncestry,
       bgDef,
       abilities,
       selectedSpellDefs: spellsList.filter((s) => selectedSpellIds.includes(s.id)),
@@ -223,19 +228,63 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
         )}
 
         {step === 1 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {racesList.map((r) => (
-              <button
-                key={r.id}
-                onClick={() => setRaceId(r.id)}
-                className={`rounded-xl border p-3 text-left cursor-pointer ${
-                  raceId === r.id ? 'border-sky-400 bg-sky-500/15' : 'border-slate-800 bg-slate-950'
-                }`}
-              >
-                <div className="font-bold text-slate-100">{r.name} <span className="text-[10px] font-normal text-slate-400">({r.source} • Speed {r.speed}ft)</span></div>
-                <div className="mt-1 text-[11px] text-slate-400">{r.traits.join(' • ')}</div>
-              </button>
-            ))}
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {racesList.map((r) => (
+                <button
+                  key={r.id}
+                  onClick={() => {
+                    setRaceId(r.id);
+                    setSpeciesAncestry(r.ancestryChoices?.[0]?.id);
+                  }}
+                  className={`rounded-xl border p-3 text-left cursor-pointer ${
+                    raceId === r.id ? 'border-sky-400 bg-sky-500/15' : 'border-slate-800 bg-slate-950'
+                  }`}
+                >
+                  <div className="font-bold text-slate-100">
+                    {r.name}{' '}
+                    <span className="text-[10px] font-normal text-slate-400">
+                      ({r.source} • {r.edition} • Speed {r.speed}ft)
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[11px] text-slate-400">{r.traits.join(' • ')}</div>
+                </button>
+              ))}
+            </div>
+
+            {raceDef.ancestryChoices && raceDef.ancestryChoices.length > 0 && (
+              <div className="rounded-xl border border-cyan-500/40 bg-cyan-500/10 p-3 space-y-2">
+                <label className="block space-y-1">
+                  <span className="font-bold text-cyan-200">เลือก Ancestry / Lineage สำหรับ {raceDef.name}</span>
+                  <select
+                    value={speciesAncestry || raceDef.ancestryChoices[0].id}
+                    onChange={(e) => setSpeciesAncestry(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs"
+                  >
+                    {raceDef.ancestryChoices.map((ch) => (
+                      <option key={ch.id} value={ch.id}>{ch.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="text-[11px] text-slate-200 flex flex-wrap gap-2">
+                  {previewActor.resist.length > 0 && (
+                    <span className="rounded bg-slate-900 px-2 py-0.5 text-emerald-300">
+                      Resist: {previewActor.resist.join(', ')}
+                    </span>
+                  )}
+                  {(previewActor.resources || []).map((r) => (
+                    <span key={r.id} className="rounded bg-slate-900 px-2 py-0.5 text-amber-300">
+                      {r.name}: {r.max}/{r.reset === 'short_rest' ? 'SR' : 'LR'}
+                    </span>
+                  ))}
+                  {previewActor.actions.filter((a) => a.id.startsWith('sp-')).map((a) => (
+                    <span key={a.id} className="rounded bg-slate-900 px-2 py-0.5 text-cyan-300">
+                      Action: {a.name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

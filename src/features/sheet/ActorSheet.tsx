@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Swords,
@@ -43,6 +43,7 @@ import {
   toggleEquipItem,
 } from '../../rules/inventoryEngine';
 import { useCompendiumCategory } from '../../data/compendiumHooks';
+import { hydrateActorDescriptions } from '../../data/hydration';
 import { formatWeight } from '../../data/tagParser';
 import { RichTagText } from '../../components/RichTagText';
 import { canEditActor, getSheetAccessLevel } from '../../rules/permissions';
@@ -70,6 +71,9 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
   const grantSpellToActor = useAppStore((s) => s.grantSpellToActor);
   const grantFeatToActor = useAppStore((s) => s.grantFeatToActor);
   const saveActorToVault = useAppStore((s) => s.saveActorToVault);
+  const adjustActorResource = useAppStore((s) => s.adjustActorResource);
+  const useActorResourceAction = useAppStore((s) => s.useActorResourceAction);
+  const toggleCombatOption = useAppStore((s) => s.toggleCombatOption);
 
   const { items: compendiumSpells } = useCompendiumCategory<Spell5e>('spell');
   const { items: compendiumFeats } = useCompendiumCategory<Feat5e>('feat');
@@ -88,9 +92,25 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
   const [shopSearch, setShopSearch] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  const activeTok = tokenId ? tokens.find((t) => t.id === tokenId) : undefined;
+  const activeActorId = activeTok?.metadata.actorId as string | undefined;
+  const activeActor = activeActorId ? actors[activeActorId] : undefined;
+
+  useEffect(() => {
+    if (!activeActor || !activeActorId) return;
+    let alive = true;
+    hydrateActorDescriptions(activeActor).then((hydrated) => {
+      if (!alive || hydrated === activeActor) return;
+      updateActor(activeActorId, () => hydrated);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [activeActorId]);
+
   if (!tokenId) return null;
-  const tok = tokens.find((t) => t.id === tokenId);
-  const actor = tok ? actors[tok.metadata.actorId as string] : undefined;
+  const tok = activeTok;
+  const actor = activeActor;
   if (!tok || !actor) return null;
 
   const role = liveObrMode ? obrRole : perspective === 'GM' ? 'GM' : 'PLAYER';
@@ -366,7 +386,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
 
         {/* === ACTIONS === */}
         {tab === 'actions' && (
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             {actor.concentratingOn && (
               <div className="flex items-center justify-between rounded-lg border border-indigo-500/50 bg-indigo-500/15 px-3 py-2 text-xs">
                 <span>🎯 กำลัง Concentration: <strong>{actor.concentratingOn.spellName}</strong></span>
@@ -378,7 +398,81 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                 </button>
               </div>
             )}
-            {allActions.map((act) => (
+
+            {/* Resource Pools Bar */}
+            {actor.resources && actor.resources.length > 0 && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-2.5 space-y-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wide text-cyan-300">
+                  Resource Pools ({actor.race || 'Character'})
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {actor.resources.map((res) => (
+                    <div
+                      key={res.id}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px]"
+                    >
+                      <span className="font-semibold text-slate-100">{res.name}</span>
+                      <span className="rounded bg-slate-800 px-1 py-0.5 text-[9px] font-mono text-amber-300">
+                        {res.reset === 'short_rest' ? 'SR' : res.reset === 'long_rest' ? 'LR' : res.reset === 'dawn' ? 'Dawn' : 'Turn'}
+                      </span>
+                      <button
+                        disabled={isFrozenForUser || res.current <= 0}
+                        onClick={() => adjustActorResource(actor.id, res.id, -1)}
+                        className="h-4 w-4 rounded bg-slate-800 text-center font-bold text-slate-200 hover:bg-slate-700 cursor-pointer disabled:opacity-30"
+                        aria-label={`ลด ${res.name}`}
+                      >
+                        -
+                      </button>
+                      <span className="font-mono font-bold text-emerald-300">
+                        {res.current}/{res.max}
+                      </span>
+                      <button
+                        disabled={isFrozenForUser || res.current >= res.max}
+                        onClick={() => adjustActorResource(actor.id, res.id, 1)}
+                        className="h-4 w-4 rounded bg-slate-800 text-center font-bold text-slate-200 hover:bg-slate-700 cursor-pointer disabled:opacity-30"
+                        aria-label={`เพิ่ม ${res.name}`}
+                      >
+                        +
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Pre-Roll Combat Toggles Bar */}
+            {actor.combatToggles && actor.combatToggles.length > 0 && (
+              <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-2.5 space-y-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wide text-amber-300">
+                  Pre-Roll Combat Toggles
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {actor.combatToggles.map((tog) => (
+                    <button
+                      key={tog.id}
+                      disabled={isFrozenForUser}
+                      onClick={() => toggleCombatOption(actor.id, tog.id)}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                        tog.enabled
+                          ? 'border-amber-400 bg-amber-500/25 text-amber-200 shadow'
+                          : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <span>{tog.enabled ? '✓' : '○'}</span>
+                      <span>{tog.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {allActions.map((act) => {
+              const linkedRes = act.resourceId
+                ? (actor.resources || []).find((r) => r.id === act.resourceId)
+                : undefined;
+              const isResourceAct = Boolean(act.resourceId || act.healDice || act.tempHpDice);
+              const outOfUses = Boolean(linkedRes && linkedRes.current <= 0);
+              return (
               <div key={act.id} className="rounded-xl border border-slate-800 bg-slate-950/75 p-3 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="font-bold text-slate-100">
@@ -391,9 +485,24 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         Recharge {act.recharge}
                       </span>
                     )}
+                    {act.isHeavyWeapon && (
+                      <span className="ml-1 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-300">
+                        Heavy
+                      </span>
+                    )}
                   </div>
-                  {(act.attackBonus !== undefined || act.multiattackRefs || act.saveAbility) && (
-                    <div className="flex gap-1">
+                  {isResourceAct ? (
+                    <button
+                      disabled={isFrozenForUser || outOfUses}
+                      onClick={() => useActorResourceAction(tok.id, act)}
+                      className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-400 cursor-pointer disabled:opacity-40 shrink-0"
+                    >
+                      {act.saveAbility
+                        ? `ใช้ (DC ${act.saveDc})${linkedRes ? ` [${linkedRes.current}/${linkedRes.max}]` : ''}`
+                        : `ใช้สกิล${linkedRes ? ` [${linkedRes.current}/${linkedRes.max}]` : ''}`}
+                    </button>
+                  ) : (act.attackBonus !== undefined || act.multiattackRefs || act.saveAbility) && (
+                    <div className="flex gap-1 shrink-0">
                       <button
                         disabled={isFrozenForUser}
                         onClick={() => rollTokenAttack(tok.id, act, 'normal')}
@@ -419,7 +528,8 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
 

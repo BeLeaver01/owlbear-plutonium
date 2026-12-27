@@ -141,6 +141,11 @@ export interface MonsterAction {
     max: number;
     reset: 'short' | 'long' | 'turn' | 'recharge';
   };
+  resourceId?: string;
+  healDice?: string;
+  tempHpDice?: string;
+  isHeavyWeapon?: boolean;
+  usesFinesseOrMental?: boolean;
 }
 
 export interface Monster5e extends BaseEntity5e {
@@ -226,6 +231,51 @@ export type ItemCategory =
 
 export type ItemRarity = 'none' | 'common' | 'uncommon' | 'rare' | 'very rare' | 'legendary' | 'artifact';
 
+export type ResourceResetType = 'short_rest' | 'long_rest' | 'dawn' | 'turn';
+
+export interface ResourcePool {
+  id: string;
+  name: string;
+  source: string;
+  current: number;
+  max: number;
+  reset: ResourceResetType;
+  scaleWithPb?: boolean;
+}
+
+export interface CombatToggleOption {
+  id: string;
+  label: string;
+  source: string;
+  kind: 'gwm_2014' | 'sharpshooter_2014' | 'lucky_adv' | 'elven_accuracy' | 'custom';
+  attackDelta?: number;
+  damageDelta?: number;
+  grantsAdvantage?: boolean;
+  usesResourceId?: string;
+  autoResetAfterRoll?: boolean;
+  enabled: boolean;
+}
+
+export interface ReactionPrompt {
+  id: string;
+  kind: 'relentless_endurance' | 'stones_endurance' | 'halfling_lucky';
+  tokenId: string;
+  actorId: string;
+  actorName: string;
+  title: string;
+  description: string;
+  resourceId?: string;
+  incomingDamage?: number;
+  damageType?: DamageType;
+  rollContext?: {
+    expr: string;
+    originalRollTotal: number;
+    label: string;
+  };
+  resolved?: boolean;
+  createdAt: number;
+}
+
 export interface ActiveEffectModifier {
   target:
     | 'ac'
@@ -250,8 +300,18 @@ export interface ActiveEffectModifier {
     | 'wis_add'
     | 'cha_add'
     | 'damage_reduction'
-    | 'concentration_adv';
-  value: number | string; // supports numbers or formulas like "+1d4"
+    | 'concentration_adv'
+    | 'resist_add'
+    | 'immune_add'
+    | 'condition_immune_add'
+    | 'advantage_on'
+    | 'disadvantage_on'
+    | 'crit_threshold'
+    | 'pb_to_initiative'
+    | 'pb_to_heavy_damage'
+    | 'reroll_nat_1'
+    | 'elven_accuracy';
+  value: number | string; // supports numbers, formulas like "+1d4", or tags like "fire"/"save_poison"
 }
 
 export interface Item5e extends BaseEntity5e {
@@ -323,6 +383,24 @@ export interface Class5e extends BaseEntity5e {
   startingEquipment: { label: string; items: string[]; goldGp?: number }[];
 }
 
+export interface SpeciesSpellGrant {
+  name: string;
+  minLevel: number;
+  freeUsesPerLr?: number;
+}
+
+export interface SpeciesAncestryChoice {
+  id: string;
+  label: string;
+  resist?: DamageType;
+  breathShape?: 'cone' | 'line';
+  breathSizeFt?: number;
+  innateSpells?: SpeciesSpellGrant[];
+  grantsAction?: MonsterAction;
+  resource?: Omit<ResourcePool, 'current'>;
+  modifiers?: ActiveEffectModifier[];
+}
+
 export interface Race5e extends BaseEntity5e {
   category: 'race';
   size: CreatureSize;
@@ -332,6 +410,12 @@ export interface Race5e extends BaseEntity5e {
   languages: string[];
   description: string;
   darkvision?: number;
+  resist?: DamageType[];
+  modifiers?: ActiveEffectModifier[];
+  grantsSpells?: SpeciesSpellGrant[];
+  grantsActions?: MonsterAction[];
+  resources?: Omit<ResourcePool, 'current'>[];
+  ancestryChoices?: SpeciesAncestryChoice[];
 }
 
 export interface Background5e extends BaseEntity5e {
@@ -366,6 +450,8 @@ export interface Feat5e extends BaseEntity5e {
   description: string;
   grantsSpells?: string[];
   modifiers?: ActiveEffectModifier[];
+  resources?: Omit<ResourcePool, 'current'>[];
+  toggles?: Omit<CombatToggleOption, 'enabled'>[];
 }
 
 export interface Condition5e extends BaseEntity5e {
@@ -574,6 +660,8 @@ export interface ActorSheet {
   cr?: string;
   classes: ClassLevel[];
   race?: string;
+  raceId?: string;
+  speciesAncestry?: string;
   background?: string;
   speed: string;
   senses?: string;
@@ -605,6 +693,8 @@ export interface ActorSheet {
   inventory: InventoryItem[];
   currency: Currency;
   activeEffects: ActiveEffect[];
+  resources?: ResourcePool[];
+  combatToggles?: CombatToggleOption[];
   conditions: AppliedCondition[];
   concentratingOn?: {
     spellName: string;

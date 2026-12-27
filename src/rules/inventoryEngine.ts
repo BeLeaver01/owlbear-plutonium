@@ -229,7 +229,9 @@ export function buildWeaponActionsFromInventory(actor: ActorSheet): MonsterActio
     .map((item) => {
       const w = item.weapon!;
       const isFinesse = w.properties.some((p) => p.toLowerCase().includes('finesse'));
+      const isHeavy = w.properties.some((p) => p.toLowerCase().includes('heavy'));
       const mod = w.range === 'ranged' ? dexMod : isFinesse ? Math.max(strMod, dexMod) : strMod;
+      const usesDex = w.range === 'ranged' || (isFinesse && dexMod >= strMod);
       const mBonus = w.magicBonus ?? 0;
       const totalAtk = actor.proficiencyBonus + mod + mBonus + atkExtra;
       const totalDmgBonus = mod + mBonus + dmgExtra;
@@ -246,6 +248,8 @@ export function buildWeaponActionsFromInventory(actor: ActorSheet): MonsterActio
         damageType: w.damageType,
         secondaryDamageDice: w.extraDamageDice,
         secondaryDamageType: w.extraDamageType,
+        isHeavyWeapon: isHeavy,
+        usesFinesseOrMental: usesDex,
         description: `${w.properties.join(', ') || 'Weapon'} — +${totalAtk} to hit, ${dmgExpr} ${w.damageType}`,
       };
     });

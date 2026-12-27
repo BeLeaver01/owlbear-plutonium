@@ -35,6 +35,8 @@ export const ActionPopover: React.FC = () => {
   const combat = useAppStore((s) => s.combat);
   const logs = useAppStore((s) => s.logs);
   const pendingPrompts = useAppStore((s) => s.pendingPrompts);
+  const pendingReactions = useAppStore((s) => s.pendingReactions);
+  const resolveReactionPrompt = useAppStore((s) => s.resolveReactionPrompt);
   const { books } = useInstalledBooks();
 
   const togglePause = useAppStore((s) => s.togglePause);
@@ -57,7 +59,8 @@ export const ActionPopover: React.FC = () => {
   const [diceCmd, setDiceCmd] = useState('!r 4d6kh3');
   const myTargets = combat.targetsByPlayer[perspective] || [];
   const isGm = perspective === 'GM';
-  const activePromptCount = pendingPrompts.filter((p) => !p.resolved).length;
+  const unresolvedReactions = pendingReactions.filter((r) => !r.resolved);
+  const activePromptCount = pendingPrompts.filter((p) => !p.resolved).length + unresolvedReactions.length;
   const brandLabel = settings.streamerMode ? 'SRD Companion' : 'Plutonium OBR';
 
   const installedSlugs = new Set(books.map((b) => b.slug).filter(Boolean));
@@ -207,6 +210,36 @@ export const ActionPopover: React.FC = () => {
 
       {/* Main Content */}
       <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
+        {/* Pending Reaction Prompts (Relentless Endurance / Stone's Endurance / Halfling Lucky) */}
+        {unresolvedReactions.map((rxn) => (
+          <div
+            key={rxn.id}
+            className="rounded-lg border-2 border-amber-400/80 bg-gradient-to-br from-amber-500/20 to-orange-500/10 p-2.5 space-y-1.5 shadow-lg"
+          >
+            <div className="flex items-start justify-between gap-1">
+              <div className="text-[11px] font-black text-amber-200 flex items-center gap-1">
+                <Sparkles className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+                <span>⚡ Reaction: {rxn.title}</span>
+              </div>
+            </div>
+            <div className="text-[11px] text-amber-100/90 leading-snug">{rxn.description}</div>
+            <div className="flex gap-1.5 pt-0.5">
+              <button
+                onClick={() => resolveReactionPrompt(rxn.id, true)}
+                className="flex-1 rounded-md bg-amber-400 py-1.5 text-[11px] font-black text-slate-950 hover:bg-amber-300 cursor-pointer"
+              >
+                ใช้เลย
+              </button>
+              <button
+                onClick={() => resolveReactionPrompt(rxn.id, false)}
+                className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 cursor-pointer"
+              >
+                ข้าม
+              </button>
+            </div>
+          </div>
+        ))}
+
         {/* Pending Auto-Triggered Saves / Ability Checks ALWAYS surface prominently */}
         {pendingPrompts.filter((p) => !p.resolved).map((prompt) => (
           <div

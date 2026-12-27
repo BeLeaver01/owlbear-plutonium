@@ -13,6 +13,11 @@ import type {
 } from '../types/dnd';
 import { computeCountsByCategory, db, saveInstalledBook, toStoredEntity } from './db';
 import { extractActionAutomation, slugifyId } from './deepParser5e';
+import {
+  enrichFeatAutomation,
+  enrichMagicItemAutomation,
+  enrichSpeciesAutomation,
+} from './automationParsers';
 
 export interface Open5eBookDef {
   slug: string;
@@ -373,7 +378,7 @@ export function normalizeOpen5eMagicItem(raw: Record<string, unknown>, sourceCod
                 ? 'armor'
                 : 'magic_item';
 
-  return {
+  return enrichMagicItemAutomation({
     id: slugifyId('o5e-it', sourceCode, name),
     name,
     category: 'item',
@@ -385,7 +390,7 @@ export function normalizeOpen5eMagicItem(raw: Record<string, unknown>, sourceCod
     weightLb: 1,
     reqAttune: Boolean(raw.requires_attunement && String(raw.requires_attunement).trim().length > 0),
     description: String(raw.desc || ''),
-  };
+  });
 }
 
 async function fetchOpen5ePages(
@@ -482,31 +487,38 @@ export async function installOpen5eBook(
         );
       } else if (ep === 'feats') {
         collected.push(
-          ...rows.map((r) => ({
-            id: slugifyId('o5e-ft', def.sourceCode, String(r.name || 'Feat')),
-            name: String(r.name || 'Feat'),
-            category: 'feat' as const,
-            source: def.sourceCode,
-            edition: '2014' as const,
-            featCategory: 'General' as const,
-            prerequisite: r.prerequisite ? { text: String(r.prerequisite) } : undefined,
-            description: String(r.desc || ''),
-          }))
+          ...rows.map((r) =>
+            enrichFeatAutomation({
+              id: slugifyId('o5e-ft', def.sourceCode, String(r.name || 'Feat')),
+              name: String(r.name || 'Feat'),
+              category: 'feat' as const,
+              source: def.sourceCode,
+              edition: '2014' as const,
+              featCategory: 'General' as const,
+              prerequisite: r.prerequisite ? { text: String(r.prerequisite) } : undefined,
+              description: String(r.desc || ''),
+            })
+          )
         );
       } else if (ep === 'races') {
         collected.push(
-          ...rows.map((r) => ({
-            id: slugifyId('o5e-rc', def.sourceCode, String(r.name || 'Race')),
-            name: String(r.name || 'Race'),
-            category: 'race' as const,
-            source: def.sourceCode,
-            edition: '2014' as const,
-            size: 'M' as const,
-            speed: Number((r.speed as Record<string, unknown> | undefined)?.walk || 30),
-            traits: [],
-            languages: ['Common'],
-            description: String(r.desc || ''),
-          }))
+          ...rows.map((r) =>
+            enrichSpeciesAutomation(
+              {
+                id: slugifyId('o5e-rc', def.sourceCode, String(r.name || 'Race')),
+                name: String(r.name || 'Race'),
+                category: 'race' as const,
+                source: def.sourceCode,
+                edition: '2014' as const,
+                size: 'M' as const,
+                speed: Number((r.speed as Record<string, unknown> | undefined)?.walk || 30),
+                traits: [],
+                languages: ['Common'],
+                description: String(r.desc || ''),
+              },
+              `${r.traits || ''} ${r.vision || ''} ${r.size || ''}`
+            )
+          )
         );
       } else if (ep === 'backgrounds') {
         collected.push(

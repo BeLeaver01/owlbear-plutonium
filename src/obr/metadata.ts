@@ -10,6 +10,7 @@ export const SCENE_COMBAT_KEY = `${EXT_ID}/scene-combat`;
 export const COMBAT_STATE_KEY = SCENE_COMBAT_KEY;
 export const BROADCAST_CHANNEL = `${EXT_ID}/events`;
 export const SAFE_METADATA_BYTES = 14 * 1024; // stay safely under OBR 16KB item limit
+export const COMPACT_METADATA_TARGET_BYTES = 10 * 1024; // keep loaded v1.3.0 PCs under 10KB
 
 /** Owlbear Rodeo enforces a shared 16 KB quota across ALL extensions in Room Metadata */
 export const OBR_ROOM_QUOTA_BYTES = 16 * 1024;
@@ -86,8 +87,9 @@ export interface CompressedMetaPayload {
 }
 
 /**
- * Compresses an ActorSheet using LZ-String UTF16 and strips bulky narrative descriptions
- * if needed so the serialized payload always stays safely under Owlbear Rodeo's ~16KB limit.
+ * Compresses an ActorSheet using LZ-String Base64 and strips bulky narrative descriptions
+ * when payload exceeds 10KB, while preserving 100% of mechanical automation fields
+ * (resources, combatToggles, modifiers, resist, autoTriggers, chargesCurrent).
  */
 export function encodeActorMetadata(actor: ActorSheet): {
   payload: CompressedMetaPayload;
@@ -99,15 +101,29 @@ export function encodeActorMetadata(actor: ActorSheet): {
   let compressed = LZString.compressToBase64(JSON.stringify(candidate));
   let byteSize = compressed.length;
 
-  if (byteSize > SAFE_METADATA_BYTES) {
+  if (byteSize > COMPACT_METADATA_TARGET_BYTES) {
     trimmed = true;
     candidate = {
       ...actor,
-      notes: actor.notes?.slice(0, 300),
-      actions: actor.actions.map((a) => ({ ...a, description: a.description.slice(0, 140) })),
-      spells: actor.spells.map((s) => ({ ...s, description: s.description.slice(0, 100) })),
-      feats: actor.feats.map((f) => ({ ...f, description: f.description.slice(0, 100) })),
-      inventory: actor.inventory.map((i) => ({ ...i, description: i.description?.slice(0, 80) })),
+      notes: actor.notes?.slice(0, 180),
+      actions: actor.actions.map((a) => ({ ...a, description: a.description.slice(0, 100) })),
+      spells: actor.spells.map((s) => ({ ...s, description: s.description.slice(0, 60) })),
+      feats: actor.feats.map((f) => ({ ...f, description: f.description.slice(0, 60) })),
+      inventory: actor.inventory.map((i) => ({ ...i, description: i.description?.slice(0, 60) })),
+    };
+    compressed = LZString.compressToBase64(JSON.stringify(candidate));
+    byteSize = compressed.length;
+  }
+
+  if (byteSize > COMPACT_METADATA_TARGET_BYTES) {
+    trimmed = true;
+    candidate = {
+      ...candidate,
+      notes: undefined,
+      actions: candidate.actions.map((a) => ({ ...a, description: '' })),
+      spells: candidate.spells.map((s) => ({ ...s, description: '' })),
+      feats: candidate.feats.map((f) => ({ ...f, description: '' })),
+      inventory: candidate.inventory.map((i) => ({ ...i, description: undefined })),
     };
     compressed = LZString.compressToBase64(JSON.stringify(candidate));
     byteSize = compressed.length;

@@ -20,7 +20,7 @@ import {
   scan5eToolsMirror,
   type ScannedMirror,
 } from '../../data/multiBookLoader';
-import { toggleBookEnabled, uninstallBookBySource } from '../../data/db';
+import { reparseInstalledBooks, toggleBookEnabled, uninstallBookBySource } from '../../data/db';
 import { useInstalledBooks } from '../../data/compendiumHooks';
 import { useAppStore } from '../../store/useAppStore';
 
@@ -397,8 +397,26 @@ export const BookShelfView: React.FC = () => {
 
           {/* Installed Books List (Local / Mirror / Homebrew / Starter) */}
           <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">
-            <div className="font-bold text-slate-200 flex items-center gap-1.5">
-              <Sparkles className="h-4 w-4 text-amber-400" /> เล่มที่ติดตั้งไว้ในเครื่องนี้ ({books.length})
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-slate-200 flex items-center gap-1.5">
+                <Sparkles className="h-4 w-4 text-amber-400" /> เล่มที่ติดตั้งไว้ในเครื่องนี้ ({books.length})
+              </div>
+              <button
+                disabled={Boolean(busyKey)}
+                onClick={async () => {
+                  setBusyKey('reparse');
+                  setProgressPct(40);
+                  setProgressMsg('กำลัง Re-Parse Automation ให้ Species / Feats / Magic Items...');
+                  const res = await reparseInstalledBooks();
+                  bumpEntitiesVersion();
+                  setBusyKey(null);
+                  setProgressPct(100);
+                  setProgressMsg(`✅ Re-Parse เสร็จสิ้น: ตรวจ ${res.scanned} รายการ, อัปเกรด Automation ${res.upgraded} รายการ!`);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className="h-3 w-3" /> Re-Parse หนังสือที่ติดตั้งแล้ว
+              </button>
             </div>
             <div className="max-h-36 overflow-y-auto space-y-1">
               {books.map((b) => (

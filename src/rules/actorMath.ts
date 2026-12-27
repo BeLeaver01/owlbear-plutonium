@@ -158,7 +158,78 @@ export function getSpellAttackBonus(actor: ActorSheet): number {
 }
 
 export function hasConcentrationAdvantage(actor: ActorSheet): boolean {
-  return collectActiveModifiers(actor).some((m) => m.target === 'concentration_adv');
+  return (
+    collectActiveModifiers(actor).some((m) => m.target === 'concentration_adv') ||
+    hasAdvantageOn(actor, 'concentration')
+  );
+}
+
+export function getEffectiveResistances(actor: ActorSheet): import('../types/dnd').DamageType[] {
+  const set = new Set<import('../types/dnd').DamageType>(actor.resist || []);
+  for (const m of collectActiveModifiers(actor)) {
+    if (m.target === 'resist_add' && typeof m.value === 'string') {
+      set.add(m.value.toLowerCase() as import('../types/dnd').DamageType);
+    }
+  }
+  return Array.from(set);
+}
+
+export function getEffectiveImmunities(actor: ActorSheet): import('../types/dnd').DamageType[] {
+  const set = new Set<import('../types/dnd').DamageType>(actor.immune || []);
+  for (const m of collectActiveModifiers(actor)) {
+    if (m.target === 'immune_add' && typeof m.value === 'string') {
+      set.add(m.value.toLowerCase() as import('../types/dnd').DamageType);
+    }
+  }
+  return Array.from(set);
+}
+
+export function getEffectiveConditionImmunities(actor: ActorSheet): string[] {
+  const set = new Set<string>(actor.conditionImmune || []);
+  for (const m of collectActiveModifiers(actor)) {
+    if (m.target === 'condition_immune_add' && typeof m.value === 'string') {
+      set.add(m.value);
+    }
+  }
+  return Array.from(set);
+}
+
+export function hasAdvantageOn(actor: ActorSheet, tag: string): boolean {
+  const t = tag.toLowerCase();
+  return collectActiveModifiers(actor).some((m) => {
+    if (m.target === 'concentration_adv' && t === 'concentration') return true;
+    return m.target === 'advantage_on' && typeof m.value === 'string' && m.value.toLowerCase() === t;
+  });
+}
+
+export function hasDisadvantageOn(actor: ActorSheet, tag: string): boolean {
+  const t = tag.toLowerCase();
+  return collectActiveModifiers(actor).some(
+    (m) => m.target === 'disadvantage_on' && typeof m.value === 'string' && m.value.toLowerCase() === t
+  );
+}
+
+export function hasRerollNat1(actor: ActorSheet): boolean {
+  return collectActiveModifiers(actor).some((m) => m.target === 'reroll_nat_1');
+}
+
+export function hasElvenAccuracy(actor: ActorSheet): boolean {
+  return collectActiveModifiers(actor).some((m) => m.target === 'elven_accuracy');
+}
+
+export function hasPbToHeavyDamage(actor: ActorSheet): boolean {
+  return collectActiveModifiers(actor).some((m) => m.target === 'pb_to_heavy_damage');
+}
+
+export function getCritThreshold(actor: ActorSheet): number {
+  let minCrit = 20;
+  for (const m of collectActiveModifiers(actor)) {
+    if (m.target === 'crit_threshold') {
+      const n = Number(m.value);
+      if (Number.isFinite(n) && n >= 1 && n < minCrit) minCrit = n;
+    }
+  }
+  return minCrit;
 }
 
 export function hasCondition(actor: ActorSheet, name: string): boolean {
@@ -168,7 +239,60 @@ export function hasCondition(actor: ActorSheet, name: string): boolean {
 export function getInitiativeModifier(actor: ActorSheet): number {
   const eff = getEffectiveAbilities(actor);
   const base = typeof actor.initiativeBonus === 'number' ? actor.initiativeBonus : abilityMod(eff.dex);
-  return base + getFlatModifierBonus(actor, 'initiative');
+  const hasPbInit = collectActiveModifiers(actor).some((m) => m.target === 'pb_to_initiative');
+  return base + getFlatModifierBonus(actor, 'initiative') + (hasPbInit ? actor.proficiencyBonus : 0);
+}
+
+export function tickActiveEffectsRound(actor: ActorSheet): ActorSheet {
+  const nextEffects = actor.activeEffects
+    .map((eff) =>
+      typeof eff.durationRounds === 'number'
+        ? { ...eff, durationRounds: eff.durationRounds - 1 }
+        : eff
+    )
+    .filter((eff) => typeof eff.durationRounds !== 'number' || eff.durationRounds > 0);
+  if (nextEffects.length === actor.activeEffects.length && nextEffects.every((e, i) => e.durationRounds === actor.activeEffects[i].durationRounds)) {
+    return actor;
+  }
+  return { ...actor, activeEffects: nextEffects, updatedAt: Date.now() };
+}
+
+export function resetActorResources(
+  actor: ActorSheet,
+  restType: 'short_rest' | 'long_rest' | 'turn'
+): ActorSheet {
+  const resources = (actor.resources || []).map((res) => {
+    const nextMax = res.scaleWithPb ? Math.max(1, actor.proficiencyBonus) : res.max;
+    const shouldReset =
+      restType === 'long_rest'
+        ? res.reset === 'short_rest' || res.reset === 'long_rest' || res.reset === 'dawn' || res.reset === 'turn'
+        : restType === 'short_rest'
+          ? res.reset === 'short_rest' || res.reset === 'turn'
+          : res.reset === 'turn';
+    return {
+      ...res,
+      max: nextMax,
+      current: shouldReset ? nextMax : Math.min(nextMax, res.current),
+    };
+  });
+
+  // Also recharge dawn magic items on long rest
+  const inventory =
+    restType === 'long_rest'
+      ? actor.inventory.map((item) => {
+          if (typeof item.chargesMax === 'number' && item.recharge?.toLowerCase().includes('dawn')) {
+            return { ...item, chargesCurrent: item.chargesMax };
+          }
+          return item;
+        })
+      : actor.inventory;
+
+  return {
+    ...actor,
+    resources,
+    inventory,
+    updatedAt: Date.now(),
+  };
 }
 
 export function calculateMaxHpForClass(hitDie: number, level: number, conScore: number, bonusPerLevel = 0): number {

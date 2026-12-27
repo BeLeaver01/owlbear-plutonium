@@ -8,19 +8,27 @@ import type {
   MonsterAction,
   PendingCheckPrompt,
   PendingCheckTarget,
+  ReactionPrompt,
   SkillKey,
 } from '../../types/dnd';
 import {
   formatSigned,
   getAbilityCheckModifier,
+  getCritThreshold,
   getDiceModifierFormulas,
+  getEffectiveImmunities,
+  getEffectiveResistances,
   getFlatModifierBonus,
   getSaveModifier,
   getSkillModifier,
   getSpellAttackBonus,
   getSpellSaveDc,
+  hasAdvantageOn,
   hasConcentrationAdvantage,
   hasCondition,
+  hasElvenAccuracy,
+  hasPbToHeavyDamage,
+  hasRerollNat1,
 } from '../../rules/actorMath';
 import { rollDiceExpression } from '../dice/avraeParser';
 
@@ -45,16 +53,16 @@ export function calculateDamageWithDefenses(
   let multiplier = 1;
   let reason: DamageCalcResult['reason'];
 
-  if (target.immune.includes(damageType)) {
+  const immunities = getEffectiveImmunities(target);
+  const resistances = getEffectiveResistances(target);
+
+  if (immunities.includes(damageType)) {
     multiplier = 0;
     reason = 'immune';
   } else if (target.vulnerable.includes(damageType)) {
     multiplier = 2;
     reason = 'vulnerable';
-  } else if (
-    target.resist.includes(damageType) ||
-    hasCondition(target, 'Petrified')
-  ) {
+  } else if (resistances.includes(damageType) || hasCondition(target, 'Petrified')) {
     multiplier = 0.5;
     reason = 'resist';
   }
@@ -96,8 +104,14 @@ export function calculateDamageWithDefenses(
 export function applyDamageToActor(
   actor: ActorSheet,
   amount: number,
-  damageType: DamageType
-): { actor: ActorSheet; calc: DamageCalcResult; concentrationPrompt?: PendingCheckPrompt } {
+  damageType: DamageType,
+  options: { tokenId?: string } = {}
+): {
+  actor: ActorSheet;
+  calc: DamageCalcResult;
+  concentrationPrompt?: PendingCheckPrompt;
+  reactionPrompts: ReactionPrompt[];
+} {
   const calc = calculateDamageWithDefenses(actor, amount, damageType);
   const conditions = [...actor.conditions];
   let concentratingOn = actor.concentratingOn;
@@ -132,7 +146,7 @@ export function applyDamageToActor(
       ability: 'con',
       targets: [
         {
-          tokenId: actor.id,
+          tokenId: options.tokenId || actor.id,
           tokenName: actor.name,
           ability: 'con',
           dc: calc.concentrationDc,
@@ -143,7 +157,55 @@ export function applyDamageToActor(
     };
   }
 
-  return { actor: updated, calc, concentrationPrompt };
+  const reactionPrompts: ReactionPrompt[] = [];
+  const resources = actor.resources || [];
+  const tokId = options.tokenId || actor.id;
+
+  // Relentless Endurance (Orc / Half-Orc) when dropping to 0 HP
+  if (calc.droppedToZero) {
+    const relentless = resources.find(
+      (r) => r.id.toLowerCase().includes('relentless_endurance') && r.current > 0
+    );
+    if (relentless) {
+      reactionPrompts.push({
+        id: `rxn-rel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'relentless_endurance',
+        tokenId: tokId,
+        actorId: actor.id,
+        actorName: actor.name,
+        title: `Relentless Endurance (${actor.name})`,
+        description: `HP ตก 0 — ใช้ ${relentless.name} (${relentless.current}/${relentless.max}) เพื่ออยู่ต่อที่ 1 HP และล้าง Unconscious?`,
+        resourceId: relentless.id,
+        incomingDamage: calc.final,
+        damageType,
+        createdAt: Date.now(),
+      });
+    }
+  }
+
+  // Stone's Endurance (Goliath) on taking damage
+  if (calc.final > 0) {
+    const stones = resources.find(
+      (r) => r.id.toLowerCase().includes('stones_endurance') && r.current > 0
+    );
+    if (stones) {
+      reactionPrompts.push({
+        id: `rxn-stn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'stones_endurance',
+        tokenId: tokId,
+        actorId: actor.id,
+        actorName: actor.name,
+        title: `Stone's Endurance (${actor.name})`,
+        description: `โดนความเสียหาย ${calc.final} ${damageType} — ใช้ Reaction ทอย 1d12+CON ลดความเสียหาย? (${stones.current}/${stones.max})`,
+        resourceId: stones.id,
+        incomingDamage: calc.final,
+        damageType,
+        createdAt: Date.now(),
+      });
+    }
+  }
+
+  return { actor: updated, calc, concentrationPrompt, reactionPrompts };
 }
 
 export function applyHealToActor(actor: ActorSheet, amount: number): ActorSheet {
@@ -243,14 +305,81 @@ export function resolveAttackAction(
     mode?: 'normal' | 'adv' | 'dis';
     rng?: (sides: number) => number;
   } = {}
-): { log: CombatLogEntry; autoPrompts: PendingCheckPrompt[] } {
-  const mode = getAttackRollMode(attacker, target, action.attackType, options.mode);
-  const atkBonus = action.attackBonus ?? 0;
+): {
+  log: CombatLogEntry;
+  autoPrompts: PendingCheckPrompt[];
+  reactionPrompts: ReactionPrompt[];
+  consumedResourceIds: string[];
+  resetToggleIds: string[];
+} {
+  let mode: 'normal' | 'adv' | 'dis' | 'ea' = getAttackRollMode(
+    attacker,
+    target,
+    action.attackType,
+    options.mode
+  );
+  let toggleAtkDelta = 0;
+  let toggleDmgDelta = 0;
+  const toggleNotes: string[] = [];
+  const consumedResourceIds: string[] = [];
+  const resetToggleIds: string[] = [];
+
+  const activeToggles = (attacker.combatToggles || []).filter((t) => t.enabled);
+  let elvenAccToggled = false;
+  for (const tog of activeToggles) {
+    if (tog.kind === 'gwm_2014' && action.attackType === 'melee') {
+      toggleAtkDelta += tog.attackDelta ?? -5;
+      toggleDmgDelta += tog.damageDelta ?? 10;
+      toggleNotes.push('GWM -5/+10');
+    } else if (tog.kind === 'sharpshooter_2014' && action.attackType === 'ranged') {
+      toggleAtkDelta += tog.attackDelta ?? -5;
+      toggleDmgDelta += tog.damageDelta ?? 10;
+      toggleNotes.push('Sharpshooter -5/+10');
+    } else if (tog.kind === 'lucky_adv') {
+      const canPay =
+        !tog.usesResourceId ||
+        (attacker.resources || []).some((r) => r.id === tog.usesResourceId && r.current > 0);
+      if (canPay) {
+        if (mode === 'normal' || mode === 'dis') mode = 'adv';
+        toggleNotes.push('Lucky (Adv)');
+        if (tog.usesResourceId) consumedResourceIds.push(tog.usesResourceId);
+      }
+      if (tog.autoResetAfterRoll) resetToggleIds.push(tog.id);
+    } else if (tog.kind === 'elven_accuracy') {
+      elvenAccToggled = true;
+    } else if (tog.kind === 'custom') {
+      if (tog.attackDelta) toggleAtkDelta += tog.attackDelta;
+      if (tog.damageDelta) toggleDmgDelta += tog.damageDelta;
+      if (tog.grantsAdvantage && mode === 'normal') mode = 'adv';
+      if (tog.usesResourceId) consumedResourceIds.push(tog.usesResourceId);
+      if (tog.autoResetAfterRoll) resetToggleIds.push(tog.id);
+      toggleNotes.push(tog.label);
+    }
+  }
+
+  // Upgrade ADV to 3d20kh1 when Elven Accuracy applies (DEX/ranged/spell or toggle)
+  if (
+    mode === 'adv' &&
+    (elvenAccToggled || hasElvenAccuracy(attacker)) &&
+    (action.usesFinesseOrMental || action.attackType === 'ranged' || action.attackType === 'spell')
+  ) {
+    mode = 'ea';
+    toggleNotes.push('Elven Accuracy (3d20)');
+  }
+
+  const pbHeavyBonus =
+    hasPbToHeavyDamage(attacker) && action.isHeavyWeapon ? attacker.proficiencyBonus : 0;
+  if (pbHeavyBonus > 0) {
+    toggleDmgDelta += pbHeavyBonus;
+    toggleNotes.push(`GWM 2024 (+${pbHeavyBonus})`);
+  }
+
+  const atkBonus = (action.attackBonus ?? 0) + toggleAtkDelta;
   const bonusDice = getDiceModifierFormulas(attacker, 'attack_bonus');
   const atkExpr = `1d20${formatSigned(atkBonus)}${bonusDice.map((d) => (d.startsWith('+') ? d : `+${d}`)).join('')}`;
 
   const atkRoll = rollDiceExpression(atkExpr, {
-    label: `${action.name} Attack`,
+    label: `${action.name} Attack${toggleNotes.length ? ` [${toggleNotes.join(', ')}]` : ''}`,
     actorName: attacker.name,
     actorId: attacker.id,
     mode,
@@ -258,25 +387,32 @@ export function resolveAttackAction(
     rng: options.rng,
   });
 
+  const keptD20 = atkRoll.groups[0]?.dice.find((d) => d.kept)?.value ?? atkRoll.total;
+  const critThreshold = getCritThreshold(attacker);
+
   const meleeAutoCrit =
     action.attackType === 'melee' &&
     (hasCondition(target, 'Paralyzed') || hasCondition(target, 'Unconscious'));
 
-  const isCrit = Boolean(atkRoll.isCrit || (atkRoll.total >= target.ac && meleeAutoCrit));
-  const isFumble = Boolean(atkRoll.isFumble);
+  const isCrit = Boolean(atkRoll.isCrit || keptD20 >= critThreshold || (atkRoll.total >= target.ac && meleeAutoCrit));
+  const isFumble = Boolean(atkRoll.isFumble || keptD20 === 1);
   const hit = !isFumble && (isCrit || atkRoll.total >= target.ac);
 
   const dmgType = action.damageType || 'slashing';
   let dmgTotal = 0;
-  let dmgExpr = action.damageDice || '1d4';
+  const dmgExpr = action.damageDice || '1d4';
   if (hit && action.damageDice) {
-    const dmgRoll = rollDiceExpression(action.damageDice, {
+    const finalDmgExpr =
+      toggleDmgDelta !== 0
+        ? `${action.damageDice}${toggleDmgDelta > 0 ? `+${toggleDmgDelta}` : toggleDmgDelta}`
+        : action.damageDice;
+    const dmgRoll = rollDiceExpression(finalDmgExpr, {
       label: `${action.name} Damage`,
       actorName: attacker.name,
       isCrit,
       rng: options.rng,
     });
-    dmgTotal = dmgRoll.total;
+    dmgTotal = Math.max(0, dmgRoll.total);
     if (action.secondaryDamageDice) {
       const sec = rollDiceExpression(action.secondaryDamageDice, { isCrit, rng: options.rng });
       dmgTotal += sec.total;
@@ -288,6 +424,25 @@ export function resolveAttackAction(
     for (const trig of action.autoTriggers) {
       autoPrompts.push(createPendingPromptFromTrigger(trig, targetTokenId, target.name, options.attackerTokenId, options.rng));
     }
+  }
+
+  const reactionPrompts: ReactionPrompt[] = [];
+  if (keptD20 === 1 && hasRerollNat1(attacker)) {
+    reactionPrompts.push({
+      id: `rxn-hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'halfling_lucky',
+      tokenId: options.attackerTokenId || attacker.id,
+      actorId: attacker.id,
+      actorName: attacker.name,
+      title: `Halfling Lucky (${attacker.name})`,
+      description: `ทอย ${action.name} ออก 1! ใช้ Halfling Lucky เพื่อ Reroll d20 ใหม่?`,
+      rollContext: {
+        expr: atkExpr,
+        originalRollTotal: atkRoll.total,
+        label: `${action.name} Attack (Lucky Reroll)`,
+      },
+      createdAt: Date.now(),
+    });
   }
 
   const statusText = isCrit
@@ -306,14 +461,14 @@ export function resolveAttackAction(
       actorTokenId: options.attackerTokenId,
       kind: 'attack',
       title: `${attacker.name} → ${action.name} ใส่ ${target.name}`,
-      body: `${statusText}${hit ? ` • ความเสียหาย ${dmgTotal} ${dmgType}` : ''}${autoPrompts.length ? ` • ⚠️ Trigger: ${autoPrompts.map((p) => p.title).join(', ')}` : ''}`,
+      body: `${statusText}${toggleNotes.length ? ` [${toggleNotes.join(', ')}]` : ''}${hit ? ` • ความเสียหาย ${dmgTotal} ${dmgType}` : ''}${autoPrompts.length ? ` • ⚠️ Trigger: ${autoPrompts.map((p) => p.title).join(', ')}` : ''}`,
       roll: atkRoll,
       attackSummary: {
         targetTokenId,
         targetName: target.name,
         targetAc: target.ac,
         attackTotal: atkRoll.total,
-        attackD20: atkRoll.groups[0]?.dice.find((d) => d.kept)?.value ?? atkRoll.total,
+        attackD20: keptD20,
         isCrit,
         isFumble,
         hit,
@@ -324,6 +479,9 @@ export function resolveAttackAction(
       pendingPromptId: autoPrompts[0]?.id,
     },
     autoPrompts,
+    reactionPrompts,
+    consumedResourceIds,
+    resetToggleIds,
   };
 }
 
@@ -540,9 +698,28 @@ export function rollTargetInPrompt(
         hasCondition(targetActor, 'Petrified'));
 
     let mode: 'normal' | 'adv' | 'dis' = 'normal';
-    if (t.isConcentration && hasConcentrationAdvantage(targetActor)) mode = 'adv';
-    else if (prompt.checkType === 'save' && t.ability === 'dex' && hasCondition(targetActor, 'Restrained')) mode = 'dis';
-    else if (prompt.checkType === 'ability_check' && (hasCondition(targetActor, 'Poisoned') || hasCondition(targetActor, 'Frightened'))) {
+    const condFail = (prompt.conditionOnFail || '').toLowerCase();
+    const dmgType = (prompt.damageType || '').toLowerCase();
+    const isMentalSave = t.ability === 'int' || t.ability === 'wis' || t.ability === 'cha';
+    const isMagicPrompt =
+      prompt.checkType === 'save' &&
+      (/spell|magic|breath|charm|fright/i.test(prompt.sourceName || '') ||
+        /spell|magic|charm|fright/i.test(prompt.title || ''));
+
+    if (t.isConcentration && hasConcentrationAdvantage(targetActor)) {
+      mode = 'adv';
+    } else if (
+      prompt.checkType === 'save' &&
+      (hasAdvantageOn(targetActor, 'save_all') ||
+        ((condFail === 'poisoned' || dmgType === 'poison') && hasAdvantageOn(targetActor, 'save_poison')) ||
+        (condFail === 'charmed' && hasAdvantageOn(targetActor, 'save_charmed')) ||
+        (condFail === 'frightened' && hasAdvantageOn(targetActor, 'save_frightened')) ||
+        (isMentalSave && isMagicPrompt && hasAdvantageOn(targetActor, 'save_magic_mental')))
+    ) {
+      mode = 'adv';
+    } else if (prompt.checkType === 'save' && t.ability === 'dex' && hasCondition(targetActor, 'Restrained')) {
+      mode = 'dis';
+    } else if (prompt.checkType === 'ability_check' && (hasCondition(targetActor, 'Poisoned') || hasCondition(targetActor, 'Frightened'))) {
       mode = 'dis';
     }
 

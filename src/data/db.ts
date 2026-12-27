@@ -19,6 +19,14 @@ export interface MirrorMeta {
   count: number;
 }
 
+import {
+  enrichFeatAutomation,
+  enrichMagicItemAutomation,
+  enrichSpeciesAutomation,
+} from './automationParsers';
+
+const STARTER_SEED_VERSION = 'starter_v1.3.0';
+
 class PlutoniumDB extends Dexie {
   entities!: Table<StoredEntity, string>;
   homebrew!: Table<HomebrewPack, string>;
@@ -26,6 +34,7 @@ class PlutoniumDB extends Dexie {
   journals!: Table<JournalEntry, string>;
   mirrors!: Table<MirrorMeta, string>;
   books!: Table<InstalledBookRecord, string>;
+  meta!: Table<{ key: string; value: string }, string>;
 
   constructor() {
     super('PlutoniumOBRDB');
@@ -43,6 +52,15 @@ class PlutoniumDB extends Dexie {
       journals: 'id, category, sharedWithPlayers, updatedAt',
       mirrors: 'url',
       books: 'id, sourceCode, origin, enabled',
+    });
+    this.version(3).stores({
+      entities: 'id, category, source, edition, name',
+      homebrew: 'id, sourceCode, name',
+      vault: 'id, name, level, ownerPlayerId, updatedAt',
+      journals: 'id, category, sharedWithPlayers, updatedAt',
+      mirrors: 'url',
+      books: 'id, sourceCode, origin, enabled',
+      meta: 'key',
     });
   }
 }
@@ -72,11 +90,10 @@ export async function ensureSeeded(): Promise<void> {
   if (seeded) return;
   try {
     const count = await db.entities.count();
-    if (count === 0) {
+    const versionRow = await db.meta.get('starterSeedVersion');
+    if (count === 0 || versionRow?.value !== STARTER_SEED_VERSION) {
+      // Upsert updated Starter SRD v1.3.0 without touching user-installed Open5e/5e.tools books
       await db.entities.bulkPut(ALL_SRD_ENTITIES.map(toStoredEntity));
-    }
-    const bookCount = await db.books.count();
-    if (bookCount === 0) {
       const starterCounts = computeCountsByCategory(ALL_SRD_ENTITIES);
       await db.books.put({
         id: 'book-starter-srd',
@@ -90,6 +107,7 @@ export async function ensureSeeded(): Promise<void> {
         enabled: true,
         installedAt: Date.now(),
       });
+      await db.meta.put({ key: 'starterSeedVersion', value: STARTER_SEED_VERSION });
     }
     const journalCount = await db.journals.count();
     if (journalCount === 0) {
@@ -110,7 +128,7 @@ export async function ensureSeeded(): Promise<void> {
           sharedWithPlayers: true,
           updatedAt: Date.now(),
           content:
-            '• เปิดแท็บ Book Shelf เพื่อติดตั้ง Full SRD 5.1 (322 มอน / 319 เวท / 237 ไอเท็ม) + Open5e อีก 16 เล่มได้ใน 1 คลิก\n• ลากไฟล์ .zip หรือโฟลเดอร์ /data ของ 5e.tools เข้ามาใช้ได้ทันที (ไม่ติด CORS)\n• ใช้คำสั่ง Avrae ในช่องเต๋าได้ เช่น !r 4d6kh3, !c perception adv -b 1d4, !s dex -dc 15\n• GM สามารถกด Pause เกมเพื่อหยุดผู้เล่นทั้งหมดชั่วคราวได้เหมือน Foundry VTT',
+            '• เปิดแท็บ Book Shelf เพื่อติดตั้ง Full SRD 5.1 (322 มอน / 319 เวท / 292 ไอเท็ม) + Open5e อีก 16 เล่มได้ใน 1 คลิก\n• กดปุ่ม "Re-Parse หนังสือที่ติดตั้งแล้ว" เพื่ออัปเกรด Automation ให้ Species/Feats/Magic Items เก่าโดยไม่ต้องโหลดใหม่\n• ใช้คำสั่ง Avrae ในช่องเต๋าได้ เช่น !r 4d6kh3, !c perception adv -b 1d4, !s dex -dc 15\n• GM สามารถกด Pause เกมเพื่อหยุดผู้เล่นทั้งหมดชั่วคราวได้เหมือน Foundry VTT',
         },
       ]);
     }
@@ -118,6 +136,35 @@ export async function ensureSeeded(): Promise<void> {
   } catch {
     seeded = true;
   }
+}
+
+export async function reparseInstalledBooks(): Promise<{ scanned: number; upgraded: number }> {
+  await ensureSeeded();
+  const targets = await db.entities
+    .filter((e) => e.category === 'race' || e.category === 'feat' || e.category === 'item')
+    .toArray();
+
+  const updated: StoredEntity[] = [];
+  for (const row of targets) {
+    const before = JSON.stringify(row);
+    let next: AnyEntity5e = row;
+    if (row.category === 'race') {
+      next = enrichSpeciesAutomation(row);
+    } else if (row.category === 'feat') {
+      next = enrichFeatAutomation(row);
+    } else if (row.category === 'item') {
+      next = enrichMagicItemAutomation(row);
+    }
+    const stored = toStoredEntity(next);
+    if (JSON.stringify(stored) !== before) {
+      updated.push(stored);
+    }
+  }
+
+  if (updated.length > 0) {
+    await db.entities.bulkPut(updated);
+  }
+  return { scanned: targets.length, upgraded: updated.length };
 }
 
 export async function listInstalledBooks(): Promise<InstalledBookRecord[]> {

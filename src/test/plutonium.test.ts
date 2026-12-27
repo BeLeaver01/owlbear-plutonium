@@ -717,4 +717,329 @@ describe('v1.2.0 Book Shelf, Deep 5e.tools Parser, Open5e & Multi-Book Loader', 
   });
 });
 
+import {
+  enrichFeatAutomation,
+  enrichMagicItemAutomation,
+  enrichSpeciesAutomation,
+} from '../data/automationParsers';
+import { reparseInstalledBooks, toStoredEntity } from '../data/db';
+import {
+  getInitiativeModifier,
+  hasAdvantageOn,
+  resetActorResources,
+  tickActiveEffectsRound,
+} from '../rules/actorMath';
+import { COMPACT_METADATA_TARGET_BYTES } from '../obr/metadata';
+
+describe('v1.3.0 Unified Automation Core, Species, Feats & Magic Items', () => {
+  it('applies dual 2014 vs 2024 Dragonborn, Dwarf, Elf, Gnome, Halfling, Orc, Goliath & Aasimar automation', () => {
+    const fighter = SRD_CLASSES.find((c) => c.className === 'Fighter')!;
+    const bg = SRD_BACKGROUNDS[0];
+    const baseAbilities = { str: 14, dex: 14, con: 14, int: 10, wis: 10, cha: 10 };
+
+    // Dragonborn 2024 (PB/LR, 2d10 at Lv5) vs 2014 (1/SR, 2d6 at Lv5)
+    const db24 = buildCharacterFromWizard({
+      name: 'Pyra24', level: 5, classDef: fighter, raceDef: SRD_RACES.find((r) => r.id === 'race-dragonborn-2024')!,
+      speciesAncestry: 'red', bgDef: bg, abilities: baseAbilities, selectedSpellDefs: [], selectedFeatDefs: [], selectedItemDefs: [],
+      startingGoldGp: 50, edition: '2024',
+    });
+    expect(db24.resist).toContain('fire');
+    expect(db24.resources?.find((r) => r.id === 'res-breath_weapon')?.max).toBe(3);
+    expect(db24.resources?.find((r) => r.id === 'res-breath_weapon')?.reset).toBe('long_rest');
+    expect(db24.actions.find((a) => a.id === 'sp-breath-weapon')?.damageDice).toBe('2d10');
+
+    const db14 = buildCharacterFromWizard({
+      name: 'Pyra14', level: 5, classDef: fighter, raceDef: SRD_RACES.find((r) => r.id === 'race-dragonborn-2014')!,
+      speciesAncestry: 'red', bgDef: bg, abilities: baseAbilities, selectedSpellDefs: [], selectedFeatDefs: [], selectedItemDefs: [],
+      startingGoldGp: 50, edition: '2014',
+    });
+    expect(db14.resources?.find((r) => r.id === 'res-breath_weapon')?.max).toBe(1);
+    expect(db14.resources?.find((r) => r.id === 'res-breath_weapon')?.reset).toBe('short_rest');
+    expect(db14.actions.find((a) => a.id === 'sp-breath-weapon')?.damageDice).toBe('2d6');
+
+    // Dwarf (+1 HP/Lv + Poison Resist + save_poison Adv)
+    const dwarf = buildCharacterFromWizard({
+      name: 'Bruenor', level: 5, classDef: fighter, raceDef: SRD_RACES.find((r) => r.id === 'race-dwarf-2024')!,
+      bgDef: bg, abilities: baseAbilities, selectedSpellDefs: [], selectedFeatDefs: [], selectedItemDefs: [],
+      startingGoldGp: 50, edition: '2024',
+    });
+    const human = buildCharacterFromWizard({
+      name: 'John', level: 5, classDef: fighter, raceDef: SRD_RACES.find((r) => r.id === 'race-human-2024')!,
+      bgDef: bg, abilities: baseAbilities, selectedSpellDefs: [], selectedFeatDefs: [], selectedItemDefs: [],
+      startingGoldGp: 50, edition: '2024',
+    });
+    expect(dwarf.maxHp - human.maxHp).toBe(5);
+    expect(dwarf.resist).toContain('poison');
+    expect(hasAdvantageOn(dwarf, 'save_poison')).toBe(true);
+
+    // Elf Fey Ancestry & Gnome Cunning
+    const elf = buildCharacterFromWizard({
+      name: 'Aria', level: 5, classDef: fighter, raceDef: SRD_RACES.find((r) => r.id === 'race-elf-2024')!,
+      speciesAncestry: 'high-elf', bgDef: bg, abilities: baseAbilities, selectedSpellDefs: [], selectedFeatDefs: [], selectedItemDefs: [],
+      startingGoldGp: 50, edition: '2024',
+    });
+    expect(hasAdvantageOn(elf, 'save_charmed')).toBe(true);
+    expect(elf.spells.some((s) => s.name === 'Misty Step')).toBe(true);
+
+    const gnome = buildCharacterFromWizard({
+      name: 'Fizz', level: 5, classDef: fighter, raceDef: SRD_RACES.find((r) => r.id === 'race-gnome-2024')!,
+      bgDef: bg, abilities: baseAbilities, selectedSpellDefs: [], selectedFeatDefs: [], selectedItemDefs: [],
+      startingGoldGp: 50, edition: '2024',
+    });
+    expect(hasAdvantageOn(gnome, 'save_magic_mental')).toBe(true);
+
+    // Orc Relentless Endurance ReactionPrompt on lethal damage
+    const orc = buildCharacterFromWizard({
+      name: 'Korak', level: 5, classDef: fighter, raceDef: SRD_RACES.find((r) => r.id === 'race-orc-2024')!,
+      bgDef: bg, abilities: baseAbilities, selectedSpellDefs: [], selectedFeatDefs: [], selectedItemDefs: [],
+      startingGoldGp: 50, edition: '2024',
+    });
+    const lethalRes = applyDamageToActor(orc, 999, 'slashing', { tokenId: 'tok-korak' });
+    expect(lethalRes.calc.droppedToZero).toBe(true);
+    expect(lethalRes.reactionPrompts.some((r) => r.kind === 'relentless_endurance')).toBe(true);
+
+    // Goliath Stone's Endurance ReactionPrompt on damage
+    const goliath = buildCharacterFromWizard({
+      name: 'Thrain', level: 5, classDef: fighter, raceDef: SRD_RACES.find((r) => r.id === 'race-goliath-2024')!,
+      speciesAncestry: 'stone', bgDef: bg, abilities: baseAbilities, selectedSpellDefs: [], selectedFeatDefs: [], selectedItemDefs: [],
+      startingGoldGp: 50, edition: '2024',
+    });
+    const hitRes = applyDamageToActor(goliath, 12, 'bludgeoning', { tokenId: 'tok-thrain' });
+    expect(hitRes.reactionPrompts.some((r) => r.kind === 'stones_endurance')).toBe(true);
+
+    // Aasimar Necrotic/Radiant resist + Healing Hands PBd4
+    const aasimar = buildCharacterFromWizard({
+      name: 'Sol', level: 5, classDef: fighter, raceDef: SRD_RACES.find((r) => r.id === 'race-aasimar-2024')!,
+      bgDef: bg, abilities: baseAbilities, selectedSpellDefs: [], selectedFeatDefs: [], selectedItemDefs: [],
+      startingGoldGp: 50, edition: '2024',
+    });
+    expect(aasimar.resist).toEqual(expect.arrayContaining(['necrotic', 'radiant']));
+    expect(aasimar.actions.find((a) => a.id === 'sp-healing-hands')?.healDice).toBe('3d4');
+  });
+
+  it('supports Pre-Roll Toggles (GWM 2014 vs 2024, Alert 2014 vs 2024, Lucky Adv, Elven Accuracy 3d20, Halfling Lucky nat 1)', () => {
+    const fighter = SRD_CLASSES.find((c) => c.className === 'Fighter')!;
+    const bg = SRD_BACKGROUNDS[0];
+    const target = monsterToActorSheet(SRD_MONSTERS.find((m) => m.name === 'Goblin Boss')!);
+    target.ac = 10;
+
+    // Alert 2024 (+PB) vs Alert 2014 (+5)
+    const alert24Pc = buildCharacterFromWizard({
+      name: 'A24', level: 5, classDef: fighter, raceDef: SRD_RACES[0], bgDef: bg,
+      abilities: { str: 10, dex: 14, con: 12, int: 10, wis: 10, cha: 10 },
+      selectedSpellDefs: [], selectedFeatDefs: [SRD_FEATS.find((f) => f.id === 'feat-alert-2024')!],
+      selectedItemDefs: [], startingGoldGp: 10, edition: '2024',
+    });
+    expect(getInitiativeModifier(alert24Pc)).toBe(2 + 3); // DEX +2, PB +3
+
+    const alert14Pc = buildCharacterFromWizard({
+      name: 'A14', level: 5, classDef: fighter, raceDef: SRD_RACES[0], bgDef: bg,
+      abilities: { str: 10, dex: 14, con: 12, int: 10, wis: 10, cha: 10 },
+      selectedSpellDefs: [], selectedFeatDefs: [SRD_FEATS.find((f) => f.id === 'feat-alert-2014')!],
+      selectedItemDefs: [], startingGoldGp: 10, edition: '2014',
+    });
+    expect(getInitiativeModifier(alert14Pc)).toBe(2 + 5); // DEX +2, +5
+
+    // GWM 2014 (-5/+10 toggle)
+    const gwm14Pc = buildCharacterFromWizard({
+      name: 'G14', level: 5, classDef: fighter, raceDef: SRD_RACES[0], bgDef: bg,
+      abilities: { str: 16, dex: 10, con: 14, int: 10, wis: 10, cha: 10 },
+      selectedSpellDefs: [], selectedFeatDefs: [SRD_FEATS.find((f) => f.id === 'feat-gwm-2014')!],
+      selectedItemDefs: [], startingGoldGp: 10, edition: '2014',
+    });
+    gwm14Pc.combatToggles = (gwm14Pc.combatToggles || []).map((t) => ({ ...t, enabled: true }));
+    const gwmRes = resolveAttackAction(
+      gwm14Pc,
+      target,
+      'tok-t',
+      { id: 'gs', name: 'Greatsword', category: 'action', attackType: 'melee', attackBonus: 6, damageDice: '2d6+3', damageType: 'slashing', isHeavyWeapon: true, description: '' },
+      { rng: makeDeterministicRng([15, 3, 4]) }
+    );
+    expect(gwmRes.log.attackSummary?.attackTotal).toBe(15 + 6 - 5);
+    expect(gwmRes.log.attackSummary?.damageTotal).toBe(3 + 4 + 3 + 10);
+
+    // GWM 2024 (+PB on Heavy weapon)
+    const gwm24Pc = buildCharacterFromWizard({
+      name: 'G24', level: 5, classDef: fighter, raceDef: SRD_RACES[0], bgDef: bg,
+      abilities: { str: 16, dex: 10, con: 14, int: 10, wis: 10, cha: 10 },
+      selectedSpellDefs: [], selectedFeatDefs: [SRD_FEATS.find((f) => f.id === 'feat-great-weapon-master')!],
+      selectedItemDefs: [], startingGoldGp: 10, edition: '2024',
+    });
+    const gwm24Res = resolveAttackAction(
+      gwm24Pc,
+      target,
+      'tok-t',
+      { id: 'gs', name: 'Greatsword', category: 'action', attackType: 'melee', attackBonus: 6, damageDice: '2d6+3', damageType: 'slashing', isHeavyWeapon: true, description: '' },
+      { rng: makeDeterministicRng([15, 3, 4]) }
+    );
+    expect(gwm24Res.log.attackSummary?.damageTotal).toBe(3 + 4 + 3 + 3); // +3 PB
+
+    // Lucky (2024) Adv toggle consumes resource & resets toggle; Elven Accuracy upgrades to 3d20
+    const elfLucky = buildCharacterFromWizard({
+      name: 'EL', level: 5, classDef: fighter, raceDef: SRD_RACES.find((r) => r.id === 'race-elf-2024')!,
+      bgDef: bg, abilities: { str: 10, dex: 16, con: 14, int: 10, wis: 10, cha: 10 },
+      selectedSpellDefs: [],
+      selectedFeatDefs: [
+        SRD_FEATS.find((f) => f.id === 'feat-lucky-2024')!,
+        SRD_FEATS.find((f) => f.id === 'feat-elven-accuracy')!,
+      ],
+      selectedItemDefs: [], startingGoldGp: 10, edition: '2024',
+    });
+    elfLucky.combatToggles = (elfLucky.combatToggles || []).map((t) => ({ ...t, enabled: true }));
+    const eaRes = resolveAttackAction(
+      elfLucky,
+      target,
+      'tok-t',
+      { id: 'bow', name: 'Shortbow', category: 'action', attackType: 'ranged', attackBonus: 6, damageDice: '1d6+3', damageType: 'piercing', usesFinesseOrMental: true, description: '' },
+      { rng: makeDeterministicRng([4, 17, 9, 5]) }
+    );
+    expect(eaRes.log.roll?.groups[0].dice.length).toBe(3); // 3d20kh1!
+    expect(eaRes.consumedResourceIds).toContain('res-lucky');
+    expect(eaRes.resetToggleIds).toContain('tog-lucky-adv');
+
+    // Halfling Lucky emits ReactionPrompt on natural 1
+    const halfling = buildCharacterFromWizard({
+      name: 'Pip', level: 5, classDef: fighter, raceDef: SRD_RACES.find((r) => r.id === 'race-halfling-2024')!,
+      bgDef: bg, abilities: { str: 10, dex: 16, con: 14, int: 10, wis: 10, cha: 10 },
+      selectedSpellDefs: [], selectedFeatDefs: [], selectedItemDefs: [], startingGoldGp: 10, edition: '2024',
+    });
+    const nat1Res = resolveAttackAction(
+      halfling,
+      target,
+      'tok-t',
+      { id: 'dag', name: 'Dagger', category: 'action', attackType: 'melee', attackBonus: 6, damageDice: '1d4+3', damageType: 'piercing', description: '' },
+      { rng: makeDeterministicRng([1]) }
+    );
+    expect(nat1Res.reactionPrompts.some((r) => r.kind === 'halfling_lucky')).toBe(true);
+  });
+
+  it('auto-parses Open5e Magic Items, Feats, and Species and upgrades existing IndexedDB rows via reparseInstalledBooks()', async () => {
+    const cloak = enrichMagicItemAutomation({
+      id: 'it-cloak-raw', name: 'Cloak of Protection', category: 'item', source: 'WOTC-SRD', edition: '2014',
+      itemType: 'magic_item', rarity: 'uncommon', costGp: 350, weightLb: 1, reqAttune: true,
+      description: 'You gain a +1 bonus to AC and saving throws while you wear this cloak.',
+    });
+    expect(cloak.modifiers).toEqual(expect.arrayContaining([{ target: 'ac', value: 1 }, { target: 'save_bonus', value: 1 }]));
+
+    const belt = enrichMagicItemAutomation({
+      id: 'it-belt-raw', name: 'Belt of Hill Giant Strength', category: 'item', source: 'WOTC-SRD', edition: '2014',
+      itemType: 'magic_item', rarity: 'rare', costGp: 2000, weightLb: 1,
+      description: 'While wearing this belt, your Strength score changes to 21.',
+    });
+    expect(belt.modifiers?.some((m) => m.target === 'str_set' && m.value === 21)).toBe(true);
+
+    const wand = enrichMagicItemAutomation({
+      id: 'it-wand-raw', name: 'Wand of Fireballs', category: 'item', source: 'WOTC-SRD', edition: '2014',
+      itemType: 'wand', rarity: 'rare', costGp: 2000, weightLb: 1, reqAttune: true,
+      description: 'This wand has 7 charges. You can expend 1 or more charges to cast the fireball spell from it. The wand regains 1d6 + 1 expended charges daily at dawn.',
+    });
+    expect(wand.charges).toMatchObject({ max: 7, recharge: '1d6+1 dawn', linkedSpell: 'Fireball' });
+
+    const potion = enrichMagicItemAutomation({
+      id: 'it-pot-raw', name: 'Potion of Greater Healing', category: 'item', source: 'WOTC-SRD', edition: '2014',
+      itemType: 'potion', rarity: 'uncommon', costGp: 150, weightLb: 0.5,
+      description: 'You regain 4d4 + 4 hit points when you drink this potion.',
+    });
+    expect(potion.consumableEffect?.healDice).toBe('4d4+4');
+
+    const rawSpecies = enrichSpeciesAutomation({
+      id: 'rc-raw-dw', name: 'Deep Dwarf', category: 'race', source: 'O5E-TEST', edition: '2014',
+      size: 'M', speed: 25, traits: [], languages: ['Common'],
+      description: 'Dwarven Resilience: You have advantage on saving throws against poison, and resistance to poison damage. Darkvision 60 feet.',
+    });
+    expect(rawSpecies.resist).toContain('poison');
+    expect(rawSpecies.darkvision).toBe(60);
+
+    const rawFeat = enrichFeatAutomation({
+      id: 'ft-raw-gwm', name: 'Great Weapon Master', category: 'feat', source: 'O5E-TEST', edition: '2014',
+      featCategory: 'General', prerequisite: { text: 'Strength 13 or higher' }, description: 'Take -5/+10 on heavy melee attacks.',
+    });
+    expect(rawFeat.prerequisite?.abilities?.str).toBe(13);
+    expect(rawFeat.toggles?.some((t) => t.kind === 'gwm_2014')).toBe(true);
+
+    // Put raw un-enriched item into IndexedDB and verify reparseInstalledBooks() upgrades it
+    await db.entities.put(
+      toStoredEntity({
+        id: 'it-reparse-test', name: 'Ring of Protection', category: 'item', source: 'O5E-REPARSE', edition: '2014',
+        itemType: 'ring', rarity: 'rare', costGp: 2000, weightLb: 0,
+        description: 'You gain a +1 bonus to AC and saving throws while wearing this ring.',
+      })
+    );
+    const rep = await reparseInstalledBooks();
+    expect(rep.upgraded).toBeGreaterThanOrEqual(1);
+    const upgraded = await db.entities.get('it-reparse-test');
+    expect(upgraded && upgraded.category === 'item' && upgraded.modifiers?.some((m) => m.target === 'ac' && m.value === 1)).toBe(true);
+  });
+
+  it('resets SR/LR resources & dawn charges and ticks round-based ActiveEffect durations', () => {
+    const actor = {
+      ...makeFighterLv1(),
+      proficiencyBonus: 3,
+      resources: [
+        { id: 'r1', name: 'SR Res', source: 'test', current: 0, max: 1, reset: 'short_rest' as const },
+        { id: 'r2', name: 'LR Res', source: 'test', current: 0, max: 2, scaleWithPb: true, reset: 'long_rest' as const },
+      ],
+      inventory: [
+        { instanceId: 'w1', itemId: 'wand', name: 'Wand', itemType: 'wand' as const, rarity: 'rare' as const, quantity: 1, weightLb: 1, costGp: 100, equipped: true, attuned: true, chargesCurrent: 1, chargesMax: 7, recharge: '1d6+1 dawn' },
+      ],
+      activeEffects: [
+        { id: 'e1', name: 'Shield', source: 'spell', durationRounds: 1, enabled: true, modifiers: [{ target: 'ac' as const, value: 5 }] },
+        { id: 'e2', name: 'Bless', source: 'spell', durationRounds: 3, enabled: true, modifiers: [{ target: 'attack_bonus' as const, value: '+1d4' }] },
+      ],
+    };
+
+    const ticked = tickActiveEffectsRound(actor);
+    expect(ticked.activeEffects.map((e) => e.name)).toEqual(['Bless']);
+    expect(ticked.activeEffects[0].durationRounds).toBe(2);
+
+    const afterSr = resetActorResources(actor, 'short_rest');
+    expect(afterSr.resources?.find((r) => r.id === 'r1')?.current).toBe(1);
+    expect(afterSr.resources?.find((r) => r.id === 'r2')?.current).toBe(0);
+
+    const afterLr = resetActorResources(afterSr, 'long_rest');
+    expect(afterLr.resources?.find((r) => r.id === 'r2')?.current).toBe(3); // scaled with PB=3!
+    expect(afterLr.inventory[0].chargesCurrent).toBe(7); // dawn recharged!
+  });
+
+  it('keeps heavily loaded v1.3.0 PC ActorSheet strictly under 10 KB via compact encoding while preserving all mechanics', () => {
+    // High-entropy deterministic LCG text so LZ-String genuinely exceeds 10 KB (~17 KB) before compact trimming
+    const mkNoise = (seed: number, len = 1800) => {
+      let x = (seed * 2654435761) >>> 0;
+      let s = '';
+      for (let i = 0; i < len; i++) {
+        x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+        s += String.fromCharCode(65 + (x % 26));
+      }
+      return s;
+    };
+    const loaded = {
+      ...makeWizardLv5(),
+      notes: mkNoise(1, 2000),
+      actions: Array.from({ length: 12 }, (_, i) => ({
+        id: `a-${i}`,
+        name: `Action ${i}`,
+        category: 'action' as const,
+        attackBonus: 7,
+        damageDice: '2d6+4',
+        damageType: 'fire' as const,
+        description: mkNoise(i + 10, 1800),
+      })),
+      resources: [
+        { id: 'res-breath_weapon', name: 'Breath Weapon', source: 'Species', current: 3, max: 3, reset: 'long_rest' as const, scaleWithPb: true },
+      ],
+      combatToggles: [
+        { id: 'tog-gwm-2014', label: 'GWM (-5/+10)', source: 'Feat', kind: 'gwm_2014' as const, attackDelta: -5, damageDelta: 10, enabled: true },
+      ],
+    };
+    const encoded = encodeActorMetadata(loaded);
+    expect(encoded.trimmed).toBe(true);
+    expect(encoded.byteSize).toBeLessThan(COMPACT_METADATA_TARGET_BYTES);
+    const decoded = decodeActorMetadata(encoded.payload)!;
+    expect(decoded.resources?.[0].current).toBe(3);
+    expect(decoded.combatToggles?.[0].enabled).toBe(true);
+    expect(decoded.actions[0].attackBonus).toBe(7);
+  });
+});
+
+
 

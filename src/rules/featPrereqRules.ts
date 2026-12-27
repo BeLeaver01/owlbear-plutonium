@@ -147,6 +147,25 @@ export function applyFeatToActor(
     nextSaveProfs.push('con');
   }
 
+  const nextResources = [...(actor.resources || [])];
+  if (feat.resources && feat.resources.length > 0) {
+    for (const r of feat.resources) {
+      if (!nextResources.some((x) => x.id === r.id)) {
+        const max = r.scaleWithPb ? Math.max(1, actor.proficiencyBonus) : r.max;
+        nextResources.push({ ...r, max, current: max });
+      }
+    }
+  }
+
+  const nextToggles = [...(actor.combatToggles || [])];
+  if (feat.toggles && feat.toggles.length > 0) {
+    for (const t of feat.toggles) {
+      if (!nextToggles.some((x) => x.id === t.id)) {
+        nextToggles.push({ ...t, enabled: false });
+      }
+    }
+  }
+
   return {
     ...actor,
     abilities: nextAbilities,
@@ -155,6 +174,8 @@ export function applyFeatToActor(
     feats: [...actor.feats, newEntry],
     spells: nextSpells,
     saveProficiencies: nextSaveProfs,
+    resources: nextResources,
+    combatToggles: nextToggles,
     updatedAt: Date.now(),
   };
 }
