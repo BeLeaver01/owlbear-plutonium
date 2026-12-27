@@ -1321,6 +1321,374 @@ describe('v1.4.0 Official 5e.tools Source Registry & Master Automation Engine', 
   });
 });
 
+describe('v1.5.0 Full Tabletop Automation Parity', () => {
+  it('executes all 8 2024 Weapon Masteries (Vex, Topple, Sap, Push, Slow, Graze, Cleave, Nick)', async () => {
+    const { pushTokenPositionAway } = await import('../rules/spatialEngine');
+    const attacker = { ...makeFighterLv1(), proficiencyBonus: 3 };
+    const target = { ...monsterToActorSheet(SRD_MONSTERS[0]), ac: 12 };
+    const baseAction = {
+      id: 'wpn-test',
+      name: 'Test Weapon',
+      category: 'action' as const,
+      attackBonus: 7,
+      attackType: 'melee' as const,
+      damageDice: '1d8+4',
+      damageType: 'slashing' as const,
+      mastered: true,
+      abilityModForGraze: 4,
+      description: '',
+    };
+
+    const vex = resolveAttackAction(attacker, target, 'tok-t', { ...baseAction, mastery: 'vex' }, { rng: makeDeterministicRng([15, 5]) });
+    expect(vex.masteryEffects?.vexOnAttacker).toBe(true);
+
+    const topple = resolveAttackAction(attacker, target, 'tok-t', { ...baseAction, mastery: 'topple' }, { rng: makeDeterministicRng([15, 5]) });
+    expect(topple.autoPrompts.some((p) => p.title.includes('Topple') && p.conditionOnFail === 'Prone')).toBe(true);
+
+    const sap = resolveAttackAction(attacker, target, 'tok-t', { ...baseAction, mastery: 'sap' }, { rng: makeDeterministicRng([15, 5]) });
+    expect(sap.masteryEffects?.sapOnTarget).toBe(true);
+
+    const push = resolveAttackAction(attacker, target, 'tok-t', { ...baseAction, mastery: 'push' }, { rng: makeDeterministicRng([15, 5]) });
+    expect(push.masteryEffects?.pushTargetFt).toBe(10);
+    const pushedPos = pushTokenPositionAway({ x: 100, y: 100 }, { x: 148, y: 100 }, 10, 48);
+    expect(pushedPos.x).toBe(244);
+
+    const slow = resolveAttackAction(attacker, target, 'tok-t', { ...baseAction, mastery: 'slow' }, { rng: makeDeterministicRng([15, 5]) });
+    expect(slow.masteryEffects?.slowOnTarget).toBe(true);
+
+    const cleave = resolveAttackAction(attacker, target, 'tok-t', { ...baseAction, mastery: 'cleave' }, { rng: makeDeterministicRng([15, 5]) });
+    expect(cleave.masteryEffects?.cleaveNotice).toBe(true);
+
+    const nick = resolveAttackAction(attacker, target, 'tok-t', { ...baseAction, mastery: 'nick' }, { rng: makeDeterministicRng([15, 5]) });
+    expect(nick.masteryEffects?.nickNotice).toBe(true);
+
+    const graze = resolveAttackAction(attacker, target, 'tok-t', { ...baseAction, mastery: 'graze' }, { rng: makeDeterministicRng([2]) });
+    expect(graze.log.attackSummary?.hit).toBe(false);
+    expect(graze.log.attackSummary?.grazeApplied).toBe(true);
+    expect(graze.log.attackSummary?.damageTotal).toBe(4);
+  });
+
+  it('adds Target-Type Auto-Bonus for Divine Smite vs Undead/Fiend and Dragon Slayer vs Dragon', async () => {
+    const { enrichMagicItemAutomation } = await import('../data/automationParsers');
+    const undead = { ...monsterToActorSheet(SRD_MONSTERS[0]), type: 'Undead', ac: 10 };
+    const dragon = { ...monsterToActorSheet(SRD_MONSTERS[0]), type: 'Dragon', ac: 10 };
+    const humanoid = { ...monsterToActorSheet(SRD_MONSTERS[0]), type: 'Humanoid', ac: 10 };
+
+    const dragonSlayer = enrichMagicItemAutomation({
+      id: 'it-ds',
+      name: 'Dragon Slayer Longsword',
+      category: 'item',
+      source: 'DMG',
+      edition: '2014',
+      itemType: 'weapon',
+      rarity: 'rare',
+      costGp: 5000,
+      weightLb: 3,
+      description: 'When you hit a dragon with this weapon, the dragon takes an extra 3d6 slashing damage.',
+      weapon: { kind: 'martial', range: 'melee', damageDice: '1d8', damageType: 'slashing', properties: [], magicBonus: 1 },
+    });
+    expect(dragonSlayer.weapon?.conditionalTargetBonus?.extraDice).toBe('3d6');
+
+    const paladin = {
+      ...makeFighterLv1(),
+      combatToggles: [
+        {
+          id: 'tog-smite',
+          label: 'Divine Smite (+2d8)',
+          source: 'Paladin',
+          kind: 'divine_smite' as const,
+          damageDice: '2d8',
+          damageType: 'radiant' as const,
+          conditionalTargetBonus: {
+            creatureTypes: ['undead', 'fiend'],
+            extraDice: '1d8',
+            damageType: 'radiant' as const,
+            label: 'vs Undead/Fiend (+1d8 radiant)',
+          },
+          enabled: true,
+        },
+      ],
+    };
+
+    const vsUndead = resolveAttackAction(
+      paladin,
+      undead,
+      'tok-u',
+      { id: 'act-sw', name: 'Longsword', category: 'action', attackBonus: 7, attackType: 'melee', damageDice: '1d8+4', damageType: 'slashing', description: '' },
+      { rng: makeDeterministicRng([15, 1, 1, 1, 1]) }
+    );
+    expect(vsUndead.log.body).toContain('vs Undead/Fiend');
+    expect(vsUndead.log.attackSummary?.damageTotal).toBe(8);
+
+    const vsHuman = resolveAttackAction(
+      paladin,
+      humanoid,
+      'tok-h',
+      { id: 'act-sw', name: 'Longsword', category: 'action', attackBonus: 7, attackType: 'melee', damageDice: '1d8+4', damageType: 'slashing', description: '' },
+      { rng: makeDeterministicRng([15, 1, 1, 1]) }
+    );
+    expect(vsHuman.log.body).not.toContain('vs Undead/Fiend');
+    expect(vsHuman.log.attackSummary?.damageTotal).toBe(7);
+
+    const dsVsDragon = resolveAttackAction(
+      makeFighterLv1(),
+      dragon,
+      'tok-d',
+      {
+        id: 'act-ds',
+        name: 'Dragon Slayer',
+        category: 'action',
+        attackBonus: 7,
+        attackType: 'melee',
+        damageDice: '1d8+4',
+        damageType: 'slashing',
+        conditionalTargetBonus: dragonSlayer.weapon?.conditionalTargetBonus,
+        description: '',
+      },
+      { rng: makeDeterministicRng([15, 1, 1, 1, 1]) }
+    );
+    expect(dsVsDragon.log.attackSummary?.damageTotal).toBe(8);
+  });
+
+  it('supports Retroactive Reactions (Shield, Absorb Elements, Counterspell, Uncanny Dodge, Deflect Attacks, Legendary Resistance)', async () => {
+    const { useAppStore } = await import('../store/useAppStore');
+    const st = useAppStore.getState();
+    st.switchScene('scene-v13-arena');
+    const arena = useAppStore.getState();
+
+    const lyraTok = arena.tokens.find((t) => t.id === 'tok-lyra-arena')!;
+    const lichTok = arena.tokens.find((t) => t.id === 'tok-dread-lich')!;
+    const lyraActor = arena.actors[lyraTok.metadata.actorId as string];
+    const lichActor = arena.actors[lichTok.metadata.actorId as string];
+
+    const atkRes = resolveAttackAction(
+      lichActor,
+      lyraActor,
+      lyraTok.id,
+      { id: 'atk-sh', name: 'Touch', category: 'action', attackBonus: 0, attackType: 'melee', damageDice: '1d6', damageType: 'cold', description: '' },
+      { rng: makeDeterministicRng([lyraActor.ac + 1, 4]) }
+    );
+    const shieldRxn = atkRes.reactionPrompts.find((r) => r.kind === 'shield_spell');
+    expect(shieldRxn).toBeDefined();
+    useAppStore.setState((s) => ({
+      logs: [atkRes.log, ...s.logs],
+      pendingReactions: [shieldRxn!, ...s.pendingReactions],
+    }));
+    const prevAc = useAppStore.getState().actors[lyraActor.id].ac;
+    useAppStore.getState().resolveReactionPrompt(shieldRxn!.id, true);
+    expect(useAppStore.getState().actors[lyraActor.id].ac).toBe(prevAc + 5);
+    const updatedLog = useAppStore.getState().logs.find((l) => l.id === atkRes.log.id);
+    expect(updatedLog?.attackSummary?.blockedByShield).toBe(true);
+    expect(updatedLog?.attackSummary?.hit).toBe(false);
+
+    const dmgRes = applyDamageToActor(lyraActor, 10, 'fire', { tokenId: lyraTok.id, isAttackDamage: true });
+    expect(dmgRes.reactionPrompts.some((r) => r.kind === 'absorb_elements')).toBe(true);
+
+    const pipTok = useAppStore.getState().tokens.find((t) => t.id === 'tok-pip')!;
+    const pipActor = useAppStore.getState().actors[pipTok.metadata.actorId as string];
+    const udRes = applyDamageToActor(pipActor, 12, 'slashing', { tokenId: pipTok.id, isAttackDamage: true });
+    expect(udRes.reactionPrompts.some((r) => r.kind === 'uncanny_dodge')).toBe(true);
+
+    const monk = { ...makeFighterLv1(), classes: [{ className: 'Monk' as const, level: 4, hitDie: 8 }] };
+    const daRes = applyDamageToActor(monk, 10, 'bludgeoning', { tokenId: 'tok-monk', isAttackDamage: true });
+    expect(daRes.reactionPrompts.some((r) => r.kind === 'deflect_attacks')).toBe(true);
+
+    const testPromptId = 'prompt-lr-test';
+    useAppStore.setState((s) => ({
+      pendingPrompts: [
+        {
+          id: testPromptId,
+          title: 'Fireball (DC 20 DEX Save)',
+          sourceName: 'Fireball',
+          checkType: 'save',
+          dc: 20,
+          ability: 'dex',
+          rolledDamage: 20,
+          halfOnSuccess: true,
+          conditionOnFail: 'Prone',
+          targets: [
+            {
+              tokenId: lichTok.id,
+              tokenName: 'Dread Lich',
+              ability: 'dex',
+              dc: 20,
+              rolled: true,
+              passed: false,
+              total: 8,
+              damageToApply: 20,
+              conditionToApply: 'Prone',
+            },
+          ],
+          createdAt: Date.now(),
+        },
+        ...s.pendingPrompts,
+      ],
+      pendingReactions: [
+        {
+          id: 'rxn-lr-test',
+          kind: 'legendary_resistance',
+          tokenId: lichTok.id,
+          actorId: lichActor.id,
+          actorName: 'Dread Lich',
+          title: 'LR',
+          description: '',
+          resourceId: 'res-legendary_resistance',
+          promptId: testPromptId,
+          promptTargetTokenId: lichTok.id,
+          createdAt: Date.now(),
+        },
+        ...s.pendingReactions,
+      ],
+    }));
+    useAppStore.getState().resolveReactionPrompt('rxn-lr-test', true);
+    const flipped = useAppStore.getState().pendingPrompts.find((p) => p.id === testPromptId)!.targets[0];
+    expect(flipped.passed).toBe(true);
+    expect(flipped.legendaryResistanceUsed).toBe(true);
+    expect(flipped.damageToApply).toBe(10);
+    expect(flipped.conditionToApply).toBeUndefined();
+    const lichLr = useAppStore.getState().actors[lichActor.id].resources?.find((r) => r.id === 'res-legendary_resistance');
+    expect(lichLr?.current).toBe(2);
+  });
+
+  it('handles Map-Aware Auras, Concentration Cleanup, Lair Action Init 20, Boss LA reset, and Optional Features', async () => {
+    const { getAuraSaveBonusForToken, evaluateAurasForTurn } = await import('../rules/spatialEngine');
+    const { computeAuraOverlayDescriptors } = await import('../obr/localOverlayRenderer');
+    const { SRD_OPTIONAL_FEATURES } = await import('../data/srd');
+    const { applyOptionalFeatureToActor, removeOptionalFeatureFromActor } = await import('../rules/optionalFeatureRules');
+    const { useAppStore } = await import('../store/useAppStore');
+
+    useAppStore.getState().switchScene('scene-v13-arena');
+    const s = useAppStore.getState();
+
+    const auraBonus = getAuraSaveBonusForToken('tok-lyra-arena', s.tokens, s.actors, s.mapAuras, 48);
+    expect(auraBonus.bonus).toBe(3);
+
+    const descriptors = computeAuraOverlayDescriptors(s.mapAuras, s.tokens, 150);
+    expect(descriptors.length).toBe(1);
+    expect(descriptors[0].radiusPx).toBe(300);
+    expect(descriptors[0].kind).toBe('aura');
+
+    s.addMapAura({
+      kind: 'aura',
+      name: 'Spirit Guardians',
+      source: 'Spell',
+      ownerTokenId: 'tok-lyra-arena',
+      ownerActorId: 'actor-lyra-arena',
+      ownerFaction: 'pc',
+      radiusFt: 25,
+      color: '#facc15',
+      affects: 'enemies',
+      linkedConcentration: 'Spirit Guardians',
+      turnTrigger: { timing: 'start_of_turn', saveAbility: 'wis', saveDc: 15, damageDice: '3d8', damageType: 'radiant', halfOnSave: true },
+    });
+    const sgEval = evaluateAurasForTurn('tok-dread-lich', 'start_of_turn', useAppStore.getState().tokens, useAppStore.getState().actors, useAppStore.getState().mapAuras, 48, makeDeterministicRng([4, 4, 4]));
+    expect(sgEval.prompts.length).toBe(1);
+    expect(sgEval.prompts[0].rolledDamage).toBe(12);
+
+    useAppStore.getState().updateActor('actor-lyra-arena', (a) => ({ ...a, concentratingOn: { spellName: 'Spirit Guardians' } }));
+    useAppStore.getState().clearActorConcentration('actor-lyra-arena');
+    expect(useAppStore.getState().mapAuras.some((a) => a.name === 'Spirit Guardians')).toBe(false);
+
+    expect(useAppStore.getState().combat.order.some((o) => o.isLairAction && o.initiative === 20)).toBe(true);
+    useAppStore.getState().toggleLairAction();
+    expect(useAppStore.getState().combat.order.some((o) => o.isLairAction)).toBe(false);
+    useAppStore.getState().toggleLairAction();
+    expect(useAppStore.getState().combat.order.some((o) => o.isLairAction && o.initiative === 20)).toBe(true);
+
+    useAppStore.getState().spendLegendaryAction('actor-dread-lich', 2);
+    expect(useAppStore.getState().actors['actor-dread-lich'].legendaryCurrent).toBe(1);
+
+    const lichIdx = useAppStore.getState().combat.order.findIndex((o) => o.tokenId === 'tok-dread-lich');
+    useAppStore.setState((st) => ({ combat: { ...st.combat, turnIndex: Math.max(0, lichIdx - 1) } }));
+    useAppStore.getState().nextTurn();
+    expect(useAppStore.getState().actors['actor-dread-lich'].legendaryCurrent).toBe(3);
+
+    expect(SRD_OPTIONAL_FEATURES.length).toBeGreaterThanOrEqual(16);
+    const defense = SRD_OPTIONAL_FEATURES.find((o) => o.name.toLowerCase().includes('defense'))!;
+    const baseHero = makeFighterLv1();
+    const withOpt = applyOptionalFeatureToActor(baseHero, defense);
+    expect(withOpt.optionalFeatures?.some((o) => o.featureId === defense.id)).toBe(true);
+    expect(withOpt.ac).toBe(baseHero.ac + 1);
+    const withoutOpt = removeOptionalFeatureFromActor(withOpt, defense.id);
+    expect(withoutOpt.optionalFeatures?.length).toBe(0);
+    expect(withoutOpt.ac).toBe(baseHero.ac);
+  });
+
+  it('triggers Counterspell within 60 ft (spends Lv3 slot & dismisses prompt) and deduped Opportunity Attack on moveToken', async () => {
+    const { useAppStore } = await import('../store/useAppStore');
+    useAppStore.getState().switchScene('scene-v13-arena');
+    useAppStore.setState({ pendingPrompts: [], pendingReactions: [] });
+
+    const s = useAppStore.getState();
+    const lichTok = s.tokens.find((t) => t.id === 'tok-dread-lich')!;
+    const lichActor = s.actors[lichTok.metadata.actorId as string];
+    const fireball = lichActor.spells.find((sp) => sp.name === 'Fireball')!;
+    const lyraTok = s.tokens.find((t) => t.id === 'tok-lyra-arena')!;
+    const lyraId = lyraTok.metadata.actorId as string;
+    const prevLv3 = s.actors[lyraId].spellSlots.find((p) => p.level === 3)!.current;
+
+    useAppStore.getState().castTokenSpell(lichTok.id, fireball, 3);
+    const csRxn = useAppStore.getState().pendingReactions.find((r) => r.kind === 'counterspell' && !r.resolved);
+    expect(csRxn).toBeDefined();
+    expect(csRxn?.spellPromptId).toBeTruthy();
+
+    useAppStore.getState().resolveReactionPrompt(csRxn!.id, true);
+    const afterLv3 = useAppStore.getState().actors[lyraId].spellSlots.find((p) => p.level === 3)!.current;
+    expect(afterLv3).toBe(prevLv3 - 1);
+    expect(useAppStore.getState().pendingPrompts.some((p) => p.id === csRxn!.spellPromptId)).toBe(false);
+
+    // Move Dread Lich right next to Ser Aldric (5 ft away), then move 20 ft away -> emits deduped OA
+    const aldricPos = useAppStore.getState().tokens.find((t) => t.id === 'tok-ser-aldric')!.position;
+    useAppStore.getState().moveToken('tok-dread-lich', { x: aldricPos.x + 48, y: aldricPos.y });
+    useAppStore.getState().moveToken('tok-dread-lich', { x: aldricPos.x + 240, y: aldricPos.y });
+    useAppStore.getState().moveToken('tok-dread-lich', { x: aldricPos.x + 300, y: aldricPos.y });
+    const oaList = useAppStore.getState().pendingReactions.filter(
+      (r) => r.kind === 'opportunity_attack' && r.tokenId === 'tok-ser-aldric' && !r.resolved
+    );
+    expect(oaList.length).toBe(1);
+  });
+
+  it('enriches optionalfeatures in parseFull5eToolsDataset and upgrades raw rows via reparseInstalledBooks()', async () => {
+    const { parseFull5eToolsDataset } = await import('../data/deepParser5e');
+    const { db, reparseInstalledBooks, toStoredEntity } = await import('../data/db');
+
+    const parsed = parseFull5eToolsDataset({
+      optionalfeature: [
+        {
+          name: 'Defense',
+          source: 'PHB',
+          featureType: ['FS:F'],
+          entries: ['While you are wearing armor, you gain a +1 bonus to AC.'],
+        },
+        {
+          name: 'Agonizing Blast',
+          source: 'PHB',
+          featureType: ['EI'],
+          entries: ['Add your Charisma modifier to the damage of eldritch blast.'],
+        },
+      ],
+    });
+    const parsedDef = parsed.entities.find((e) => e.category === 'optionalfeature' && e.name === 'Defense');
+    expect(parsedDef && parsedDef.category === 'optionalfeature' && parsedDef.modifiers?.some((m) => m.target === 'ac' && m.value === 1)).toBe(true);
+
+    await db.entities.put(
+      toStoredEntity({
+        id: 'opt-reparse-defense',
+        name: 'Defense',
+        category: 'optionalfeature',
+        source: 'O5E-TEST',
+        edition: '2014',
+        featureType: ['FS'],
+        description: 'While wearing armor, you gain a +1 bonus to AC.',
+      })
+    );
+    const rep = await reparseInstalledBooks();
+    expect(rep.upgraded).toBeGreaterThanOrEqual(1);
+    const upgraded = await db.entities.get('opt-reparse-defense');
+    expect(upgraded && upgraded.category === 'optionalfeature' && upgraded.modifiers?.some((m) => m.target === 'ac' && m.value === 1)).toBe(true);
+  });
+});
+
 
 
 

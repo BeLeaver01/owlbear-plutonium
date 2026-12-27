@@ -23,13 +23,14 @@ import {
   enrichClassAutomation,
   enrichFeatAutomation,
   enrichMagicItemAutomation,
+  enrichOptionalFeatureAutomation,
   enrichSpeciesAutomation,
   enrichSpellAutomation,
 } from './automationParsers';
 import { detectEdition } from './deepParser5e';
 import { getOfficialBookTitle } from './sourceRegistry';
 
-const STARTER_SEED_VERSION = 'starter_v1.4.0';
+const STARTER_SEED_VERSION = 'starter_v1.5.0';
 
 class PlutoniumDB extends Dexie {
   entities!: Table<StoredEntity, string>;
@@ -151,7 +152,8 @@ export async function reparseInstalledBooks(): Promise<{ scanned: number; upgrad
         e.category === 'feat' ||
         e.category === 'item' ||
         e.category === 'spell' ||
-        e.category === 'class'
+        e.category === 'class' ||
+        e.category === 'optionalfeature'
     )
     .toArray();
 
@@ -169,6 +171,8 @@ export async function reparseInstalledBooks(): Promise<{ scanned: number; upgrad
       next = enrichSpellAutomation(row);
     } else if (row.category === 'class') {
       next = enrichClassAutomation(row);
+    } else if (row.category === 'optionalfeature') {
+      next = enrichOptionalFeatureAutomation(row);
     }
     const stored = toStoredEntity(next);
     if (JSON.stringify(stored) !== before) {

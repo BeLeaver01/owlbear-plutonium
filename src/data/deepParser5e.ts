@@ -2,6 +2,7 @@ import {
   enrichClassAutomation,
   enrichFeatAutomation,
   enrichMagicItemAutomation,
+  enrichOptionalFeatureAutomation,
   enrichSpeciesAutomation,
   enrichSpellAutomation,
 } from './automationParsers';
@@ -839,17 +840,19 @@ export function parseFull5eToolsDataset(
       const name = String(raw.name || 'Optional Feature');
       const source = String(raw.source || 'PHB');
       const prereq = parse5ePrerequisite(raw.prerequisite);
-      entities.push({
-        id: slugifyId('opt', source, name),
-        name,
-        category: 'optionalfeature',
-        source,
-        edition: detectEdition(source, options.isHomebrew),
-        isHomebrew: options.isHomebrew,
-        featureType: Array.isArray(raw.featureType) ? (raw.featureType as string[]) : ['OTHER'],
-        prerequisite: prereq?.text,
-        description: flatten5eEntries(raw.entries),
-      });
+      entities.push(
+        enrichOptionalFeatureAutomation({
+          id: slugifyId('opt', source, name),
+          name,
+          category: 'optionalfeature',
+          source,
+          edition: detectEdition(source, options.isHomebrew),
+          isHomebrew: options.isHomebrew,
+          featureType: Array.isArray(raw.featureType) ? (raw.featureType as string[]) : ['OTHER'],
+          prerequisite: prereq?.text,
+          description: flatten5eEntries(raw.entries),
+        })
+      );
     }
   }
 

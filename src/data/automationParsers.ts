@@ -2,17 +2,20 @@ import type {
   ActiveEffectModifier,
   BuffPreset,
   CombatToggleOption,
+  ConditionalTargetBonus,
   Class5e,
   DamageType,
   Feat5e,
   FeatPrerequisite,
   Item5e,
   MonsterAction,
+  OptionalFeature5e,
   Race5e,
   ResourcePool,
   Spell5e,
   SpellEffectGrant,
   SpeciesSpellGrant,
+  WeaponMasteryType,
 } from '../types/dnd';
 
 const DAMAGE_TYPES: DamageType[] = [
@@ -660,6 +663,86 @@ export function enrichMagicItemAutomation(item: Item5e): Item5e {
     extraMods.push({ target: 'condition_immune_add', value: condName });
   }
 
+  // 2024 PHB Weapon Mastery auto-attach
+  if (weapon && !weapon.mastery) {
+    const WEAPON_MASTERY_BY_NAME: [string, WeaponMasteryType][] = [
+      ['greatsword', 'graze'],
+      ['glaive', 'graze'],
+      ['halberd', 'cleave'],
+      ['greataxe', 'cleave'],
+      ['longsword', 'sap'],
+      ['mace', 'sap'],
+      ['morningstar', 'sap'],
+      ['flail', 'sap'],
+      ['spear', 'sap'],
+      ['war pick', 'sap'],
+      ['warhammer', 'push'],
+      ['pike', 'push'],
+      ['greatclub', 'push'],
+      ['heavy crossbow', 'push'],
+      ['battleaxe', 'topple'],
+      ['maul', 'topple'],
+      ['quarterstaff', 'topple'],
+      ['trident', 'topple'],
+      ['lance', 'topple'],
+      ['rapier', 'vex'],
+      ['shortsword', 'vex'],
+      ['handaxe', 'vex'],
+      ['hand crossbow', 'vex'],
+      ['shortbow', 'vex'],
+      ['dart', 'vex'],
+      ['blowgun', 'vex'],
+      ['scimitar', 'nick'],
+      ['dagger', 'nick'],
+      ['light hammer', 'nick'],
+      ['sickle', 'nick'],
+      ['longbow', 'slow'],
+      ['whip', 'slow'],
+      ['club', 'slow'],
+      ['javelin', 'slow'],
+      ['light crossbow', 'slow'],
+      ['sling', 'slow'],
+      ['musket', 'slow'],
+      ['pistol', 'vex'],
+    ];
+    for (const [wName, mastery] of WEAPON_MASTERY_BY_NAME) {
+      if (lowerName.includes(wName)) {
+        weapon.mastery = mastery;
+        break;
+      }
+    }
+  }
+
+  // Target-type conditional bonus damage (Dragon Slayer, Giant Slayer, Holy Avenger, generic)
+  if (weapon && !weapon.conditionalTargetBonus) {
+    let targetBonus: ConditionalTargetBonus | undefined;
+    if (lowerName.includes('dragon slayer')) {
+      targetBonus = { creatureTypes: ['dragon'], extraDice: '3d6', label: 'vs Dragon' };
+    } else if (lowerName.includes('giant slayer')) {
+      targetBonus = { creatureTypes: ['giant'], extraDice: '2d6', label: 'vs Giant' };
+    } else if (lowerName.includes('holy avenger')) {
+      targetBonus = {
+        creatureTypes: ['fiend', 'undead'],
+        extraDice: '2d10',
+        damageType: 'radiant',
+        label: 'vs Fiend/Undead',
+      };
+    } else {
+      const m = desc.match(
+        /extra\s+(\d+d\d+)\s+(?:(acid|bludgeoning|cold|fire|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder)\s+)?damage\s+(?:against|to)\s+(?:an?\s+)?(undead|fiend|dragon|giant|fey|aberration|celestial|construct|elemental)/i
+      );
+      if (m) {
+        targetBonus = {
+          creatureTypes: [m[3].toLowerCase()],
+          extraDice: m[1],
+          damageType: m[2] ? (m[2].toLowerCase() as DamageType) : undefined,
+          label: `vs ${m[3].charAt(0).toUpperCase() + m[3].slice(1)}`,
+        };
+      }
+    }
+    if (targetBonus) weapon.conditionalTargetBonus = targetBonus;
+  }
+
   return {
     ...item,
     reqAttune,
@@ -785,21 +868,98 @@ const CURATED_SPELL_BUFFS: Record<string, SpellEffectGrant> = {
  * structured ActiveEffect grants for buff and damage-rider spells.
  */
 export function enrichSpellAutomation(spell: Spell5e): Spell5e {
-  if (spell.grantsEffect) return spell;
   const lowerName = spell.name.trim().toLowerCase();
+  let nextSpell = spell;
+
+  if (!nextSpell.grantsAuraOrZone) {
+    const CURATED_AURA_ZONES: Record<string, Spell5e['grantsAuraOrZone']> = {
+      'spirit guardians': {
+        kind: 'aura',
+        name: 'Spirit Guardians',
+        source: spell.name,
+        radiusFt: 15,
+        color: '#f59e0b',
+        affects: 'enemies',
+        linkedConcentration: spell.name,
+        turnTrigger: {
+          timing: 'start_of_turn',
+          saveAbility: 'wis',
+          saveDc: 14,
+          damageDice: '3d8',
+          damageType: 'radiant',
+          halfOnSave: true,
+        },
+      },
+      moonbeam: {
+        kind: 'zone',
+        name: 'Moonbeam',
+        source: spell.name,
+        radiusFt: 5,
+        color: '#e2e8f0',
+        affects: 'all',
+        linkedConcentration: spell.name,
+        turnTrigger: {
+          timing: 'start_of_turn',
+          saveAbility: 'con',
+          saveDc: 14,
+          damageDice: '2d10',
+          damageType: 'radiant',
+          halfOnSave: true,
+        },
+      },
+      'wall of fire': {
+        kind: 'zone',
+        name: 'Wall of Fire',
+        source: spell.name,
+        radiusFt: 20,
+        color: '#ef4444',
+        affects: 'enemies',
+        linkedConcentration: spell.name,
+        turnTrigger: {
+          timing: 'end_of_turn',
+          saveAbility: 'dex',
+          saveDc: 14,
+          damageDice: '5d8',
+          damageType: 'fire',
+          halfOnSave: true,
+        },
+      },
+      'cloud of daggers': {
+        kind: 'zone',
+        name: 'Cloud of Daggers',
+        source: spell.name,
+        radiusFt: 5,
+        color: '#94a3b8',
+        affects: 'all',
+        linkedConcentration: spell.name,
+        turnTrigger: {
+          timing: 'start_of_turn',
+          saveAbility: 'dex',
+          saveDc: 30,
+          damageDice: '4d4',
+          damageType: 'slashing',
+          halfOnSave: true,
+        },
+      },
+    };
+    const az = CURATED_AURA_ZONES[lowerName];
+    if (az) nextSpell = { ...nextSpell, grantsAuraOrZone: az };
+  }
+
+  if (nextSpell.grantsEffect) return nextSpell;
   const curated = CURATED_SPELL_BUFFS[lowerName];
   if (curated) {
-    return { ...spell, grantsEffect: { ...curated, modifiers: [...curated.modifiers] } };
+    return { ...nextSpell, grantsEffect: { ...curated, modifiers: [...curated.modifiers] } };
   }
 
   // Generic regex fallback for spells from other books (TCE, XGE, FTD, FRHoF, AU, WoW, etc.)
-  const desc = spell.description || '';
+  const desc = nextSpell.description || '';
   const mods: ActiveEffectModifier[] = [];
   const acBonus = desc.match(/\+(\d+)\s+bonus to AC\b/i);
   if (acBonus) mods.push({ target: 'ac', value: Number(acBonus[1]) });
 
   const extraDmg = desc.match(/extra\s+(\d+d\d+)\s+(?:acid|bludgeoning|cold|fire|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder)?\s*damage/i);
-  if (extraDmg && !spell.damageDice && !spell.saveAbility) {
+  if (extraDmg && !nextSpell.damageDice && !nextSpell.saveAbility) {
     mods.push({ target: 'damage_bonus', value: `+${extraDmg[1]}` });
   }
 
@@ -807,19 +967,19 @@ export function enrichSpellAutomation(spell: Spell5e): Spell5e {
     mods.push({ target: 'resist_add', value: dt });
   }
 
-  if (mods.length > 0 && !spell.saveAbility && !spell.attackType) {
+  if (mods.length > 0 && !nextSpell.saveAbility && !nextSpell.attackType) {
     return {
-      ...spell,
+      ...nextSpell,
       grantsEffect: {
-        name: spell.name,
-        targetScope: /range:\s*self|^\s*self\b/i.test(spell.range) ? 'self' : 'targets',
-        durationRounds: spell.concentration ? 10 : undefined,
+        name: nextSpell.name,
+        targetScope: /range:\s*self|^\s*self\b/i.test(nextSpell.range) ? 'self' : 'targets',
+        durationRounds: nextSpell.concentration ? 10 : undefined,
         modifiers: mods,
       },
     };
   }
 
-  return spell;
+  return nextSpell;
 }
 
 /**
@@ -902,6 +1062,12 @@ export function enrichClassAutomation(cls: Class5e): Class5e {
       appliesTo: 'melee',
       critDoubles: true,
       autoResetAfterRoll: true,
+      conditionalTargetBonus: {
+        creatureTypes: ['undead', 'fiend'],
+        extraDice: '1d8',
+        damageType: 'radiant',
+        label: 'vs Undead/Fiend',
+      },
     });
   } else if (clsLower === 'fighter') {
     extraResources.push({
@@ -1124,3 +1290,100 @@ export function enrichClassAutomation(cls: Class5e): Class5e {
     subclasses: nextSubclasses,
   };
 }
+
+/**
+ * Enriches an OptionalFeature5e (from SRD or 5e.tools optionalfeatures.json) with
+ * structured modifiers, resource pools, and pre-roll combat toggles.
+ */
+export function enrichOptionalFeatureAutomation(opt: OptionalFeature5e): OptionalFeature5e {
+  const lower = opt.name.toLowerCase();
+  const desc = opt.description || '';
+  const extraMods: ActiveEffectModifier[] = [];
+  const extraResources: Omit<ResourcePool, 'current'>[] = [];
+  const extraToggles: Omit<CombatToggleOption, 'enabled'>[] = [];
+
+  const isFs = opt.featureType.some((t) => t.toUpperCase().startsWith('FS'));
+  const isMv = opt.featureType.some((t) => t.toUpperCase().startsWith('MV'));
+  const isMm = opt.featureType.some((t) => t.toUpperCase().startsWith('MM'));
+
+  if (lower.includes('defense') && isFs) {
+    extraMods.push({ target: 'ac', value: 1 });
+  } else if (lower.includes('dueling') && isFs) {
+    extraMods.push({ target: 'damage_bonus', value: 2 });
+  } else if (lower.includes('archery') && isFs) {
+    extraToggles.push({
+      id: 'tog-opt-archery',
+      label: 'Archery (+2 Ranged)',
+      source: opt.name,
+      kind: 'custom',
+      attackDelta: 2,
+      appliesTo: 'ranged',
+      autoResetAfterRoll: false,
+    });
+  } else if (lower.includes('agonizing blast')) {
+    extraToggles.push({
+      id: 'tog-opt-agonizing-blast',
+      label: 'Agonizing Blast (+CHA)',
+      source: opt.name,
+      kind: 'bonus_dice',
+      damageDelta: 3,
+      appliesTo: 'spell',
+      autoResetAfterRoll: false,
+    });
+  } else if (lower.includes('armor of shadows')) {
+    extraMods.push({ target: 'ac_set', value: '13+dex' });
+  } else if (isMv) {
+    extraResources.push({
+      id: 'res-superiority-dice',
+      name: 'Superiority Dice',
+      source: 'Maneuver',
+      max: 4,
+      reset: 'short_rest',
+    });
+    if (!(opt.toggles && opt.toggles.length > 0)) {
+      extraToggles.push({
+        id: `tog-opt-${opt.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        label: `${opt.name} (+1d8)`,
+        source: opt.name,
+        kind: 'bonus_dice',
+        damageDice: '1d8',
+        usesResourceId: 'res-superiority-dice',
+        appliesTo: 'all',
+        critDoubles: true,
+        autoResetAfterRoll: true,
+      });
+    }
+  } else if (isMm) {
+    extraResources.push({
+      id: 'res-sorcery-points',
+      name: 'Sorcery Points',
+      source: 'Metamagic',
+      max: 2,
+      reset: 'long_rest',
+    });
+  }
+
+  // Generic regex fallback for any imported optionalfeature
+  const extraDmg = desc.match(/extra\s+(\d+d\d+)\s+(acid|bludgeoning|cold|fire|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder)?\s*damage/i);
+  if (extraDmg && extraToggles.length === 0 && !(opt.toggles && opt.toggles.length > 0)) {
+    extraToggles.push({
+      id: `tog-opt-${opt.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      label: `${opt.name} (+${extraDmg[1]})`,
+      source: opt.name,
+      kind: 'bonus_dice',
+      damageDice: extraDmg[1],
+      damageType: extraDmg[2] ? (extraDmg[2].toLowerCase() as DamageType) : undefined,
+      appliesTo: 'all',
+      critDoubles: true,
+      autoResetAfterRoll: true,
+    });
+  }
+
+  return {
+    ...opt,
+    modifiers: mergeModifiers(opt.modifiers, extraMods),
+    resources: mergeResources(opt.resources, extraResources),
+    toggles: mergeToggles(opt.toggles, extraToggles),
+  };
+}
+

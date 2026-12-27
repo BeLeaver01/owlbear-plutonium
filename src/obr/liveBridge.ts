@@ -4,6 +4,7 @@ import type {
   ActorSheet,
   CombatLogEntry,
   CombatState,
+  MapAuraOrZone,
   PendingCheckPrompt,
   RoomSettings,
   SceneTokenItem,
@@ -24,6 +25,7 @@ import {
 import {
   computeTokenOverlayPlan,
   resetLocalOverlayCache,
+  syncAuraOverlaysToObr,
   syncLocalOverlaysToObr,
 } from './localOverlayRenderer';
 import { getHostedTokenUrl, sizeToGridCells } from './svgTokenGenerator';
@@ -51,7 +53,8 @@ export interface LiveBridgeCallbacks {
   onSceneData: (
     tokens: SceneTokenItem[],
     actors: Record<string, ActorSheet>,
-    combat: CombatState
+    combat: CombatState,
+    mapAuras?: MapAuraOrZone[]
   ) => void;
   onBroadcast: (event: LiveBroadcastEvent) => void;
   onOverlayStats: (shapeCount: number, changed: boolean) => void;
@@ -63,6 +66,7 @@ let cachedSettings: RoomSettings = DEFAULT_ROOM_SETTINGS;
 let cachedCombat: CombatState = DEFAULT_COMBAT_STATE;
 let cachedTokens: SceneTokenItem[] = [];
 let cachedActors: Record<string, ActorSheet> = {};
+let cachedMapAuras: MapAuraOrZone[] = [];
 
 function obrItemToSceneToken(it: Item): SceneTokenItem {
   const img = it as Image;
@@ -301,7 +305,8 @@ export async function startLiveObrBridge(cb: LiveBridgeCallbacks): Promise<() =>
       resetLocalOverlayCache();
       cachedTokens = [];
       cachedActors = {};
-      cb.onSceneData([], {}, DEFAULT_COMBAT_STATE);
+      cachedMapAuras = [];
+      cb.onSceneData([], {}, DEFAULT_COMBAT_STATE, []);
       return;
     }
 
@@ -322,9 +327,10 @@ export async function startLiveObrBridge(cb: LiveBridgeCallbacks): Promise<() =>
     }
     const sm = sceneMeta[SCENE_COMBAT_KEY] as SceneCombatMetadata | undefined;
     cachedCombat = sm?.combat || DEFAULT_COMBAT_STATE;
+    cachedMapAuras = sm?.mapAuras || [];
     cachedTokens = nextTokens;
     cachedActors = nextActors;
-    cb.onSceneData(nextTokens, nextActors, cachedCombat);
+    cb.onSceneData(nextTokens, nextActors, cachedCombat, cachedMapAuras);
     await refreshSceneOverlays(cb);
   };
 

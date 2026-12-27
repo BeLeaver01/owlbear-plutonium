@@ -42,6 +42,8 @@ export const ActionPopover: React.FC = () => {
   const togglePause = useAppStore((s) => s.togglePause);
   const rollInitiativeAll = useAppStore((s) => s.rollInitiativeAll);
   const nextTurn = useAppStore((s) => s.nextTurn);
+  const toggleLairAction = useAppStore((s) => s.toggleLairAction);
+  const spendLegendaryAction = useAppStore((s) => s.spendLegendaryAction);
   const shortRestAll = useAppStore((s) => s.shortRestAll);
   const longRestAll = useAppStore((s) => s.longRestAll);
   const toggleTokenTarget = useAppStore((s) => s.toggleTokenTarget);
@@ -269,6 +271,11 @@ export const ActionPopover: React.FC = () => {
                     <span className={`inline-flex items-center gap-1 font-mono font-bold ${t.passed ? 'text-emerald-300' : 'text-rose-300'}`}>
                       {t.passed ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
                       {t.total} {t.passed ? 'PASS' : 'FAIL'}
+                      {t.legendaryResistanceUsed && (
+                        <span className="rounded bg-purple-500/30 px-1 py-0.5 text-[9px] font-black text-purple-200">
+                          LR
+                        </span>
+                      )}
                       {t.damageToApply ? ` (-${t.damageToApply})` : ''}
                       {t.conditionToApply && !t.passed ? ` +${t.conditionToApply}` : ''}
                     </span>
@@ -318,18 +325,62 @@ export const ActionPopover: React.FC = () => {
                 <SkipForward className="h-3.5 w-3.5" />
                 Next Turn
               </button>
+              {isGm && (
+                <button
+                  onClick={toggleLairAction}
+                  className={`rounded-lg px-2 py-1.5 text-[10px] font-bold cursor-pointer border transition ${
+                    combat.order.some((o) => o.isLairAction || o.tokenId === 'lair-action')
+                      ? 'border-purple-400/60 bg-purple-600/25 text-purple-200 hover:bg-purple-600/40'
+                      : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                  title="เปิด/ปิด Lair Action ที่ Initiative 20"
+                >
+                  {combat.order.some((o) => o.isLairAction || o.tokenId === 'lair-action') ? '- Lair (20)' : '+ Lair (20)'}
+                </button>
+              )}
             </div>
 
             {/* Initiative List */}
             <div className="space-y-1.5">
               {combat.order.map((entry, idx) => {
+                const isTurn = idx === combat.turnIndex;
+                if (entry.isLairAction || entry.tokenId === 'lair-action') {
+                  return (
+                    <div
+                      key="lair-action"
+                      className={`rounded-lg border p-2 transition flex items-center justify-between ${
+                        isTurn
+                          ? 'border-purple-400 bg-purple-500/20 shadow'
+                          : 'border-purple-500/35 bg-purple-950/30'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-purple-900/70 font-mono text-[11px] font-bold text-purple-200">
+                          {entry.initiative}
+                        </span>
+                        <div>
+                          <div className="text-xs font-black text-purple-200 flex items-center gap-1">
+                            {isTurn && <span className="text-purple-300">▶</span>}
+                            <span>{entry.label || '🏰 Lair Action'}</span>
+                          </div>
+                          <div className="text-[10px] text-purple-300/80">Dungeon Environmental Hazard</div>
+                        </div>
+                      </div>
+                      <span className="rounded bg-purple-500/20 px-1.5 py-0.5 text-[9px] font-bold text-purple-200">
+                        Init 20
+                      </span>
+                    </div>
+                  );
+                }
+
                 const tok = tokens.find((t) => t.id === entry.tokenId);
                 const actor = tok ? actors[tok.metadata.actorId as string] : undefined;
                 if (!tok || !actor) return null;
-                const isTurn = idx === combat.turnIndex;
                 const isTargeted = myTargets.includes(tok.id);
                 const hpStatus = getHealthStatusLabel(actor.hp, actor.maxHp);
                 const canSeeFull = isGm || actor.kind === 'pc' || settings.playerVisibilityMode === 'full';
+                const hasLa = Boolean(actor.legendaryMax && actor.legendaryMax > 0);
+                const laCur = actor.legendaryCurrent ?? actor.legendaryMax ?? 0;
 
                 return (
                   <div
@@ -357,6 +408,11 @@ export const ActionPopover: React.FC = () => {
                                 CON
                               </span>
                             )}
+                            {hasLa && (
+                              <span className="rounded bg-purple-500/30 px-1 text-[9px] font-mono text-purple-200">
+                                LA {laCur}/{actor.legendaryMax}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[10px] text-slate-400 flex items-center gap-1.5">
                             <span>AC {actor.ac}</span>
@@ -369,7 +425,17 @@ export const ActionPopover: React.FC = () => {
                         </div>
                       </button>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1 shrink-0">
+                        {isGm && hasLa && (
+                          <button
+                            disabled={laCur <= 0}
+                            onClick={() => spendLegendaryAction(actor.id, 1)}
+                            className="rounded bg-purple-600/30 border border-purple-500/40 px-1.5 py-0.5 text-[9px] font-bold text-purple-200 hover:bg-purple-600/50 cursor-pointer disabled:opacity-35"
+                            title="ใช้ Legendary Action -1"
+                          >
+                            -1
+                          </button>
+                        )}
                         <span className="font-mono text-[11px] font-bold" style={{ color: hpStatus.color }}>
                           {canSeeFull
                             ? `${actor.hp}${actor.tempHp ? `+${actor.tempHp}` : ''}/${actor.maxHp}`
@@ -443,7 +509,21 @@ export const ActionPopover: React.FC = () => {
                   <span className="text-[9px] uppercase text-slate-500">{log.kind}</span>
                 </div>
                 <div className="text-[11px] text-slate-300 leading-relaxed">{log.body}</div>
-                {log.attackSummary && log.attackSummary.hit && !log.attackSummary.applied && (
+                {log.attackSummary?.blockedByShield && (
+                  <div className="pt-0.5">
+                    <span className="inline-flex items-center gap-1 rounded bg-cyan-500/20 border border-cyan-500/40 px-2 py-0.5 text-[10px] font-black text-cyan-200">
+                      🛡️ BLOCKED BY SHIELD (MISS)
+                    </span>
+                  </div>
+                )}
+                {log.attackSummary?.grazeApplied && !log.attackSummary.blockedByShield && (
+                  <div className="pt-0.5">
+                    <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                      GRAZE ({log.attackSummary.damageTotal} {log.attackSummary.damageType})
+                    </span>
+                  </div>
+                )}
+                {log.attackSummary && (log.attackSummary.hit || log.attackSummary.grazeApplied) && !log.attackSummary.applied && !log.attackSummary.blockedByShield && (
                   <div className="flex gap-1 pt-1">
                     <button
                       onClick={() => applyAttackDamageFromLog(log.id, 1)}

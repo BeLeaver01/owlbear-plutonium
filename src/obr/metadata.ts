@@ -1,5 +1,5 @@
 import LZString from 'lz-string';
-import type { ActorSheet, CombatState, RoomSettings } from '../types/dnd';
+import type { ActorSheet, CombatState, MapAuraOrZone, RoomSettings } from '../types/dnd';
 import { EMPTY_BLOCKLIST } from '../data/blocklist';
 
 export const EXT_ID = 'com.plutonium.obr';
@@ -10,7 +10,7 @@ export const SCENE_COMBAT_KEY = `${EXT_ID}/scene-combat`;
 export const COMBAT_STATE_KEY = SCENE_COMBAT_KEY;
 export const BROADCAST_CHANNEL = `${EXT_ID}/events`;
 export const SAFE_METADATA_BYTES = 14 * 1024; // stay safely under OBR 16KB item limit
-export const COMPACT_METADATA_TARGET_BYTES = 10 * 1024; // keep loaded v1.3.0 PCs under 10KB
+export const COMPACT_METADATA_TARGET_BYTES = 10 * 1024; // keep loaded PCs under 10KB
 
 /** Owlbear Rodeo enforces a shared 16 KB quota across ALL extensions in Room Metadata */
 export const OBR_ROOM_QUOTA_BYTES = 16 * 1024;
@@ -20,6 +20,7 @@ export const ROOM_META_HARD_LIMIT_BYTES = 12 * 1024;
 export interface SceneCombatMetadata {
   combat: CombatState;
   lockedBeforePause?: Record<string, boolean>;
+  mapAuras?: MapAuraOrZone[];
 }
 
 export interface MetadataBudgetReport {
@@ -109,6 +110,7 @@ export function encodeActorMetadata(actor: ActorSheet): {
       actions: actor.actions.map((a) => ({ ...a, description: a.description.slice(0, 100) })),
       spells: actor.spells.map((s) => ({ ...s, description: s.description.slice(0, 60) })),
       feats: actor.feats.map((f) => ({ ...f, description: f.description.slice(0, 60) })),
+      optionalFeatures: actor.optionalFeatures?.map((o) => ({ ...o, description: o.description.slice(0, 60) })),
       inventory: actor.inventory.map((i) => ({ ...i, description: i.description?.slice(0, 60) })),
     };
     compressed = LZString.compressToBase64(JSON.stringify(candidate));
@@ -123,6 +125,7 @@ export function encodeActorMetadata(actor: ActorSheet): {
       actions: candidate.actions.map((a) => ({ ...a, description: '' })),
       spells: candidate.spells.map((s) => ({ ...s, description: '' })),
       feats: candidate.feats.map((f) => ({ ...f, description: '' })),
+      optionalFeatures: candidate.optionalFeatures?.map((o) => ({ ...o, description: '' })),
       inventory: candidate.inventory.map((i) => ({ ...i, description: undefined })),
     };
     compressed = LZString.compressToBase64(JSON.stringify(candidate));

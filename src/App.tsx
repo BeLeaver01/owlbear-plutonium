@@ -38,7 +38,7 @@ function useLiveObrBootstrap() {
           updateActionBadge(settings.paused ? '⏸' : undefined, settings.paused ? '#f59e0b' : '#ef4444');
         },
         onSceneReady: (sceneReady) => attachLiveState({ sceneReady }),
-        onSceneData: (tokens, actors, combat) => attachLiveState({ tokens, actors, combat }),
+        onSceneData: (tokens, actors, combat, mapAuras) => attachLiveState({ tokens, actors, combat, mapAuras: mapAuras || [] }),
         onBroadcast: (ev) => {
           applyLiveBroadcast(ev);
           if (ev.type === 'roll') openDiceToastOverlay(ev.roll);

@@ -238,6 +238,16 @@ export function purchaseItem(
   };
 }
 
+export function toggleWeaponMastered(actor: ActorSheet, instanceId: string): ActorSheet {
+  return {
+    ...actor,
+    inventory: actor.inventory.map((i) =>
+      i.instanceId === instanceId ? { ...i, mastered: !i.mastered } : i
+    ),
+    updatedAt: Date.now(),
+  };
+}
+
 export function buildWeaponActionsFromInventory(actor: ActorSheet): MonsterAction[] {
   const eff = getEffectiveAbilities(actor);
   const strMod = abilityMod(eff.str);
@@ -271,7 +281,11 @@ export function buildWeaponActionsFromInventory(actor: ActorSheet): MonsterActio
         secondaryDamageType: w.extraDamageType,
         isHeavyWeapon: isHeavy,
         usesFinesseOrMental: usesDex,
-        description: `${w.properties.join(', ') || 'Weapon'} — +${totalAtk} to hit, ${dmgExpr} ${w.damageType}`,
+        mastery: w.mastery,
+        mastered: item.mastered,
+        abilityModForGraze: mod,
+        conditionalTargetBonus: w.conditionalTargetBonus,
+        description: `${w.properties.join(', ') || 'Weapon'}${w.mastery && item.mastered ? ` [Mastery: ${w.mastery.toUpperCase()}]` : ''} — +${totalAtk} to hit, ${dmgExpr} ${w.damageType}`,
       };
     });
 }

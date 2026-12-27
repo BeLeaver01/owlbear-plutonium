@@ -4,8 +4,9 @@ import { SRD_CONDITIONS, SRD_TABLES } from './conditionsAndTables';
 import { SRD_FEATS } from './feats';
 import { SRD_ITEMS } from './items';
 import { SRD_MONSTERS } from './monsters';
+import { SRD_OPTIONAL_FEATURES } from './optionalFeatures';
 import { SRD_SPELLS } from './spells';
-import { enrichClassAutomation, enrichSpellAutomation } from '../automationParsers';
+import { enrichClassAutomation, enrichMagicItemAutomation, enrichSpellAutomation } from '../automationParsers';
 
 export {
   SRD_MONSTERS,
@@ -15,6 +16,7 @@ export {
   SRD_RACES,
   SRD_BACKGROUNDS,
   SRD_FEATS,
+  SRD_OPTIONAL_FEATURES,
   SRD_CONDITIONS,
   SRD_TABLES,
 };
@@ -22,11 +24,12 @@ export {
 export const ALL_SRD_ENTITIES: AnyEntity5e[] = [
   ...SRD_MONSTERS,
   ...SRD_SPELLS.map(enrichSpellAutomation),
-  ...SRD_ITEMS,
+  ...SRD_ITEMS.map(enrichMagicItemAutomation),
   ...SRD_CLASSES.map(enrichClassAutomation),
   ...SRD_RACES,
   ...SRD_BACKGROUNDS,
   ...SRD_FEATS,
+  ...SRD_OPTIONAL_FEATURES,
   ...SRD_CONDITIONS,
   ...SRD_TABLES,
 ];

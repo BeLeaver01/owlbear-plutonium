@@ -115,6 +115,15 @@ export interface AutoTriggerEffect {
   notes?: string;
 }
 
+export type WeaponMasteryType = 'vex' | 'topple' | 'sap' | 'push' | 'slow' | 'graze' | 'cleave' | 'nick';
+
+export interface ConditionalTargetBonus {
+  creatureTypes: string[];
+  extraDice: string;
+  damageType?: DamageType;
+  label: string;
+}
+
 export interface MonsterAction {
   id: string;
   name: string;
@@ -147,6 +156,10 @@ export interface MonsterAction {
   tempHpDice?: string;
   isHeavyWeapon?: boolean;
   usesFinesseOrMental?: boolean;
+  mastery?: WeaponMasteryType;
+  mastered?: boolean;
+  abilityModForGraze?: number;
+  conditionalTargetBonus?: ConditionalTargetBonus;
 }
 
 export interface Monster5e extends BaseEntity5e {
@@ -192,6 +205,32 @@ export interface SpellEffectGrant {
   modifiers: ActiveEffectModifier[];
 }
 
+export interface MapAuraOrZone {
+  id: string;
+  kind: 'aura' | 'zone';
+  name: string;
+  source: string;
+  ownerTokenId: string;
+  ownerActorId: string;
+  ownerFaction: 'pc' | 'npc';
+  origin?: { x: number; y: number }; // used when kind === 'zone'
+  radiusFt: number;
+  color: string;
+  affects: 'allies' | 'enemies' | 'all';
+  linkedConcentration?: string;
+  passiveModifiers?: ActiveEffectModifier[];
+  turnTrigger?: {
+    timing: 'start_of_turn' | 'end_of_turn';
+    saveAbility?: AbilityKey;
+    saveDc: number;
+    damageDice?: string;
+    damageType?: DamageType;
+    halfOnSave?: boolean;
+    tempHpDice?: string;
+    conditionOnFail?: string;
+  };
+}
+
 export interface Spell5e extends BaseEntity5e {
   category: 'spell';
   level: number; // 0 = cantrip
@@ -221,6 +260,7 @@ export interface Spell5e extends BaseEntity5e {
   conditionDuration?: number;
   autoTriggers?: AutoTriggerEffect[];
   grantsEffect?: SpellEffectGrant;
+  grantsAuraOrZone?: Omit<MapAuraOrZone, 'id' | 'ownerTokenId' | 'ownerActorId' | 'ownerFaction' | 'origin'>;
 }
 
 export type ItemCategory =
@@ -275,12 +315,23 @@ export interface CombatToggleOption {
   grantsAdvantage?: boolean;
   usesResourceId?: string;
   autoResetAfterRoll?: boolean;
+  conditionalTargetBonus?: ConditionalTargetBonus;
   enabled: boolean;
 }
 
 export interface ReactionPrompt {
   id: string;
-  kind: 'relentless_endurance' | 'stones_endurance' | 'halfling_lucky';
+  kind:
+    | 'relentless_endurance'
+    | 'stones_endurance'
+    | 'halfling_lucky'
+    | 'shield_spell'
+    | 'absorb_elements'
+    | 'counterspell'
+    | 'uncanny_dodge'
+    | 'deflect_attacks'
+    | 'opportunity_attack'
+    | 'legendary_resistance';
   tokenId: string;
   actorId: string;
   actorName: string;
@@ -289,6 +340,16 @@ export interface ReactionPrompt {
   resourceId?: string;
   incomingDamage?: number;
   damageType?: DamageType;
+  attackLogId?: string;
+  attackTotal?: number;
+  targetAc?: number;
+  spellPromptId?: string;
+  spellName?: string;
+  spellLevel?: number;
+  casterTokenId?: string;
+  promptId?: string;
+  promptTargetTokenId?: string;
+  requiredSlotLevel?: number;
   rollContext?: {
     expr: string;
     originalRollTotal: number;
@@ -355,6 +416,8 @@ export interface Item5e extends BaseEntity5e {
     magicBonus?: number;
     extraDamageDice?: string;
     extraDamageType?: DamageType;
+    mastery?: WeaponMasteryType;
+    conditionalTargetBonus?: ConditionalTargetBonus;
   };
   armor?: {
     kind: 'light' | 'medium' | 'heavy' | 'shield';
@@ -522,9 +585,22 @@ export interface Table5e extends BaseEntity5e {
 
 export interface OptionalFeature5e extends BaseEntity5e {
   category: 'optionalfeature';
-  featureType: string[]; // e.g., ['EI'] Invocations, ['MM'] Metamagic, ['MV:B'] Maneuver
+  featureType: string[]; // e.g., ['EI'] Invocations, ['MM'] Metamagic, ['MV:B'] Maneuver, ['FS'] Fighting Style
   prerequisite?: string;
   description: string;
+  modifiers?: ActiveEffectModifier[];
+  resources?: Omit<ResourcePool, 'current'>[];
+  toggles?: Omit<CombatToggleOption, 'enabled'>[];
+  grantsSpells?: string[];
+}
+
+export interface ActorOptionalFeatureEntry {
+  featureId: string;
+  name: string;
+  featureType: string[];
+  source: string;
+  description: string;
+  modifiers?: ActiveEffectModifier[];
 }
 
 export interface InstalledBookRecord {
@@ -586,6 +662,7 @@ export interface InventoryItem {
   equipped: boolean;
   attuned: boolean;
   reqAttune?: boolean;
+  mastered?: boolean;
   chargesCurrent?: number;
   chargesMax?: number;
   recharge?: string;
@@ -623,6 +700,7 @@ export interface ActorSpellEntry {
   conditionDuration?: number;
   autoTriggers?: AutoTriggerEffect[];
   grantsEffect?: SpellEffectGrant;
+  grantsAuraOrZone?: Spell5e['grantsAuraOrZone'];
   description: string;
 }
 
@@ -734,6 +812,7 @@ export interface ActorSheet {
   spellcastingAbility?: AbilityKey;
   spellSlots: SpellSlotPool[];
   feats: ActorFeatEntry[];
+  optionalFeatures?: ActorOptionalFeatureEntry[];
   inventory: InventoryItem[];
   currency: Currency;
   activeEffects: ActiveEffect[];
@@ -770,6 +849,7 @@ export interface PendingCheckTarget {
   conditionDuration?: number;
   isConcentration?: boolean;
   isDeathSave?: boolean;
+  legendaryResistanceUsed?: boolean;
 }
 
 export interface PendingCheckPrompt {
@@ -853,6 +933,8 @@ export interface CombatLogEntry {
     damageType: DamageType;
     damageDice: string;
     applied?: boolean;
+    grazeApplied?: boolean;
+    blockedByShield?: boolean;
   };
   pendingPromptId?: string;
   isHidden?: boolean;
@@ -887,6 +969,8 @@ export interface CombatState {
     name: string;
     initiative: number;
     dexMod: number;
+    isLairAction?: boolean;
+    label?: string;
   }[];
   targetsByPlayer: Record<string, string[]>; // playerId -> targeted tokenIds
 }

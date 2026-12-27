@@ -95,6 +95,22 @@ export function monsterToActorSheet(
     conditions: [],
     legendaryMax: monster.legendaryMax,
     legendaryCurrent: monster.legendaryMax,
+    resources: (() => {
+      const lrTrait = (monster.traits || []).find((t) => /legendary resistance/i.test(t.name));
+      if (!lrTrait) return [];
+      const m = lrTrait.name.match(/(\d+)\s*\/\s*day/i);
+      const max = lrTrait.uses?.max ?? (m ? Number(m[1]) : 3);
+      return [
+        {
+          id: 'res-legendary_resistance',
+          name: 'Legendary Resistance',
+          source: 'Boss Trait',
+          current: max,
+          max,
+          reset: 'long_rest' as const,
+        },
+      ];
+    })(),
     tokenUrl: monster.tokenUrl,
     updatedAt: Date.now(),
   };
@@ -473,11 +489,15 @@ export function buildCharacterFromWizard(input: BuildCharacterInput): ActorSheet
     spellcastingAbility: input.classDef.spellcastingAbility,
     spellSlots,
     feats: [],
-    inventory: input.selectedItemDefs.map((it) =>
-      item5eToInventory(it, 1, {
+    inventory: input.selectedItemDefs.map((it) => {
+      const isMartial2024 =
+        input.edition === '2024' &&
+        ['Fighter', 'Barbarian', 'Paladin', 'Ranger', 'Rogue'].includes(input.classDef.className);
+      const inv = item5eToInventory(it, 1, {
         equipped: Boolean(it.weapon || it.armor),
-      })
-    ),
+      });
+      return inv.weapon && isMartial2024 ? { ...inv, mastered: true } : inv;
+    }),
     currency: { pp: 0, gp: input.startingGoldGp, ep: 0, sp: 0, cp: 0 },
     activeEffects: [],
     resources: [],

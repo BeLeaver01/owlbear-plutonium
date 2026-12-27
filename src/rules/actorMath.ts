@@ -86,6 +86,9 @@ export function collectActiveModifiers(actor: ActorSheet) {
   for (const feat of actor.feats) {
     if (feat.modifiers) mods.push(...feat.modifiers);
   }
+  for (const opt of actor.optionalFeatures || []) {
+    if (opt.modifiers) mods.push(...opt.modifiers);
+  }
   return mods;
 }
 

@@ -18,6 +18,7 @@ import {
 import { useAppStore, type ActivePerspective, type SceneId } from '../store/useAppStore';
 import { getHealthStatusLabel } from '../obr/metadata';
 import { canUseGmMenu } from '../rules/permissions';
+import { DEFAULT_PX_PER_5FT, getAuraCenter } from '../rules/spatialEngine';
 import { ActionPopover } from '../features/combat/ActionPopover';
 import { ActorSheet } from '../features/sheet/ActorSheet';
 import { MainModalShell } from '../components/MainModalShell';
@@ -43,6 +44,7 @@ export const PretendRoomApp: React.FC = () => {
   const pendingPrompts = useAppStore((s) => s.pendingPrompts);
   const pendingReactions = useAppStore((s) => s.pendingReactions);
   const aoeTemplates = useAppStore((s) => s.aoeTemplates);
+  const mapAuras = useAppStore((s) => s.mapAuras);
   const toasts = useAppStore((s) => s.toasts);
   const activeSheetTokenId = useAppStore((s) => s.activeSheetTokenId);
 
@@ -51,6 +53,7 @@ export const PretendRoomApp: React.FC = () => {
   const setActiveSheetTokenId = useAppStore((s) => s.setActiveSheetTokenId);
   const setPolymorphTokenId = useAppStore((s) => s.setPolymorphTokenId);
   const clearAoeTemplates = useAppStore((s) => s.clearAoeTemplates);
+  const removeMapAura = useAppStore((s) => s.removeMapAura);
   const adjustTokenHp = useAppStore((s) => s.adjustTokenHp);
 
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>('tok-aldric');
@@ -131,7 +134,7 @@ export const PretendRoomApp: React.FC = () => {
           <div>
             <div className="font-bold leading-tight text-white">
               Owlbear Rodeo <span className="text-sky-400">Pretend Room</span>{' '}
-              <span className="rounded bg-emerald-500/20 px-1 py-0.5 font-mono text-[10px] text-emerald-300">v1.4.0</span>
+              <span className="rounded bg-emerald-500/20 px-1 py-0.5 font-mono text-[10px] text-emerald-300">v1.5.0</span>
             </div>
             <div className="text-[10px] text-slate-400">
               {settings.streamerMode ? 'SRD Companion' : 'Plutonium OBR'} • จำลอง Multi-Scene &amp; Multi-Iframe
@@ -296,6 +299,48 @@ export const PretendRoomApp: React.FC = () => {
                 <X className="h-3.5 w-3.5" /> ลบ AoE Template
               </button>
             )}
+
+            {/* Map-Aware Persistent Auras & Zones (v1.5.0) */}
+            {mapAuras.map((aura) => {
+              const center = getAuraCenter(aura, tokens);
+              if (!center) return null;
+              const radiusPx = Math.max(44, (aura.radiusFt / 5) * DEFAULT_PX_PER_5FT);
+              const isZone = aura.kind === 'zone';
+              return (
+                <div
+                  key={aura.id}
+                  className={`pointer-events-none absolute z-10 rounded-full flex items-start justify-center pt-1.5 transition-all duration-150 ${
+                    isZone ? 'border-2 border-dashed' : 'border-2 shadow-[0_0_24px_rgba(56,189,248,0.22)]'
+                  }`}
+                  style={{
+                    left: center.x - radiusPx,
+                    top: center.y - radiusPx,
+                    width: radiusPx * 2,
+                    height: radiusPx * 2,
+                    backgroundColor: `${aura.color}${isZone ? '22' : '14'}`,
+                    borderColor: `${aura.color}cc`,
+                  }}
+                >
+                  <div className="pointer-events-auto inline-flex items-center gap-1 rounded-full bg-slate-950/90 border border-slate-700/80 px-2 py-0.5 text-[10px] font-bold shadow whitespace-nowrap">
+                    <span style={{ color: aura.color }}>
+                      {isZone ? '✦' : '◉'} {aura.name} ({aura.radiusFt} ft)
+                    </span>
+                    {isGm && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeMapAura(aura.id);
+                        }}
+                        className="ml-0.5 text-slate-400 hover:text-rose-400 cursor-pointer"
+                        title={`ลบ ${aura.name}`}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
 
             {/* Map Tokens + Local Overlays (OBR.scene.local simulation) */}
             {tokens.map((tok) => {

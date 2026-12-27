@@ -27,6 +27,7 @@ import {
   hasAdvantageOn,
   hasConcentrationAdvantage,
   hasCondition,
+  hasDisadvantageOn,
   hasElvenAccuracy,
   hasPbToHeavyDamage,
   hasRerollNat1,
@@ -107,7 +108,7 @@ export function applyDamageToActor(
   actor: ActorSheet,
   amount: number,
   damageType: DamageType,
-  options: { tokenId?: string } = {}
+  options: { tokenId?: string; isAttackDamage?: boolean } = {}
 ): {
   actor: ActorSheet;
   calc: DamageCalcResult;
@@ -217,6 +218,67 @@ export function applyDamageToActor(
         createdAt: Date.now(),
       });
     }
+
+    // Absorb Elements (acid/cold/fire/lightning/thunder)
+    if (['acid', 'cold', 'fire', 'lightning', 'thunder'].includes(damageType)) {
+      const hasAbsorb = actor.spells.some(
+        (sp) => sp.prepared && sp.name.toLowerCase() === 'absorb elements'
+      );
+      const hasSlot = actor.spellSlots.some((p) => p.level >= 1 && p.current > 0);
+      if (hasAbsorb && hasSlot) {
+        reactionPrompts.push({
+          id: `rxn-abs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'absorb_elements',
+          tokenId: tokId,
+          actorId: actor.id,
+          actorName: actor.name,
+          title: `Absorb Elements (${actor.name})`,
+          description: `โดน ${calc.final} ${damageType} — ใช้ Reaction & Slot Lv1 เพื่อลดครึ่ง (${Math.floor(calc.final / 2)}) และบวก +1d6 ${damageType} นัดถัดไป?`,
+          incomingDamage: calc.final,
+          damageType,
+          requiredSlotLevel: 1,
+          createdAt: Date.now(),
+        });
+      }
+    }
+
+    // Uncanny Dodge (Rogue Lv 5+ or Uncanny Dodge trait)
+    if (options.isAttackDamage) {
+      const isUncanny =
+        actor.classes.some((c) => c.className === 'Rogue' && c.level >= 5) ||
+        actor.actions.some((a) => a.name.toLowerCase().includes('uncanny dodge'));
+      if (isUncanny) {
+        reactionPrompts.push({
+          id: `rxn-ud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'uncanny_dodge',
+          tokenId: tokId,
+          actorId: actor.id,
+          actorName: actor.name,
+          title: `Uncanny Dodge (${actor.name})`,
+          description: `โดนโจมตี ${calc.final} ${damageType} — ใช้ Reaction ลดดาเมจครึ่งหนึ่ง (คืน +${Math.floor(calc.final / 2)} HP)?`,
+          incomingDamage: calc.final,
+          damageType,
+          createdAt: Date.now(),
+        });
+      }
+
+      // Deflect Attacks (Monk Lv 3+)
+      const isDeflect = actor.classes.some((c) => c.className === 'Monk' && c.level >= 3);
+      if (isDeflect) {
+        reactionPrompts.push({
+          id: `rxn-da-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'deflect_attacks',
+          tokenId: tokId,
+          actorId: actor.id,
+          actorName: actor.name,
+          title: `Deflect Attacks (${actor.name})`,
+          description: `โดนโจมตี ${calc.final} ${damageType} — ใช้ Reaction ทอย 1d10+DEX+Monk Lv ลดดาเมจ?`,
+          incomingDamage: calc.final,
+          damageType,
+          createdAt: Date.now(),
+        });
+      }
+    }
   }
 
   return { actor: updated, calc, concentrationPrompt, reactionPrompts };
@@ -291,6 +353,8 @@ export function getAttackRollMode(
   let disCount = requested === 'dis' ? 1 : 0;
 
   if (hasCondition(attacker, 'Invisible')) advCount++;
+  if (hasAdvantageOn(attacker, 'attack_next')) advCount++;
+  if (hasDisadvantageOn(attacker, 'attack_next')) disCount++;
   if (hasCondition(attacker, 'Blinded') || hasCondition(attacker, 'Poisoned') || hasCondition(attacker, 'Frightened') || hasCondition(attacker, 'Prone') || hasCondition(attacker, 'Restrained')) {
     disCount++;
   }
@@ -325,7 +389,23 @@ export function resolveAttackAction(
   reactionPrompts: ReactionPrompt[];
   consumedResourceIds: string[];
   resetToggleIds: string[];
+  masteryEffects?: {
+    vexOnAttacker?: boolean;
+    sapOnTarget?: boolean;
+    slowOnTarget?: boolean;
+    pushTargetFt?: number;
+    cleaveNotice?: boolean;
+    nickNotice?: boolean;
+    consumeVexOnAttacker?: boolean;
+    consumeSapOnAttacker?: boolean;
+  };
 } {
+  const consumeVexOnAttacker = attacker.activeEffects.some(
+    (e) => e.enabled && e.name.toLowerCase().includes('vexed')
+  );
+  const consumeSapOnAttacker = attacker.activeEffects.some(
+    (e) => e.enabled && e.name.toLowerCase().includes('sapped')
+  );
   let mode: 'normal' | 'adv' | 'dis' | 'ea' = getAttackRollMode(
     attacker,
     target,
@@ -342,6 +422,7 @@ export function resolveAttackAction(
   const bonusDiceEntries: { expr: string; type?: DamageType; label: string; critDoubles: boolean }[] = [];
   let elvenAccToggled = false;
   const effAttackType = action.attackType || 'melee';
+  const targetTypeLower = (target.type || '').toLowerCase();
 
   for (const tog of activeToggles) {
     if (tog.appliesTo && tog.appliesTo !== 'all' && tog.appliesTo !== effAttackType) {
@@ -393,10 +474,36 @@ export function resolveAttackAction(
           critDoubles: tog.critDoubles ?? true,
         });
       }
+      if (
+        tog.conditionalTargetBonus &&
+        tog.conditionalTargetBonus.creatureTypes.some((ct) => targetTypeLower.includes(ct.toLowerCase()))
+      ) {
+        bonusDiceEntries.push({
+          expr: tog.conditionalTargetBonus.extraDice,
+          type: tog.conditionalTargetBonus.damageType,
+          label: tog.conditionalTargetBonus.label,
+          critDoubles: true,
+        });
+        toggleNotes.push(tog.conditionalTargetBonus.label);
+      }
       if (tog.usesResourceId) consumedResourceIds.push(tog.usesResourceId);
       if (tog.autoResetAfterRoll) resetToggleIds.push(tog.id);
       toggleNotes.push(tog.label);
     }
+  }
+
+  // Weapon conditional target bonus (e.g. Dragon Slayer +3d6 vs Dragon, Holy Avenger +2d10 vs Fiend/Undead)
+  if (
+    action.conditionalTargetBonus &&
+    action.conditionalTargetBonus.creatureTypes.some((ct) => targetTypeLower.includes(ct.toLowerCase()))
+  ) {
+    bonusDiceEntries.push({
+      expr: action.conditionalTargetBonus.extraDice,
+      type: action.conditionalTargetBonus.damageType,
+      label: action.conditionalTargetBonus.label,
+      critDoubles: true,
+    });
+    toggleNotes.push(action.conditionalTargetBonus.label);
   }
 
   // Add bonus damage dice from Active Effects / attuned items (e.g. Hex, Hunter's Mark, Holy Weapon)
@@ -522,17 +629,114 @@ export function resolveAttackAction(
     });
   }
 
+  const logId = `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const masteryEffects: {
+    vexOnAttacker?: boolean;
+    sapOnTarget?: boolean;
+    slowOnTarget?: boolean;
+    pushTargetFt?: number;
+    cleaveNotice?: boolean;
+    nickNotice?: boolean;
+    consumeVexOnAttacker?: boolean;
+    consumeSapOnAttacker?: boolean;
+  } = {
+    consumeVexOnAttacker,
+    consumeSapOnAttacker,
+  };
+  let grazeApplied = false;
+
+  if (action.mastery && action.mastered) {
+    if (hit) {
+      if (action.mastery === 'vex') {
+        masteryEffects.vexOnAttacker = true;
+        toggleNotes.push('Mastery: Vex → Adv next');
+      } else if (action.mastery === 'topple') {
+        const dc = 8 + (action.abilityModForGraze ?? 3) + attacker.proficiencyBonus;
+        autoPrompts.push({
+          id: `topple-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title: `Topple Mastery (DC ${dc} CON Save)`,
+          sourceName: `${action.name} [Topple]`,
+          sourceTokenId: options.attackerTokenId,
+          checkType: 'save',
+          dc,
+          ability: 'con',
+          conditionOnFail: 'Prone',
+          targets: [
+            {
+              tokenId: targetTokenId,
+              tokenName: target.name,
+              ability: 'con',
+              dc,
+              conditionToApply: 'Prone',
+            },
+          ],
+          createdAt: Date.now(),
+        });
+        toggleNotes.push(`Mastery: Topple (DC ${dc} CON)`);
+      } else if (action.mastery === 'sap') {
+        masteryEffects.sapOnTarget = true;
+        toggleNotes.push('Mastery: Sap → Disadv');
+      } else if (action.mastery === 'push') {
+        masteryEffects.pushTargetFt = 10;
+        toggleNotes.push('Mastery: Push 10 ft');
+      } else if (action.mastery === 'slow') {
+        masteryEffects.slowOnTarget = true;
+        toggleNotes.push('Mastery: Slow -10 ft');
+      } else if (action.mastery === 'cleave') {
+        masteryEffects.cleaveNotice = true;
+        toggleNotes.push('Mastery: Cleave (5 ft)');
+      } else if (action.mastery === 'nick') {
+        masteryEffects.nickNotice = true;
+        toggleNotes.push('Mastery: Nick (Free Off-hand)');
+      }
+    } else if (!isFumble && action.mastery === 'graze') {
+      const grazeDmg = Math.max(1, action.abilityModForGraze ?? 1);
+      dmgTotal = grazeDmg;
+      grazeApplied = true;
+      toggleNotes.push(`Mastery: Graze ${grazeDmg} ${dmgType}`);
+    }
+  }
+
+  // Retroactive Shield (+5 AC) ReactionPrompt when hit is blockable by Shield
+  if (hit && !isCrit && atkRoll.total < target.ac + 5) {
+    const hasShieldSpell = target.spells.some(
+      (sp) => sp.prepared && sp.name.toLowerCase() === 'shield'
+    );
+    const hasSlot = target.spellSlots.some((p) => p.level >= 1 && p.current > 0);
+    const hasFree = target.spells.some(
+      (sp) => sp.prepared && sp.name.toLowerCase() === 'shield' && (sp.freeUsesCurrent ?? 0) > 0
+    );
+    if (hasShieldSpell && (hasSlot || hasFree)) {
+      reactionPrompts.push({
+        id: `rxn-sh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'shield_spell',
+        tokenId: targetTokenId,
+        actorId: target.id,
+        actorName: target.name,
+        title: `Shield (+5 AC) (${target.name})`,
+        description: `โดนโจมตี ${atkRoll.total} vs AC ${target.ac} — ใช้ Reaction ร่าย Shield (AC เป็น ${target.ac + 5}) เพื่อปัดป้องเป็น MISS?`,
+        attackLogId: logId,
+        attackTotal: atkRoll.total,
+        targetAc: target.ac,
+        requiredSlotLevel: 1,
+        createdAt: Date.now(),
+      });
+    }
+  }
+
   const statusText = isCrit
     ? 'CRITICAL HIT!'
     : isFumble
       ? 'FUMBLE (Miss)'
       : hit
         ? `HIT (${atkRoll.total} vs AC ${target.ac})`
-        : `MISS (${atkRoll.total} vs AC ${target.ac})`;
+        : grazeApplied
+          ? `MISS • Mastery Graze: ${dmgTotal} ${dmgType}`
+          : `MISS (${atkRoll.total} vs AC ${target.ac})`;
 
   return {
     log: {
-      id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: logId,
       timestamp: Date.now(),
       actorName: attacker.name,
       actorTokenId: options.attackerTokenId,
@@ -552,6 +756,7 @@ export function resolveAttackAction(
         damageTotal: dmgTotal,
         damageType: dmgType,
         damageDice: dmgExpr,
+        grazeApplied: grazeApplied || undefined,
       },
       pendingPromptId: autoPrompts[0]?.id,
     },
@@ -559,6 +764,7 @@ export function resolveAttackAction(
     reactionPrompts,
     consumedResourceIds,
     resetToggleIds,
+    masteryEffects,
   };
 }
 
@@ -798,7 +1004,8 @@ export function rollTargetInPrompt(
   prompt: PendingCheckPrompt,
   targetTokenId: string,
   targetActor: ActorSheet,
-  rng?: (sides: number) => number
+  rng?: (sides: number) => number,
+  options?: { extraSaveBonus?: number; auraSources?: string[] }
 ): PendingCheckPrompt {
   const targets = prompt.targets.map((t) => {
     if (t.tokenId !== targetTokenId) return t;
@@ -837,12 +1044,16 @@ export function rollTargetInPrompt(
       mode = 'dis';
     }
 
-    const mod =
+    const baseMod =
       prompt.checkType === 'ability_check' || prompt.checkType === 'contested_check'
         ? t.skill
           ? getSkillModifier(targetActor, t.skill)
           : getAbilityCheckModifier(targetActor, t.ability)
         : getSaveModifier(targetActor, t.ability);
+    const mod =
+      prompt.checkType === 'save' && options?.extraSaveBonus
+        ? baseMod + options.extraSaveBonus
+        : baseMod;
 
     const saveBonusDice = prompt.checkType === 'save' ? getDiceModifierFormulas(targetActor, 'save_bonus') : [];
     const expr = `1d20${formatSigned(mod)}${saveBonusDice.map((d) => (d.startsWith('+') ? d : `+${d}`)).join('')}`;

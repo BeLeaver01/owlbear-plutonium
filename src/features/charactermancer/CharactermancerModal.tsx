@@ -5,6 +5,7 @@ import {
   SRD_CLASSES,
   SRD_FEATS,
   SRD_ITEMS,
+  SRD_OPTIONAL_FEATURES,
   SRD_RACES,
   SRD_SPELLS,
 } from '../../data/srd';
@@ -17,6 +18,7 @@ import {
 import { abilityMod, formatSigned, ABILITY_LABELS } from '../../rules/actorMath';
 import { evaluateSpellsForActor } from '../../rules/spellClassRules';
 import { evaluateFeatPrerequisites } from '../../rules/featPrereqRules';
+import { applyOptionalFeatureToActor } from '../../rules/optionalFeatureRules';
 import { useAppStore } from '../../store/useAppStore';
 import type {
   AbilityKey,
@@ -25,6 +27,7 @@ import type {
   Class5e,
   Feat5e,
   Item5e,
+  OptionalFeature5e,
   Race5e,
   Spell5e,
 } from '../../types/dnd';
@@ -51,6 +54,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
   const { items: rawItems } = useCompendiumCategory<Item5e>('item');
   const { items: rawSpells } = useCompendiumCategory<Spell5e>('spell');
   const { items: rawFeats } = useCompendiumCategory<Feat5e>('feat');
+  const { items: rawOpts } = useCompendiumCategory<OptionalFeature5e>('optionalfeature');
 
   const classesList = rawClasses.length > 0 ? rawClasses : SRD_CLASSES;
   const racesList = rawRaces.length > 0 ? rawRaces : SRD_RACES;
@@ -58,6 +62,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
   const itemsList = rawItems.length > 0 ? rawItems : SRD_ITEMS;
   const spellsList = rawSpells.length > 0 ? rawSpells : SRD_SPELLS;
   const featsList = rawFeats.length > 0 ? rawFeats : SRD_FEATS;
+  const optsList = rawOpts.length > 0 ? rawOpts : SRD_OPTIONAL_FEATURES;
 
   const [step, setStep] = useState(0);
   const [name, setName] = useState('Theren');
@@ -74,6 +79,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>(['item-quarterstaff', 'item-potion-healing']);
   const [selectedSpellIds, setSelectedSpellIds] = useState<string[]>(['sp-fire-bolt', 'sp-shield', 'sp-magic-missile']);
   const [selectedFeatIds, setSelectedFeatIds] = useState<string[]>(['feat-tough-2024']);
+  const [selectedOptIds, setSelectedOptIds] = useState<string[]>([]);
   const [itemSearch, setItemSearch] = useState('');
   const [spellSearch, setSpellSearch] = useState('');
   const [spawnImmediately, setSpawnImmediately] = useState(true);
@@ -123,7 +129,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
   };
 
   const handleFinalize = async () => {
-    const finalActor = buildCharacterFromWizard({
+    let finalActor = buildCharacterFromWizard({
       name,
       level,
       classDef,
@@ -139,6 +145,9 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
       ownerPlayerId: perspective === 'GM' ? 'player-aldric' : perspective,
       edition: settings.ruleset === '2014' ? '2014' : '2024',
     });
+    for (const opt of optsList.filter((o) => selectedOptIds.includes(o.id))) {
+      finalActor = applyOptionalFeatureToActor(finalActor, opt);
+    }
 
     await saveActorToVault(finalActor);
     if (spawnImmediately) {
@@ -479,10 +488,49 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
               })}
             </div>
 
+            {/* Optional Features (Invocations / Metamagic / Fighting Styles / Maneuvers) */}
+            <div className="space-y-2 rounded-xl border border-purple-500/35 bg-purple-950/20 p-3">
+              <div className="text-[11px] font-bold text-purple-200">
+                Optional Features (Invocations / Metamagic / Fighting Styles / Maneuvers) — เลือกได้ ({selectedOptIds.length})
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
+                {optsList.slice(0, 40).map((opt) => {
+                  const checked = selectedOptIds.includes(opt.id);
+                  return (
+                    <label
+                      key={opt.id}
+                      className={`flex items-start gap-2 rounded-lg border p-2 cursor-pointer ${
+                        checked ? 'border-purple-400 bg-purple-500/20' : 'border-slate-800 bg-slate-950'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedOptIds((ids) =>
+                            ids.includes(opt.id) ? ids.filter((x) => x !== opt.id) : [...ids, opt.id]
+                          )
+                        }
+                      />
+                      <div className="min-w-0">
+                        <div className="font-bold text-[11px] truncate">
+                          {opt.name}{' '}
+                          <span className="rounded bg-slate-800 px-1 py-0.5 text-[9px] text-purple-300 font-normal">
+                            {opt.featureType.join('/')}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 truncate">{opt.description}</div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-3 flex items-center justify-between">
               <div>
                 <div className="font-black text-sm text-white">{name} — {raceDef.name} {classDef.className} Lv {level}</div>
-                <div className="text-[11px] text-slate-300">Max HP ~{previewActor.maxHp} • AC {previewActor.ac} • Spells {selectedSpellIds.length} • Feats {selectedFeatIds.length}</div>
+                <div className="text-[11px] text-slate-300">Max HP ~{previewActor.maxHp} • AC {previewActor.ac} • Spells {selectedSpellIds.length} • Feats {selectedFeatIds.length} • Opts {selectedOptIds.length}</div>
               </div>
               <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
                 <input type="checkbox" checked={spawnImmediately} onChange={(e) => setSpawnImmediately(e.target.checked)} />

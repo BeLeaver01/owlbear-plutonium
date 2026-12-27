@@ -1,5 +1,6 @@
 import OBR, { buildShape, buildText, type Item } from '@owlbear-rodeo/sdk';
-import type { ActorSheet, PlayerVisibilityMode, SceneTokenItem } from '../types/dnd';
+import type { ActorSheet, MapAuraOrZone, PlayerVisibilityMode, SceneTokenItem } from '../types/dnd';
+import { getAuraCenter } from '../rules/spatialEngine';
 import { getHealthStatusLabel } from './metadata';
 
 export interface TokenOverlayDescriptor {
@@ -426,4 +427,132 @@ export async function syncLocalOverlaysToObr(
 export function resetLocalOverlayCache(): void {
   activeIdsByToken.clear();
   prevPlanCache = {};
+  activeAuraIds = [];
+  prevAuraSig = '';
 }
+
+let activeAuraIds: string[] = [];
+let prevAuraSig = '';
+
+export interface AuraOverlayDescriptor {
+  id: string;
+  center: { x: number; y: number };
+  radiusPx: number;
+  name: string;
+  radiusFt: number;
+  color: string;
+  kind: 'aura' | 'zone';
+  attachToTokenId?: string;
+}
+
+/**
+ * Pure descriptor computation for persistent map auras/zones (zero OBR SDK calls).
+ */
+export function computeAuraOverlayDescriptors(
+  mapAuras: MapAuraOrZone[],
+  tokens: SceneTokenItem[],
+  gridDpi: number
+): AuraOverlayDescriptor[] {
+  const dpi = gridDpi > 0 ? gridDpi : 150;
+  const descriptors: AuraOverlayDescriptor[] = [];
+  for (const aura of mapAuras) {
+    const center = getAuraCenter(aura, tokens);
+    if (!center) continue;
+    const radiusPx = Math.max(24, (aura.radiusFt / 5) * dpi);
+    descriptors.push({
+      id: aura.id,
+      center,
+      radiusPx,
+      name: aura.name,
+      radiusFt: aura.radiusFt,
+      color: aura.color,
+      kind: aura.kind,
+      attachToTokenId:
+        aura.kind === 'aura' && tokens.some((t) => t.id === aura.ownerTokenId)
+          ? aura.ownerTokenId
+          : undefined,
+    });
+  }
+  return descriptors;
+}
+
+/**
+ * Pure builder producing local OBR overlay shapes & labels for persistent map auras/zones.
+ */
+export function buildAuraOverlayItems(
+  mapAuras: MapAuraOrZone[],
+  tokens: SceneTokenItem[],
+  gridDpi: number
+): Item[] {
+  const items: Item[] = [];
+  for (const d of computeAuraOverlayDescriptors(mapAuras, tokens, gridDpi)) {
+    const idBase = `plutonium-aura-${d.id}`;
+    const shapeBuilder = buildShape()
+      .id(`${idBase}-ring`)
+      .shapeType('CIRCLE')
+      .position(d.center)
+      .width(d.radiusPx * 2)
+      .height(d.radiusPx * 2)
+      .fillColor(d.color)
+      .fillOpacity(d.kind === 'aura' ? 0.1 : 0.16)
+      .strokeColor(d.color)
+      .strokeOpacity(0.85)
+      .strokeWidth(3)
+      .locked(true)
+      .disableHit(true)
+      .layer('ATTACHMENT');
+    if (d.kind === 'zone') {
+      shapeBuilder.strokeDash([10, 6]);
+    } else if (d.attachToTokenId) {
+      shapeBuilder.attachedTo(d.attachToTokenId).disableAttachmentBehavior(['ROTATION']);
+    }
+    items.push(shapeBuilder.build());
+    items.push(
+      buildText()
+        .id(`${idBase}-lbl`)
+        .plainText(`${d.name} (${d.radiusFt} ft)`)
+        .position({ x: d.center.x - 80, y: d.center.y - d.radiusPx - 20 })
+        .fontSize(12)
+        .fontWeight(700)
+        .textAlign('CENTER')
+        .fillColor(d.color)
+        .strokeColor('#0f172a')
+        .strokeWidth(3)
+        .locked(true)
+        .disableHit(true)
+        .layer('ATTACHMENT')
+        .build()
+    );
+  }
+  return items;
+}
+
+export async function syncAuraOverlaysToObr(
+  mapAuras: MapAuraOrZone[],
+  tokens: SceneTokenItem[],
+  gridDpi: number
+): Promise<number> {
+  const sig = JSON.stringify(
+    mapAuras.map((a) => {
+      const c = getAuraCenter(a, tokens);
+      return [a.id, a.radiusFt, a.kind, a.color, c?.x, c?.y];
+    })
+  );
+  if (!OBR.isAvailable || sig === prevAuraSig) {
+    prevAuraSig = sig;
+    return activeAuraIds.length;
+  }
+  const ready = await OBR.scene.isReady();
+  if (!ready) return 0;
+  if (activeAuraIds.length > 0) {
+    await OBR.scene.local.deleteItems(activeAuraIds);
+  }
+  const items = buildAuraOverlayItems(mapAuras, tokens, gridDpi);
+  activeAuraIds = items.map((i) => i.id);
+  if (items.length > 0) {
+    await OBR.scene.local.addItems(items);
+  }
+  prevAuraSig = sig;
+  return items.length;
+}
+

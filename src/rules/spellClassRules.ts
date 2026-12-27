@@ -152,6 +152,7 @@ export function spellToActorEntry(
     conditionDuration: spell.conditionDuration,
     autoTriggers: spell.autoTriggers,
     grantsEffect: spell.grantsEffect,
+    grantsAuraOrZone: spell.grantsAuraOrZone,
     description: spell.description,
   };
 }

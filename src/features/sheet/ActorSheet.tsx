@@ -56,6 +56,7 @@ import type {
   DamageType,
   Feat5e,
   Item5e,
+  OptionalFeature5e,
   ResourceResetType,
   SkillKey,
   Spell5e,
@@ -92,9 +93,14 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
   const addActorBuff = useAppStore((s) => s.addActorBuff);
   const removeActorBuff = useAppStore((s) => s.removeActorBuff);
   const clearActorConcentration = useAppStore((s) => s.clearActorConcentration);
+  const spendLegendaryAction = useAppStore((s) => s.spendLegendaryAction);
+  const equipOptionalFeature = useAppStore((s) => s.equipOptionalFeature);
+  const unequipOptionalFeature = useAppStore((s) => s.unequipOptionalFeature);
+  const toggleWeaponMastery = useAppStore((s) => s.toggleWeaponMastery);
 
   const { items: compendiumSpells } = useCompendiumCategory<Spell5e>('spell');
   const { items: compendiumFeats } = useCompendiumCategory<Feat5e>('feat');
+  const { items: compendiumOptFeatures } = useCompendiumCategory<OptionalFeature5e>('optionalfeature');
   const { items: compendiumItems } = useCompendiumCategory<Item5e>('item');
   const { items: compendiumConditions } = useCompendiumCategory<Condition5e>('condition');
 
@@ -106,6 +112,8 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
   const [showMassPrepare, setShowMassPrepare] = useState(false);
   const [showFeatBrowser, setShowFeatBrowser] = useState(false);
   const [featSearch, setFeatSearch] = useState('');
+  const [optFilter, setOptFilter] = useState<string>('ALL');
+  const [optSearch, setOptSearch] = useState('');
   const [showShop, setShowShop] = useState(false);
   const [shopSearch, setShopSearch] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -346,7 +354,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
           { id: 'main', label: 'Stats & Skills', icon: Shield },
           { id: 'actions', label: 'Actions', icon: Swords },
           { id: 'spells', label: `Spells (${actor.spells.length})`, icon: Sparkles },
-          { id: 'feats', label: `Feats (${actor.feats.length})`, icon: Award },
+          { id: 'feats', label: `Feats & Opts (${actor.feats.length + (actor.optionalFeatures?.length || 0)})`, icon: Award },
           { id: 'inventory', label: `Inventory (${actor.inventory.length})`, icon: Backpack },
           { id: 'effects', label: 'Conditions', icon: Heart },
         ].map(({ id, label, icon: Icon }) => (
@@ -436,6 +444,40 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                 >
                   เลิกใช้
                 </button>
+              </div>
+            )}
+
+            {/* Boss Legendary Actions Bar */}
+            {actor.legendaryMax && actor.legendaryMax > 0 && (
+              <div className="flex items-center justify-between rounded-xl border border-purple-500/45 bg-purple-950/35 px-3 py-2 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="font-black text-purple-200">👑 Legendary Actions</span>
+                  <span className="font-mono font-bold text-purple-100">
+                    {actor.legendaryCurrent ?? actor.legendaryMax}/{actor.legendaryMax}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    disabled={isFrozenForUser || (actor.legendaryCurrent ?? actor.legendaryMax) <= 0}
+                    onClick={() => spendLegendaryAction(actor.id, 1)}
+                    className="rounded bg-purple-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-purple-500 cursor-pointer disabled:opacity-35"
+                  >
+                    ใช้ LA (-1)
+                  </button>
+                  <button
+                    disabled={isFrozenForUser}
+                    onClick={() =>
+                      updateActor(actor.id, (a) => ({
+                        ...a,
+                        legendaryCurrent: a.legendaryMax,
+                        updatedAt: Date.now(),
+                      }))
+                    }
+                    className="rounded border border-purple-500/40 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-purple-200 hover:bg-slate-800 cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                </div>
               </div>
             )}
 
@@ -713,6 +755,17 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                     {act.isHeavyWeapon && (
                       <span className="ml-1 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-300">
                         Heavy
+                      </span>
+                    )}
+                    {act.mastery && (
+                      <span
+                        className={`ml-1 rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                          act.mastered
+                            ? 'bg-emerald-500/25 border border-emerald-400/50 text-emerald-200'
+                            : 'bg-slate-800 text-slate-400'
+                        }`}
+                      >
+                        {act.mastered ? '★ ' : ''}{act.mastery}
                       </span>
                     )}
                   </div>
@@ -1010,6 +1063,105 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                 </div>
               ))}
             </div>
+
+            {/* Optional Features Picker (EI / MM / FS / MV:B) */}
+            <div className="space-y-2 pt-3 border-t border-slate-800">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-bold text-purple-200">
+                  Optional Features ({actor.optionalFeatures?.length || 0}) — Invocations / Metamagic / Styles / Maneuvers
+                </div>
+              </div>
+
+              {(actor.optionalFeatures || []).length > 0 && (
+                <div className="space-y-1.5">
+                  {(actor.optionalFeatures || []).map((opt) => (
+                    <div key={opt.featureId} className="flex items-start justify-between gap-2 rounded-xl border border-purple-500/35 bg-purple-950/20 p-2.5">
+                      <div className="min-w-0">
+                        <div className="font-bold flex items-center gap-1.5 flex-wrap text-purple-100">
+                          <span>{opt.name}</span>
+                          <span className="rounded bg-purple-500/25 px-1.5 py-0.5 text-[9px] text-purple-200">
+                            {opt.featureType.join('/')}
+                          </span>
+                          <span className="text-[9px] text-slate-400 font-normal">{opt.source}</span>
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-slate-300">{opt.description}</div>
+                      </div>
+                      <button
+                        disabled={isFrozenForUser}
+                        onClick={() => {
+                          unequipOptionalFeature(actor.id, opt.featureId);
+                          notify(`ถอด ${opt.name} แล้ว`);
+                        }}
+                        className="rounded p-1 text-slate-400 hover:text-rose-400 cursor-pointer shrink-0 disabled:opacity-30"
+                        title={`ลบ ${opt.name}`}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="rounded-xl border border-slate-700 bg-slate-950 p-2.5 space-y-2">
+                <div className="flex flex-wrap items-center gap-1">
+                  {(['ALL', 'EI', 'MM', 'FS', 'MV:B'] as const).map((code) => (
+                    <button
+                      key={code}
+                      onClick={() => setOptFilter(code)}
+                      className={`rounded px-2 py-0.5 text-[10px] font-bold cursor-pointer ${
+                        optFilter === code
+                          ? 'bg-purple-600 text-white'
+                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {code === 'ALL' ? 'All' : code}
+                    </button>
+                  ))}
+                  <input
+                    value={optSearch}
+                    onChange={(e) => setOptSearch(e.target.value)}
+                    placeholder={`ค้นหา (${compendiumOptFeatures.length})...`}
+                    className="ml-auto w-36 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] focus:border-purple-400 focus:outline-none"
+                  />
+                </div>
+                <div className="max-h-48 overflow-y-auto space-y-1.5">
+                  {compendiumOptFeatures
+                    .filter((o) => optFilter === 'ALL' || o.featureType.some((t) => t.toUpperCase().includes(optFilter)))
+                    .filter((o) => !optSearch.trim() || o.name.toLowerCase().includes(optSearch.toLowerCase()))
+                    .slice(0, 60)
+                    .map((opt) => {
+                      const owned = (actor.optionalFeatures || []).some((x) => x.featureId === opt.id);
+                      return (
+                        <div key={opt.id} className="flex items-start justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900 p-2">
+                          <div className="min-w-0">
+                            <div className="font-bold text-[11px] flex items-center gap-1 flex-wrap">
+                              <span>{opt.name}</span>
+                              <span className="rounded bg-slate-800 px-1 py-0.5 text-[9px] text-purple-300 font-normal">
+                                {opt.featureType.join('/')}
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-slate-400 truncate">{opt.description}</div>
+                          </div>
+                          {owned ? (
+                            <span className="text-[10px] font-bold text-emerald-400 shrink-0">มีแล้ว</span>
+                          ) : (
+                            <button
+                              disabled={isFrozenForUser}
+                              onClick={() => {
+                                equipOptionalFeature(actor.id, opt);
+                                notify(`เพิ่ม ${opt.name} เรียบร้อย`);
+                              }}
+                              className="rounded bg-purple-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-purple-500 shrink-0 cursor-pointer disabled:opacity-40"
+                            >
+                              + เลือก
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -1120,6 +1272,27 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         }`}
                       >
                         {item.equipped ? 'สวมใส่อยู่' : 'Equip'}
+                      </button>
+                    )}
+                    {item.weapon?.mastery && (
+                      <button
+                        disabled={isFrozenForUser}
+                        onClick={() => {
+                          toggleWeaponMastery(actor.id, item.instanceId);
+                          notify(
+                            item.mastered
+                              ? `ปิด Mastery (${item.weapon!.mastery}) บน ${item.name}`
+                              : `เปิด Mastery (${item.weapon!.mastery}) บน ${item.name}`
+                          );
+                        }}
+                        className={`rounded px-2 py-1 text-[10px] font-bold uppercase cursor-pointer ${
+                          item.mastered
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-800 text-emerald-300 border border-emerald-500/35'
+                        }`}
+                        title="สลับสถานะ Weapon Mastery (2024)"
+                      >
+                        {item.mastered ? '★ ' : ''}{item.weapon.mastery}
                       </button>
                     )}
                     {item.reqAttune && (

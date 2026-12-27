@@ -8,6 +8,8 @@ import type {
   CombatToggleOption,
   FloatingToast,
   JournalEntry,
+  MapAuraOrZone,
+  OptionalFeature5e,
   PendingCheckPrompt,
   ReactionPrompt,
   ResourcePool,
@@ -43,10 +45,12 @@ import {
   SRD_SPELLS,
   SRD_ITEMS,
   SRD_FEATS,
+  SRD_OPTIONAL_FEATURES,
   SRD_RACES,
   SRD_CLASSES,
   SRD_BACKGROUNDS,
 } from '../data/srd';
+import { enrichMagicItemAutomation, enrichSpellAutomation } from '../data/automationParsers';
 import {
   applyConditionToActor,
   applyDamageToActor,
@@ -62,12 +66,21 @@ import {
   abilityMod,
   getEffectiveAbilities,
   getInitiativeModifier,
+  getSpellSaveDc,
   resetActorResources,
   tickActiveEffectsRound,
 } from '../rules/actorMath';
-import { item5eToInventory, recalculateActorAc } from '../rules/inventoryEngine';
+import { item5eToInventory, recalculateActorAc, toggleWeaponMastered } from '../rules/inventoryEngine';
 import { spellToActorEntry, grantSpellAsDm, getSpellSlotsForClassLevels } from '../rules/spellClassRules';
 import { applyFeatToActor } from '../rules/featPrereqRules';
+import { applyOptionalFeatureToActor, removeOptionalFeatureFromActor } from '../rules/optionalFeatureRules';
+import {
+  DEFAULT_PX_PER_5FT,
+  distanceFtBetweenTokens,
+  evaluateAurasForTurn,
+  getAuraSaveBonusForToken,
+  pushTokenPositionAway,
+} from '../rules/spatialEngine';
 import { saveCharacterToVault, deleteCharacterFromVault, ensureSeeded, listVaultCharacters, listJournals, saveJournal } from '../data/db';
 import {
   liveApplyPauseLocks,
@@ -95,6 +108,7 @@ export interface SceneSnapshot {
   actors: Record<string, ActorSheet>;
   combat: CombatState;
   aoeTemplates: ActiveAoeTemplate[];
+  mapAuras?: MapAuraOrZone[];
   lockedBeforePause?: Record<string, boolean>;
 }
 
@@ -388,26 +402,26 @@ export function createInitialScenes(): Record<SceneId, SceneSnapshot> {
     aoeTemplates: [],
   };
 
-  // Scene 3: v1.3.0 Automation Arena (Species, Feats, Magic Items, Resources & Reactions)
+  // Scene 3: v1.5.0 Full Automation Arena (Weapon Mastery, Reactions, Auras, Boss & Optional Features)
   const fighterCls = SRD_CLASSES.find((c) => c.className === 'Fighter')!;
-  const sorcererCls = SRD_CLASSES.find((c) => c.className === 'Sorcerer')!;
+  const wizardCls = SRD_CLASSES.find((c) => c.className === 'Wizard')!;
   const rogueCls = SRD_CLASSES.find((c) => c.className === 'Rogue')!;
-  const barbCls = SRD_CLASSES.find((c) => c.className === 'Barbarian')!;
+  const paladinCls = SRD_CLASSES.find((c) => c.className === 'Paladin')!;
   const soldierBg = SRD_BACKGROUNDS.find((b) => b.name === 'Soldier')!;
   const sageBg = SRD_BACKGROUNDS.find((b) => b.name === 'Sage')!;
   const criminalBg = SRD_BACKGROUNDS.find((b) => b.name === 'Criminal')!;
 
+  const humanRace = SRD_RACES.find((r) => r.name === 'Human')!;
+  const elfRace = SRD_RACES.find((r) => r.name === 'Elf')!;
   const orcRace = SRD_RACES.find((r) => r.id === 'race-orc-2024')!;
-  const dragonbornRace = SRD_RACES.find((r) => r.id === 'race-dragonborn-2024')!;
   const halflingRace = SRD_RACES.find((r) => r.id === 'race-halfling-2024')!;
-  const goliathRace = SRD_RACES.find((r) => r.id === 'race-goliath-2024')!;
 
   const gwm2014 = SRD_FEATS.find((f) => f.id === 'feat-gwm-2014')!;
   const lucky2024 = SRD_FEATS.find((f) => f.id === 'feat-lucky-2024')!;
-  const ss2014 = SRD_FEATS.find((f) => f.id === 'feat-sharpshooter-2014')!;
   const alert2024 = SRD_FEATS.find((f) => f.id === 'feat-alert-2024')!;
+  const warCasterFeat = SRD_FEATS.find((f) => f.name.toLowerCase().includes('war caster'));
 
-  const greatsword1: Item5e = {
+  const greatsword1: Item5e = enrichMagicItemAutomation({
     id: 'arena-greatsword-plus1',
     name: 'Greatsword +1',
     category: 'item',
@@ -417,7 +431,7 @@ export function createInitialScenes(): Record<SceneId, SceneSnapshot> {
     rarity: 'uncommon',
     costGp: 500,
     weightLb: 6,
-    description: 'ดาบใหญ่เวทมนตร์ +1 to attack and damage (Heavy, Two-Handed)',
+    description: 'ดาบใหญ่เวทมนตร์ +1 to attack and damage (Heavy, Two-Handed, Mastery: Graze)',
     weapon: {
       kind: 'martial',
       range: 'melee',
@@ -425,27 +439,170 @@ export function createInitialScenes(): Record<SceneId, SceneSnapshot> {
       damageType: 'slashing',
       properties: ['Heavy', 'Two-Handed'],
       magicBonus: 1,
+      mastery: 'graze',
     },
-  };
-  const cloakProt = SRD_ITEMS.find((i) => i.name === 'Cloak of Protection')!;
-  const wandFire = SRD_ITEMS.find((i) => i.name === 'Wand of Fireballs')!;
-  const shortbowItem = SRD_ITEMS.find((i) => i.name === 'Shortbow') || SRD_ITEMS.find((i) => i.weapon?.range === 'ranged')!;
-  const beltHill: Item5e = {
-    id: 'arena-belt-hill',
-    name: 'Belt of Hill Giant Strength',
+  });
+  const warhammerItem: Item5e = enrichMagicItemAutomation({
+    id: 'arena-warhammer-push',
+    name: 'Warhammer',
     category: 'item',
-    source: 'DMG',
-    edition: '2014',
-    itemType: 'wondrous',
-    rarity: 'rare',
-    costGp: 4000,
-    weightLb: 1,
-    reqAttune: true,
-    description: 'While wearing this belt, your Strength score changes to 21.',
-    modifiers: [{ target: 'str_set', value: 21 }],
-  };
+    source: 'XPHB',
+    edition: '2024',
+    itemType: 'weapon',
+    rarity: 'none',
+    costGp: 15,
+    weightLb: 2,
+    description: 'ค้อนศึก (Versatile 1d10, Mastery: Push 10 ft)',
+    weapon: {
+      kind: 'martial',
+      range: 'melee',
+      damageDice: '1d8',
+      damageType: 'bludgeoning',
+      properties: ['Versatile (1d10)'],
+      mastery: 'push',
+    },
+  });
+  const longswordSap: Item5e = enrichMagicItemAutomation({
+    id: 'arena-longsword-sap',
+    name: 'Longsword +1',
+    category: 'item',
+    source: 'XPHB',
+    edition: '2024',
+    itemType: 'weapon',
+    rarity: 'uncommon',
+    costGp: 500,
+    weightLb: 3,
+    description: 'ดาบยาวเวทมนตร์ +1 (Versatile 1d10, Mastery: Sap)',
+    weapon: {
+      kind: 'martial',
+      range: 'melee',
+      damageDice: '1d8',
+      damageType: 'slashing',
+      properties: ['Versatile (1d10)'],
+      magicBonus: 1,
+      mastery: 'sap',
+    },
+  });
+  const rapierVex: Item5e = enrichMagicItemAutomation({
+    id: 'arena-rapier-vex',
+    name: 'Rapier +1',
+    category: 'item',
+    source: 'XPHB',
+    edition: '2024',
+    itemType: 'weapon',
+    rarity: 'uncommon',
+    costGp: 500,
+    weightLb: 2,
+    description: 'ดาบเรเปียร์เวทมนตร์ +1 (Finesse, Mastery: Vex)',
+    weapon: {
+      kind: 'martial',
+      range: 'melee',
+      damageDice: '1d8',
+      damageType: 'piercing',
+      properties: ['Finesse'],
+      magicBonus: 1,
+      mastery: 'vex',
+    },
+  });
+  const chainMail = SRD_ITEMS.find((i) => i.name === 'Chain Mail')!;
+  const shieldItem = SRD_ITEMS.find((i) => i.name === 'Shield')!;
+  const cloakProt = SRD_ITEMS.find((i) => i.name === 'Cloak of Protection')!;
 
-  const korak = buildCharacterFromWizard({
+  const precisionOpt = SRD_OPTIONAL_FEATURES.find((o) => o.name === 'Precision Attack');
+
+  let serAldric = buildCharacterFromWizard({
+    name: 'Ser Aldric',
+    level: 6,
+    classDef: paladinCls,
+    raceDef: humanRace,
+    bgDef: soldierBg,
+    abilities: { str: 16, dex: 10, con: 14, int: 10, wis: 12, cha: 16 },
+    selectedSpellDefs: SRD_SPELLS.filter((s) => ['Shield of Faith', 'Bless', 'Cure Wounds'].includes(s.name)).map(enrichSpellAutomation),
+    selectedFeatDefs: [],
+    selectedItemDefs: [chainMail, shieldItem, longswordSap].filter(Boolean),
+    startingGoldGp: 150,
+    ownerPlayerId: 'player-aldric',
+    edition: '2024',
+  });
+  serAldric.id = 'actor-ser-aldric';
+  serAldric.inventory = serAldric.inventory.map((i) => (i.weapon ? { ...i, equipped: true, mastered: true } : i));
+  serAldric.ac = recalculateActorAc(serAldric);
+
+  const arenaLyraSpells = [
+    ...SRD_SPELLS.filter((s) => ['Fire Bolt', 'Fireball', 'Shield', 'Mage Armor'].includes(s.name)).map(enrichSpellAutomation),
+    enrichSpellAutomation({
+      id: 'sp-arena-absorb',
+      name: 'Absorb Elements',
+      category: 'spell',
+      source: 'XGE',
+      edition: '2014',
+      level: 1,
+      school: 'Abjuration',
+      castingTime: '1 Reaction',
+      range: 'Self',
+      components: 'S',
+      duration: '1 round',
+      concentration: false,
+      ritual: false,
+      classes: ['Wizard', 'Sorcerer', 'Druid', 'Ranger', 'Artificer'],
+      description: 'Reaction: resist acid/cold/fire/lightning/thunder damage and add +1d6 on next melee hit.',
+    }),
+    enrichSpellAutomation({
+      id: 'sp-arena-counterspell',
+      name: 'Counterspell',
+      category: 'spell',
+      source: 'PHB',
+      edition: '2014',
+      level: 3,
+      school: 'Abjuration',
+      castingTime: '1 Reaction',
+      range: '60 ft',
+      components: 'S',
+      duration: 'Instantaneous',
+      concentration: false,
+      ritual: false,
+      classes: ['Wizard', 'Sorcerer', 'Warlock'],
+      description: 'Reaction: interrupt a creature casting a spell within 60 ft.',
+    }),
+    enrichSpellAutomation({
+      id: 'sp-arena-sg',
+      name: 'Spirit Guardians',
+      category: 'spell',
+      source: 'PHB',
+      edition: '2014',
+      level: 3,
+      school: 'Conjuration',
+      castingTime: '1 Action',
+      range: 'Self (15-foot radius)',
+      components: 'V, S, M',
+      duration: 'Concentration, 10 minutes',
+      concentration: true,
+      ritual: false,
+      classes: ['Cleric', 'Wizard'],
+      description: 'Enemies starting their turn within 15 ft make a WIS Save or take 3d8 radiant damage (half on save).',
+    }),
+  ];
+  const lyraArena = buildCharacterFromWizard({
+    name: 'Lyra',
+    level: 5,
+    classDef: wizardCls,
+    raceDef: elfRace,
+    bgDef: sageBg,
+    abilities: { str: 8, dex: 14, con: 14, int: 18, wis: 12, cha: 10 },
+    selectedSpellDefs: arenaLyraSpells,
+    selectedFeatDefs: warCasterFeat ? [warCasterFeat] : [],
+    selectedItemDefs: cloakProt ? [cloakProt] : [],
+    startingGoldGp: 180,
+    ownerPlayerId: 'player-lyra',
+    edition: '2024',
+  });
+  lyraArena.id = 'actor-lyra-arena';
+  lyraArena.inventory = lyraArena.inventory.map((i) =>
+    i.name === 'Cloak of Protection' ? { ...i, equipped: true, attuned: true } : i
+  );
+  lyraArena.ac = recalculateActorAc(lyraArena);
+
+  let korak = buildCharacterFromWizard({
     name: 'Korak',
     level: 5,
     classDef: fighterCls,
@@ -455,35 +612,14 @@ export function createInitialScenes(): Record<SceneId, SceneSnapshot> {
     abilities: { str: 16, dex: 12, con: 15, int: 8, wis: 10, cha: 10 },
     selectedSpellDefs: [],
     selectedFeatDefs: [gwm2014, alert2024],
-    selectedItemDefs: [greatsword1],
+    selectedItemDefs: [greatsword1, warhammerItem],
     startingGoldGp: 100,
     ownerPlayerId: 'player-aldric',
     edition: '2024',
   });
   korak.id = 'actor-korak';
-  korak.inventory = korak.inventory.map((i) => (i.weapon ? { ...i, equipped: true } : i));
-
-  const pyra = buildCharacterFromWizard({
-    name: 'Pyra',
-    level: 5,
-    classDef: sorcererCls,
-    subclassName: sorcererCls.subclasses[0]?.name,
-    raceDef: dragonbornRace,
-    speciesAncestry: 'red',
-    bgDef: sageBg,
-    abilities: { str: 10, dex: 14, con: 14, int: 10, wis: 12, cha: 17 },
-    selectedSpellDefs: SRD_SPELLS.filter((s) => ['Fire Bolt', 'Fireball', 'Shield'].includes(s.name)),
-    selectedFeatDefs: [alert2024],
-    selectedItemDefs: [cloakProt, wandFire].filter(Boolean),
-    startingGoldGp: 150,
-    ownerPlayerId: 'player-lyra',
-    edition: '2024',
-  });
-  pyra.id = 'actor-pyra';
-  pyra.inventory = pyra.inventory.map((i) =>
-    i.name === 'Cloak of Protection' ? { ...i, equipped: true, attuned: true } : i
-  );
-  pyra.ac = recalculateActorAc(pyra);
+  korak.inventory = korak.inventory.map((i) => (i.weapon ? { ...i, equipped: true, mastered: true } : i));
+  if (precisionOpt) korak = applyOptionalFeatureToActor(korak, precisionOpt);
 
   const pip = buildCharacterFromWizard({
     name: 'Pip',
@@ -494,87 +630,125 @@ export function createInitialScenes(): Record<SceneId, SceneSnapshot> {
     bgDef: criminalBg,
     abilities: { str: 8, dex: 17, con: 14, int: 12, wis: 12, cha: 10 },
     selectedSpellDefs: [],
-    selectedFeatDefs: [lucky2024, ss2014],
-    selectedItemDefs: [shortbowItem].filter(Boolean),
+    selectedFeatDefs: [lucky2024],
+    selectedItemDefs: [rapierVex],
     startingGoldGp: 120,
     ownerPlayerId: 'player-aldric',
     edition: '2024',
   });
   pip.id = 'actor-pip';
-  pip.inventory = pip.inventory.map((i) => (i.weapon ? { ...i, equipped: true } : i));
+  pip.inventory = pip.inventory.map((i) => (i.weapon ? { ...i, equipped: true, mastered: true } : i));
 
-  const thrain = buildCharacterFromWizard({
-    name: 'Thrain',
-    level: 5,
-    classDef: barbCls,
-    subclassName: barbCls.subclasses[0]?.name,
-    raceDef: goliathRace,
-    speciesAncestry: 'stone',
-    bgDef: soldierBg,
-    abilities: { str: 15, dex: 14, con: 16, int: 8, wis: 10, cha: 10 },
-    selectedSpellDefs: [],
-    selectedFeatDefs: [],
-    selectedItemDefs: [beltHill, greatsword1],
-    startingGoldGp: 80,
-    ownerPlayerId: 'player-lyra',
-    edition: '2024',
-  });
-  thrain.id = 'actor-thrain';
-  thrain.inventory = thrain.inventory.map((i) =>
-    i.name === 'Belt of Hill Giant Strength'
-      ? { ...i, equipped: true, attuned: true }
-      : i.weapon
-        ? { ...i, equipped: true }
-        : i
+  const dreadLich = monsterToActorSheet(
+    SRD_MONSTERS.find((m) => m.type.toLowerCase().includes('undead') && m.legendaryMax) || SRD_MONSTERS[0]
   );
-  thrain.ac = recalculateActorAc(thrain);
+  dreadLich.id = 'actor-dread-lich';
+  dreadLich.name = 'Dread Lich';
+  dreadLich.type = 'Undead';
+  dreadLich.ac = 14;
+  dreadLich.acBaseOverride = 14;
+  dreadLich.hp = 135;
+  dreadLich.maxHp = 135;
+  dreadLich.legendaryMax = 3;
+  dreadLich.legendaryCurrent = 3;
+  dreadLich.spellcastingAbility = 'int';
+  dreadLich.spellSlots = [
+    { level: 1, max: 4, current: 4 },
+    { level: 3, max: 3, current: 3 },
+  ];
+  dreadLich.spells = SRD_SPELLS.filter((s) => ['Fireball', 'Shield'].includes(s.name)).map((s) =>
+    spellToActorEntry(enrichSpellAutomation(s), { prepared: true })
+  );
+  dreadLich.resources = [
+    {
+      id: 'res-legendary_resistance',
+      name: 'Legendary Resistance',
+      source: 'Boss Trait',
+      current: 3,
+      max: 3,
+      reset: 'long_rest',
+    },
+  ];
+  dreadLich.actions = [
+    {
+      id: 'lich-touch',
+      name: 'Paralyzing Touch',
+      category: 'action',
+      attackBonus: 7,
+      attackType: 'melee',
+      reachOrRange: '5 ft',
+      damageDice: '3d6',
+      damageType: 'cold',
+      description: 'Melee Spell Attack: +7 to hit, 3d6 cold damage.',
+    },
+    {
+      id: 'lich-fireball',
+      name: 'Fireball (Boss)',
+      category: 'action',
+      saveAbility: 'dex',
+      saveDc: 15,
+      halfOnSave: true,
+      damageDice: '6d6',
+      damageType: 'fire',
+      aoe: { shape: 'sphere', sizeFt: 20 },
+      description: 'Boss Fireball: DC 15 DEX Save, 6d6 fire damage (half on save).',
+    },
+  ];
 
-  const arenaOgre = monsterToActorSheet(
-    SRD_MONSTERS.find((m) => m.name === 'Owlbear') || SRD_MONSTERS[0]
-  );
-  arenaOgre.id = 'actor-arena-ogre';
-  arenaOgre.name = 'Arena Ogre';
-  arenaOgre.ac = 11;
-  arenaOgre.acBaseOverride = 11;
-  arenaOgre.hp = 59;
-  arenaOgre.maxHp = 59;
+  const scene3Auras: MapAuraOrZone[] = [
+    {
+      id: 'aura-aldric-prot',
+      kind: 'aura',
+      name: 'Aura of Protection',
+      source: 'Paladin Lv 6',
+      ownerTokenId: 'tok-ser-aldric',
+      ownerActorId: serAldric.id,
+      ownerFaction: 'pc',
+      radiusFt: 10,
+      color: '#38bdf8',
+      affects: 'allies',
+      passiveModifiers: [{ target: 'save_bonus', value: 3 }],
+    },
+  ];
 
   const scene3Arena: SceneSnapshot = {
     id: 'scene-v13-arena',
-    name: 'Scene 3: v1.3.0 Automation Arena',
+    name: 'Scene 3: v1.5.0 Full Automation Arena',
     ready: true,
     tokens: [
-      { id: 'tok-korak', name: 'Korak', imageUrl: generateSvgTokenDataUrl({ name: 'Korak', type: 'pc', isPc: true, accentColor: '#ef4444' }), position: { x: 470, y: 185 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: korak.id, kind: 'pc', ownerPlayerId: 'player-aldric' } },
-      { id: 'tok-pyra', name: 'Pyra', imageUrl: generateSvgTokenDataUrl({ name: 'Pyra', type: 'pc', isPc: true, accentColor: '#f97316' }), position: { x: 470, y: 315 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: pyra.id, kind: 'pc', ownerPlayerId: 'player-lyra' } },
-      { id: 'tok-pip', name: 'Pip', imageUrl: generateSvgTokenDataUrl({ name: 'Pip', type: 'pc', isPc: true, accentColor: '#22c55e' }), position: { x: 585, y: 400 }, scale: { x: 1, y: 1 }, width: 54, height: 54, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: pip.id, kind: 'pc', ownerPlayerId: 'player-aldric' } },
-      { id: 'tok-thrain', name: 'Thrain', imageUrl: generateSvgTokenDataUrl({ name: 'Thrain', type: 'pc', isPc: true, accentColor: '#38bdf8' }), position: { x: 590, y: 205 }, scale: { x: 1, y: 1 }, width: 60, height: 60, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: thrain.id, kind: 'pc', ownerPlayerId: 'player-lyra' } },
-      { id: 'tok-arena-ogre', name: 'Arena Ogre', imageUrl: generateSvgTokenDataUrl({ name: 'Ogre', type: 'Giant', cr: '2' }), position: { x: 830, y: 255 }, scale: { x: 2, y: 2 }, width: 88, height: 88, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: arenaOgre.id, kind: 'npc' } },
+      { id: 'tok-ser-aldric', name: 'Ser Aldric', imageUrl: generateSvgTokenDataUrl({ name: 'Aldric', type: 'pc', isPc: true, accentColor: '#38bdf8' }), position: { x: 520, y: 240 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: serAldric.id, kind: 'pc', ownerPlayerId: 'player-aldric' } },
+      { id: 'tok-lyra-arena', name: 'Lyra', imageUrl: generateSvgTokenDataUrl({ name: 'Lyra', type: 'pc', isPc: true, accentColor: '#a855f7' }), position: { x: 520, y: 310 }, scale: { x: 1, y: 1 }, width: 56, height: 56, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: lyraArena.id, kind: 'pc', ownerPlayerId: 'player-lyra' } },
+      { id: 'tok-korak', name: 'Korak', imageUrl: generateSvgTokenDataUrl({ name: 'Korak', type: 'pc', isPc: true, accentColor: '#ef4444' }), position: { x: 640, y: 205 }, scale: { x: 1, y: 1 }, width: 58, height: 58, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: korak.id, kind: 'pc', ownerPlayerId: 'player-aldric' } },
+      { id: 'tok-pip', name: 'Pip', imageUrl: generateSvgTokenDataUrl({ name: 'Pip', type: 'pc', isPc: true, accentColor: '#22c55e' }), position: { x: 640, y: 315 }, scale: { x: 1, y: 1 }, width: 54, height: 54, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: pip.id, kind: 'pc', ownerPlayerId: 'player-aldric' } },
+      { id: 'tok-dread-lich', name: 'Dread Lich', imageUrl: generateSvgTokenDataUrl({ name: 'Lich', type: 'Undead', cr: '12', accentColor: '#a855f7' }), position: { x: 710, y: 255 }, scale: { x: 1.5, y: 1.5 }, width: 76, height: 76, layer: 'CHARACTER', visible: true, locked: false, metadata: { actorId: dreadLich.id, kind: 'npc' } },
     ],
     actors: {
+      [serAldric.id]: serAldric,
+      [lyraArena.id]: lyraArena,
       [korak.id]: korak,
-      [pyra.id]: pyra,
       [pip.id]: pip,
-      [thrain.id]: thrain,
-      [arenaOgre.id]: arenaOgre,
+      [dreadLich.id]: dreadLich,
     },
     combat: {
       active: true,
       round: 1,
       turnIndex: 0,
       order: [
-        { tokenId: 'tok-korak', name: 'Korak', initiative: 18, dexMod: 1 },
-        { tokenId: 'tok-pyra', name: 'Pyra', initiative: 16, dexMod: 2 },
-        { tokenId: 'tok-pip', name: 'Pip', initiative: 14, dexMod: 3 },
-        { tokenId: 'tok-thrain', name: 'Thrain', initiative: 12, dexMod: 2 },
-        { tokenId: 'tok-arena-ogre', name: 'Arena Ogre', initiative: 8, dexMod: -1 },
+        { tokenId: 'lair-action', name: 'Lair Action', initiative: 20, dexMod: -99, isLairAction: true, label: '🏰 Lair Action' },
+        { tokenId: 'tok-ser-aldric', name: 'Ser Aldric', initiative: 18, dexMod: 0 },
+        { tokenId: 'tok-korak', name: 'Korak', initiative: 16, dexMod: 1 },
+        { tokenId: 'tok-lyra-arena', name: 'Lyra', initiative: 14, dexMod: 2 },
+        { tokenId: 'tok-pip', name: 'Pip', initiative: 12, dexMod: 3 },
+        { tokenId: 'tok-dread-lich', name: 'Dread Lich', initiative: 9, dexMod: 2 },
       ],
       targetsByPlayer: {
-        GM: ['tok-arena-ogre'],
-        'player-aldric': ['tok-arena-ogre'],
-        'player-lyra': ['tok-arena-ogre'],
+        GM: ['tok-dread-lich'],
+        'player-aldric': ['tok-dread-lich'],
+        'player-lyra': ['tok-dread-lich'],
       },
     },
     aoeTemplates: [],
+    mapAuras: scene3Auras,
   };
 
   const sceneEmpty: SceneSnapshot = {
@@ -585,6 +759,7 @@ export function createInitialScenes(): Record<SceneId, SceneSnapshot> {
     actors: {},
     combat: { active: false, round: 1, turnIndex: 0, order: [], targetsByPlayer: {} },
     aoeTemplates: [],
+    mapAuras: [],
   };
 
   return {
@@ -653,6 +828,7 @@ interface AppState {
   clearActorConcentration: (actorId: string) => void;
   resolveReactionPrompt: (promptId: string, accept: boolean) => void;
   aoeTemplates: ActiveAoeTemplate[];
+  mapAuras: MapAuraOrZone[];
   toasts: FloatingToast[];
   latestRoll: VirtualDiceRoll | null;
   showDiceOverlay: boolean;
@@ -664,7 +840,7 @@ interface AppState {
   entitiesVersion: number;
 
   bootstrap: () => Promise<void>;
-  attachLiveState: (patch: Partial<Pick<AppState, 'liveObrMode' | 'obrRole' | 'obrPlayerId' | 'sceneReady' | 'perspective' | 'settings' | 'tokens' | 'actors' | 'combat'>>) => void;
+  attachLiveState: (patch: Partial<Pick<AppState, 'liveObrMode' | 'obrRole' | 'obrPlayerId' | 'sceneReady' | 'perspective' | 'settings' | 'tokens' | 'actors' | 'combat' | 'mapAuras'>>) => void;
   applyLiveBroadcast: (ev: LiveBroadcastEvent) => void;
   setLiveOverlayStats: (shapeCount: number, changed: boolean) => void;
   switchScene: (sceneId: SceneId) => void;
@@ -681,7 +857,7 @@ interface AppState {
   toggleTokenTarget: (tokenId: string) => void;
   getMyTargets: () => string[];
   updateActor: (actorId: string, updater: (a: ActorSheet) => ActorSheet) => void;
-  adjustTokenHp: (tokenId: string, delta: number, dmgType?: DamageType) => void;
+  adjustTokenHp: (tokenId: string, delta: number, dmgType?: DamageType, options?: { isAttackDamage?: boolean }) => void;
   toggleTokenCondition: (tokenId: string, condName: string) => void;
   spawnMonsterToken: (monster: Monster5e, options?: { rollHp?: boolean; count?: number }) => void;
   bindMonsterToToken: (tokenId: string, monster: Monster5e) => void;
@@ -702,6 +878,13 @@ interface AppState {
   dismissPrompt: (promptId: string) => void;
   placeAoeTemplate: (shape: ActiveAoeTemplate['shape'], sizeFt: number, label: string, origin?: { x: number; y: number }) => string[];
   clearAoeTemplates: () => void;
+  addMapAura: (aura: Omit<MapAuraOrZone, 'id'>) => void;
+  removeMapAura: (auraId: string) => void;
+  toggleLairAction: () => void;
+  spendLegendaryAction: (actorId: string, cost?: number) => void;
+  equipOptionalFeature: (actorId: string, opt: OptionalFeature5e) => void;
+  unequipOptionalFeature: (actorId: string, featureId: string) => void;
+  toggleWeaponMastery: (actorId: string, instanceId: string) => void;
 
   rollInitiativeAll: () => void;
   nextTurn: () => void;
@@ -742,15 +925,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     {
       id: 'log-welcome',
       timestamp: Date.now(),
-      actorName: 'Plutonium OBR v1.1',
+      actorName: 'Plutonium OBR v1.5',
       kind: 'system',
-      title: 'Pretend Room พร้อมจำลองห้อง Owlbear Rodeo 2.0 จริง!',
-      body: 'ลองสลับ Scene ด้านบน (Red Dragon Lair / Tavern Ambush / No Scene), ดูแถบ OBR Inspector ด้านล่าง, และสลับสิทธิ์ GM/Player เพื่อทดสอบ Role Filter & Metadata Quota',
+      title: 'Pretend Room v1.5.0 — Full Tabletop Automation Parity พร้อมใช้งาน!',
+      body: 'ลองสลับไป Scene 3: v1.5.0 Full Automation Arena เพื่อทดสอบ Weapon Mastery 8 แบบ, Retroactive Reactions (Shield/Counterspell/LR), Aura of Protection, Lair Action และ Optional Features!',
     },
   ],
   pendingPrompts: [],
   pendingReactions: [],
   aoeTemplates: [],
+  mapAuras: firstScene.mapAuras || [],
   toasts: [],
   latestRoll: null,
   showDiceOverlay: false,
@@ -849,6 +1033,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         actors: s.actors,
         combat: s.combat,
         aoeTemplates: s.aoeTemplates,
+        mapAuras: s.mapAuras,
         lockedBeforePause: s.settings.lockedBeforePause,
       },
     };
@@ -861,6 +1046,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       actors: target.actors,
       combat: target.combat,
       aoeTemplates: target.aoeTemplates,
+      mapAuras: target.mapAuras || [],
       pendingReactions: [],
       activeSheetTokenId: null,
       obrStats: computeStats(s.settings, target.combat, target.tokens, target.actors, s.perspective, s.obrStats.batchWriteCount, target.lockedBeforePause, true),
@@ -919,7 +1105,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     if (s.liveObrMode) {
       livePersistRoomSettings(res.settings);
-      livePersistSceneCombat({ combat: s.combat, lockedBeforePause: res.settings.lockedBeforePause });
+      livePersistSceneCombat({ combat: s.combat, mapAuras: s.mapAuras, lockedBeforePause: res.settings.lockedBeforePause });
       liveApplyPauseLocks(res.settings.paused, s.tokens, s.settings.lockedBeforePause || {});
       updateActionBadge(res.settings.paused ? '⏸' : undefined, '#f59e0b');
     }
@@ -941,7 +1127,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   dismissDiceOverlay: () => set({ showDiceOverlay: false }),
 
   moveToken: (tokenId, pos) => {
-    const { settings, tokens, actors } = get();
+    const { settings, tokens, actors, combat, pendingReactions } = get();
     const { role, playerId } = currentRoleAndPlayer(get());
     const tok = tokens.find((t) => t.id === tokenId);
     if (!tok) return;
@@ -949,8 +1135,44 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (role === 'PLAYER' && tok.locked) return;
     const actor = actors[tok.metadata?.actorId as string];
     if (role === 'PLAYER' && actor && !canEditActor(actor, role, playerId, settings.paused)) return;
+
+    const newOaPrompts: ReactionPrompt[] = [];
+    if (combat.active && actor) {
+      const movedTok = { ...tok, position: pos };
+      for (const other of tokens) {
+        if (other.id === tok.id) continue;
+        const otherActor = actors[other.metadata?.actorId as string];
+        if (!otherActor || otherActor.hp <= 0 || otherActor.kind === actor.kind) continue;
+        const prevDist = distanceFtBetweenTokens(tok, other, DEFAULT_PX_PER_5FT);
+        const nextDist = distanceFtBetweenTokens(movedTok, other, DEFAULT_PX_PER_5FT);
+        if (prevDist <= 7.5 && nextDist > 7.5) {
+          const alreadyPending = pendingReactions.some(
+            (r) =>
+              !r.resolved &&
+              r.kind === 'opportunity_attack' &&
+              r.tokenId === other.id &&
+              r.description.includes(actor.name)
+          );
+          if (!alreadyPending) {
+            newOaPrompts.push({
+              id: `rxn-oa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              kind: 'opportunity_attack',
+              tokenId: other.id,
+              actorId: otherActor.id,
+              actorName: otherActor.name,
+              title: `Opportunity Attack (${otherActor.name})`,
+              description: `${actor.name} เดินออกจากระยะประชิด (${Math.round(prevDist)} ft → ${Math.round(nextDist)} ft) — ใช้ Reaction โจมตี OA?`,
+              createdAt: Date.now(),
+            });
+          }
+        }
+      }
+    }
+
     set((s) => ({
       tokens: s.tokens.map((t) => (t.id === tokenId ? { ...t, position: pos } : t)),
+      pendingReactions:
+        newOaPrompts.length > 0 ? [...newOaPrompts, ...s.pendingReactions] : s.pendingReactions,
       obrStats: { ...s.obrStats, batchWriteCount: s.obrStats.batchWriteCount + 1 },
     }));
   },
@@ -997,7 +1219,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  adjustTokenHp: (tokenId, delta, dmgType = 'bludgeoning') => {
+  adjustTokenHp: (tokenId, delta, dmgType = 'bludgeoning', options) => {
     const s = get();
     const { role, playerId } = currentRoleAndPlayer(s);
     const tok = s.tokens.find((t) => t.id === tokenId);
@@ -1007,15 +1229,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!canEditActor(actor, role, playerId, s.settings.paused)) return;
 
     if (delta < 0) {
+      const prevConcSpell = actor.concentratingOn?.spellName?.toLowerCase();
       const { actor: updated, calc, concentrationPrompt, reactionPrompts } = applyDamageToActor(
         actor,
         Math.abs(delta),
         dmgType,
-        { tokenId }
+        { tokenId, isAttackDamage: options?.isAttackDamage }
       );
       const nextActors = { ...s.actors, [actorId]: updated };
+      const nextMapAuras =
+        calc.droppedToZero && prevConcSpell
+          ? s.mapAuras.filter(
+              (a) =>
+                !(
+                  a.ownerActorId === actorId &&
+                  a.linkedConcentration?.toLowerCase() === prevConcSpell
+                )
+            )
+          : s.mapAuras;
       set({
         actors: nextActors,
+        mapAuras: nextMapAuras,
         pendingPrompts: concentrationPrompt
           ? [{ ...concentrationPrompt, targets: [{ ...concentrationPrompt.targets[0], tokenId }] }, ...s.pendingPrompts]
           : s.pendingPrompts,
@@ -1025,6 +1259,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       if (s.liveObrMode) {
         livePersistActor(tokenId, updated);
+        if (nextMapAuras.length !== s.mapAuras.length) {
+          livePersistSceneCombat({ combat: s.combat, mapAuras: nextMapAuras, lockedBeforePause: s.settings.lockedBeforePause });
+        }
         if (concentrationPrompt) {
           liveBroadcastEvent({ type: 'prompt_add', prompt: { ...concentrationPrompt, targets: [{ ...concentrationPrompt.targets[0], tokenId }] } });
         }
@@ -1333,23 +1570,92 @@ export const useAppStore = create<AppState>((set, get) => ({
       const targetTok = s.tokens.find((t) => t.id === targetId);
       const target = targetTok ? s.actors[targetTok.metadata.actorId as string] : undefined;
       if (!target) continue;
-      const { log, autoPrompts, reactionPrompts, consumedResourceIds, resetToggleIds } = resolveAttackAction(
+      const { log, autoPrompts, reactionPrompts, consumedResourceIds, resetToggleIds, masteryEffects } = resolveAttackAction(
         attacker,
         target,
         targetId,
         action,
         { attackerTokenId, mode }
       );
-      if (consumedResourceIds.length > 0 || resetToggleIds.length > 0) {
-        get().updateActor(attacker.id, (a) => ({
-          ...a,
-          resources: (a.resources || []).map((r) =>
-            consumedResourceIds.includes(r.id) ? { ...r, current: Math.max(0, r.current - 1) } : r
-          ),
-          combatToggles: (a.combatToggles || []).map((t) =>
-            resetToggleIds.includes(t.id) ? { ...t, enabled: false } : t
-          ),
+      const shouldConsumeVex = Boolean(masteryEffects?.consumeVexOnAttacker);
+      const shouldConsumeSap = Boolean(masteryEffects?.consumeSapOnAttacker);
+      const addVex = Boolean(masteryEffects?.vexOnAttacker);
+      if (consumedResourceIds.length > 0 || resetToggleIds.length > 0 || shouldConsumeVex || shouldConsumeSap || addVex) {
+        get().updateActor(attacker.id, (a) => {
+          let nextEffs = a.activeEffects.filter((e) => {
+            const lower = e.name.toLowerCase();
+            if (shouldConsumeVex && lower.includes('vexed')) return false;
+            if (shouldConsumeSap && lower.includes('sapped')) return false;
+            return true;
+          });
+          if (addVex) {
+            nextEffs = [
+              ...nextEffs.filter((e) => !e.name.toLowerCase().includes('vexed')),
+              {
+                id: `eff-vex-${Date.now()}`,
+                name: 'Vexed (Adv next)',
+                source: `${action.name} [Vex]`,
+                durationRounds: 1,
+                enabled: true,
+                modifiers: [{ target: 'advantage_on', value: 'attack_next' }],
+              },
+            ];
+          }
+          return {
+            ...a,
+            activeEffects: nextEffs,
+            resources: (a.resources || []).map((r) =>
+              consumedResourceIds.includes(r.id) ? { ...r, current: Math.max(0, r.current - 1) } : r
+            ),
+            combatToggles: (a.combatToggles || []).map((t) =>
+              resetToggleIds.includes(t.id) ? { ...t, enabled: false } : t
+            ),
+          };
+        });
+      }
+      if (masteryEffects?.sapOnTarget || masteryEffects?.slowOnTarget) {
+        get().updateActor(target.id, (a) => {
+          let nextEffs = [...a.activeEffects];
+          if (masteryEffects.sapOnTarget) {
+            nextEffs = [
+              ...nextEffs.filter((e) => !e.name.toLowerCase().includes('sapped')),
+              {
+                id: `eff-sap-${Date.now()}`,
+                name: 'Sapped (Disadv next)',
+                source: `${action.name} [Sap]`,
+                durationRounds: 1,
+                enabled: true,
+                modifiers: [{ target: 'disadvantage_on', value: 'attack_next' }],
+              },
+            ];
+          }
+          if (masteryEffects.slowOnTarget) {
+            nextEffs = [
+              ...nextEffs.filter((e) => !e.name.toLowerCase().includes('slowed')),
+              {
+                id: `eff-slow-${Date.now()}`,
+                name: 'Slowed (-10 ft)',
+                source: `${action.name} [Slow]`,
+                durationRounds: 1,
+                enabled: true,
+                modifiers: [{ target: 'speed', value: -10 }],
+              },
+            ];
+          }
+          return { ...a, activeEffects: nextEffs };
+        });
+      }
+      if (masteryEffects?.pushTargetFt && atkTok && targetTok) {
+        const pushedPos = pushTokenPositionAway(
+          atkTok.position,
+          targetTok.position,
+          masteryEffects.pushTargetFt,
+          DEFAULT_PX_PER_5FT
+        );
+        set((st) => ({
+          tokens: st.tokens.map((t) => (t.id === targetId ? { ...t, position: pushedPos } : t)),
         }));
+        get().pushToast(targetId, `💨 Push ${masteryEffects.pushTargetFt} ft!`, 'cyan');
       }
       set((st) => ({
         latestRoll: log.roll || st.latestRoll,
@@ -1363,15 +1669,27 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (log.roll) liveBroadcastEvent({ type: 'roll', roll: log.roll });
         autoPrompts.forEach((p) => liveBroadcastEvent({ type: 'prompt_add', prompt: p }));
       }
-      get().pushToast(targetId, log.attackSummary?.isCrit ? 'CRIT!' : log.attackSummary?.hit ? `HIT (${log.attackSummary.damageTotal})` : 'MISS', log.attackSummary?.hit ? 'amber' : 'cyan');
+      get().pushToast(
+        targetId,
+        log.attackSummary?.isCrit
+          ? 'CRIT!'
+          : log.attackSummary?.hit
+            ? `HIT (${log.attackSummary.damageTotal})`
+            : log.attackSummary?.grazeApplied
+              ? `GRAZE (${log.attackSummary.damageTotal})`
+              : 'MISS',
+        log.attackSummary?.hit || log.attackSummary?.grazeApplied ? 'amber' : 'cyan'
+      );
     }
   },
 
   applyAttackDamageFromLog: (logId, factor = 1) => {
     const log = get().logs.find((l) => l.id === logId);
-    if (!log?.attackSummary || log.attackSummary.applied) return;
+    if (!log?.attackSummary || log.attackSummary.applied || log.attackSummary.blockedByShield) return;
     const dmg = Math.floor(log.attackSummary.damageTotal * factor);
-    get().adjustTokenHp(log.attackSummary.targetTokenId, -dmg, log.attackSummary.damageType);
+    get().adjustTokenHp(log.attackSummary.targetTokenId, -dmg, log.attackSummary.damageType, {
+      isAttackDamage: true,
+    });
     set((s) => ({
       logs: s.logs.map((l) =>
         l.id === logId && l.attackSummary ? { ...l, attackSummary: { ...l.attackSummary, applied: true } } : l
@@ -1421,6 +1739,27 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().placeAoeTemplate(spell.aoe.shape, spell.aoe.sizeFt, spell.name, firstTok?.position);
     }
 
+    // Spawn Map-Aware Aura or Zone if spell grants one (e.g. Spirit Guardians, Moonbeam, Wall of Fire)
+    if (spell.grantsAuraOrZone && cTok) {
+      const dc = getSpellSaveDc(caster);
+      const firstTargetTok = s.tokens.find((t) => t.id === targetIds[0]);
+      const origin =
+        spell.grantsAuraOrZone.kind === 'zone'
+          ? firstTargetTok?.position || cTok.position
+          : undefined;
+      get().addMapAura({
+        ...spell.grantsAuraOrZone,
+        ownerTokenId: cTok.id,
+        ownerActorId: caster.id,
+        ownerFaction: caster.kind,
+        origin,
+        linkedConcentration: spell.concentration ? spell.name : spell.grantsAuraOrZone.linkedConcentration,
+        turnTrigger: spell.grantsAuraOrZone.turnTrigger
+          ? { ...spell.grantsAuraOrZone.turnTrigger, saveDc: dc }
+          : undefined,
+      });
+    }
+
     const targets = targetIds
       .map((id) => {
         const t = s.tokens.find((tk) => tk.id === id);
@@ -1452,27 +1791,96 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
     }
+
+    // Scan opposing tokens within 60 ft for Counterspell reactions
+    const counterPrompts: ReactionPrompt[] = [];
+    if (cTok && spell.name.toLowerCase() !== 'counterspell' && useLevel >= 1) {
+      for (const other of s.tokens) {
+        if (other.id === cTok.id) continue;
+        const otherActor = s.actors[other.metadata.actorId as string];
+        if (!otherActor || otherActor.hp <= 0 || otherActor.kind === caster.kind) continue;
+        const dist = distanceFtBetweenTokens(cTok, other, DEFAULT_PX_PER_5FT);
+        if (dist > 60) continue;
+        const hasCounterspell = otherActor.spells.some(
+          (sp) => sp.prepared && sp.name.toLowerCase() === 'counterspell'
+        );
+        const hasSlot3 = otherActor.spellSlots.some((p) => p.level >= 3 && p.current > 0);
+        if (hasCounterspell && hasSlot3) {
+          counterPrompts.push({
+            id: `rxn-cs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            kind: 'counterspell',
+            tokenId: other.id,
+            actorId: otherActor.id,
+            actorName: otherActor.name,
+            title: `Counterspell (${otherActor.name})`,
+            description: `${caster.name} ร่าย ${spell.name} (Lv ${useLevel}) ในระยะ ${Math.round(dist)} ft — ใช้ Reaction & Slot Lv3 เพื่อ Counterspell?`,
+            spellPromptId: res.pendingPrompt?.id,
+            spellName: spell.name,
+            spellLevel: useLevel,
+            casterTokenId: cTok.id,
+            requiredSlotLevel: 3,
+            createdAt: Date.now(),
+          });
+        }
+      }
+    }
+
     set((st) => ({
       latestRoll: res.logs[0]?.roll || st.latestRoll,
       showDiceOverlay: Boolean(res.logs[0]?.roll),
       logs: [...res.logs, ...st.logs].slice(0, 80),
       pendingPrompts: res.pendingPrompt ? [res.pendingPrompt, ...st.pendingPrompts] : st.pendingPrompts,
+      pendingReactions:
+        counterPrompts.length > 0 ? [...counterPrompts, ...st.pendingReactions] : st.pendingReactions,
     }));
     if (s.liveObrMode && res.pendingPrompt) liveBroadcastEvent({ type: 'prompt_add', prompt: res.pendingPrompt });
   },
 
   rollPromptTarget: (promptId, targetTokenId) => {
-    const { pendingPrompts, tokens, actors, liveObrMode } = get();
+    const { pendingPrompts, tokens, actors, mapAuras, liveObrMode } = get();
     const prompt = pendingPrompts.find((p) => p.id === promptId);
     if (!prompt) return;
     const tok = tokens.find((t) => t.id === targetTokenId);
     const actor = tok ? actors[tok.metadata.actorId as string] : undefined;
     if (!actor) return;
-    const updated = rollTargetInPrompt(prompt, targetTokenId, actor);
-    set((s) => ({ pendingPrompts: s.pendingPrompts.map((p) => (p.id === promptId ? updated : p)) }));
-    if (liveObrMode) liveBroadcastEvent({ type: 'prompt_update', prompt: updated });
+    const auraBonus =
+      prompt.checkType === 'save'
+        ? getAuraSaveBonusForToken(targetTokenId, tokens, actors, mapAuras, DEFAULT_PX_PER_5FT)
+        : { bonus: 0, sources: [] };
+    const updated = rollTargetInPrompt(prompt, targetTokenId, actor, undefined, {
+      extraSaveBonus: auraBonus.bonus,
+      auraSources: auraBonus.sources,
+    });
     const tRes = updated.targets.find((t) => t.tokenId === targetTokenId);
-    if (tRes) get().pushToast(targetTokenId, tRes.passed ? 'PASS!' : 'FAIL!', tRes.passed ? 'green' : 'red');
+    const lrPool = (actor.resources || []).find(
+      (r) => r.id.toLowerCase().includes('legendary_resistance') && r.current > 0
+    );
+    const newReactions: ReactionPrompt[] = [];
+    if (prompt.checkType === 'save' && tRes && !tRes.passed && lrPool) {
+      newReactions.push({
+        id: `rxn-lr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'legendary_resistance',
+        tokenId: targetTokenId,
+        actorId: actor.id,
+        actorName: actor.name,
+        title: `Legendary Resistance (${actor.name})`,
+        description: `${actor.name} ทอย ${prompt.sourceName} Save ไม่ผ่าน (${tRes.total} vs DC ${tRes.dc}) — ใช้ LR (${lrPool.current}/${lrPool.max}) เพื่อเปลี่ยนเป็น PASS?`,
+        resourceId: lrPool.id,
+        promptId,
+        promptTargetTokenId: targetTokenId,
+        createdAt: Date.now(),
+      });
+    }
+    set((s) => ({
+      pendingPrompts: s.pendingPrompts.map((p) => (p.id === promptId ? updated : p)),
+      pendingReactions:
+        newReactions.length > 0 ? [...newReactions, ...s.pendingReactions] : s.pendingReactions,
+    }));
+    if (liveObrMode) liveBroadcastEvent({ type: 'prompt_update', prompt: updated });
+    if (tRes) {
+      const auraTag = auraBonus.bonus > 0 ? ` (+${auraBonus.bonus} Aura)` : '';
+      get().pushToast(targetTokenId, `${tRes.passed ? 'PASS!' : 'FAIL!'}${auraTag}`, tRes.passed ? 'green' : 'red');
+    }
   },
 
   rollAllPromptTargets: (promptId) => {
@@ -1565,22 +1973,126 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().liveObrMode) liveClearAoeTemplates();
   },
 
+  addMapAura: (aura) => {
+    const id = `aura-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const nextAura: MapAuraOrZone = { ...aura, id };
+    const s = get();
+    const nextMapAuras = [
+      ...s.mapAuras.filter(
+        (a) =>
+          !(
+            a.ownerTokenId === aura.ownerTokenId &&
+            a.name.toLowerCase() === aura.name.toLowerCase()
+          )
+      ),
+      nextAura,
+    ];
+    set({ mapAuras: nextMapAuras });
+    if (s.liveObrMode) {
+      livePersistSceneCombat({ combat: s.combat, mapAuras: nextMapAuras, lockedBeforePause: s.settings.lockedBeforePause });
+    }
+  },
+
+  removeMapAura: (auraId) => {
+    const s = get();
+    const nextMapAuras = s.mapAuras.filter((a) => a.id !== auraId);
+    set({ mapAuras: nextMapAuras });
+    if (s.liveObrMode) {
+      livePersistSceneCombat({ combat: s.combat, mapAuras: nextMapAuras, lockedBeforePause: s.settings.lockedBeforePause });
+    }
+  },
+
+  toggleLairAction: () => {
+    const s = get();
+    if (currentRoleAndPlayer(s).role !== 'GM') return;
+    const exists = s.combat.order.some((o) => o.isLairAction || o.tokenId === 'lair-action');
+    const order = exists
+      ? s.combat.order.filter((o) => !o.isLairAction && o.tokenId !== 'lair-action')
+      : [
+          ...s.combat.order,
+          {
+            tokenId: 'lair-action',
+            name: 'Lair Action',
+            initiative: 20,
+            dexMod: -99,
+            isLairAction: true,
+            label: '🏰 Lair Action',
+          },
+        ].sort((a, b) => b.initiative - a.initiative || b.dexMod - a.dexMod);
+    const nextCombat = {
+      ...s.combat,
+      order,
+      turnIndex: Math.min(s.combat.turnIndex, Math.max(0, order.length - 1)),
+    };
+    set({
+      combat: nextCombat,
+      obrStats: computeStats(s.settings, nextCombat, s.tokens, s.actors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
+    });
+    if (s.liveObrMode) livePersistSceneCombat({ combat: nextCombat, mapAuras: s.mapAuras, lockedBeforePause: s.settings.lockedBeforePause });
+  },
+
+  spendLegendaryAction: (actorId, cost = 1) => {
+    get().updateActor(actorId, (a) => {
+      if (!a.legendaryMax) return a;
+      const cur = a.legendaryCurrent ?? a.legendaryMax;
+      return {
+        ...a,
+        legendaryCurrent: Math.max(0, cur - cost),
+        updatedAt: Date.now(),
+      };
+    });
+    const actor = get().actors[actorId];
+    if (actor) {
+      get().addLog({
+        id: `log-la-${Date.now()}`,
+        timestamp: Date.now(),
+        actorName: actor.name,
+        kind: 'system',
+        title: `${actor.name} ใช้ Legendary Action (-${cost})`,
+        body: `คงเหลือ ${actor.legendaryCurrent ?? 0}/${actor.legendaryMax ?? 0} LA`,
+      });
+    }
+  },
+
+  equipOptionalFeature: (actorId, opt) => {
+    get().updateActor(actorId, (a) => applyOptionalFeatureToActor(a, opt));
+  },
+
+  unequipOptionalFeature: (actorId, featureId) => {
+    get().updateActor(actorId, (a) => removeOptionalFeatureFromActor(a, featureId));
+  },
+
+  toggleWeaponMastery: (actorId, instanceId) => {
+    get().updateActor(actorId, (a) => toggleWeaponMastered(a, instanceId));
+  },
+
   rollInitiativeAll: () => {
     const s = get();
-    const order = s.tokens
+    const hasLair = s.combat.order.some((o) => o.isLairAction || o.tokenId === 'lair-action');
+    const order: CombatState['order'] = s.tokens
       .map((t) => {
         const a = s.actors[t.metadata.actorId as string];
         const dexMod = a ? Math.floor((a.abilities.dex - 10) / 2) : 0;
         const initMod = a ? getInitiativeModifier(a) : 0;
         return { tokenId: t.id, name: t.name, initiative: Math.floor(Math.random() * 20) + 1 + initMod, dexMod };
-      })
-      .sort((a, b) => b.initiative - a.initiative || b.dexMod - a.dexMod);
+      });
+    if (hasLair) {
+      order.push({
+        tokenId: 'lair-action',
+        name: 'Lair Action',
+        initiative: 20,
+        dexMod: -99,
+        isLairAction: true,
+        label: '🏰 Lair Action',
+      });
+    }
+    order.sort((a, b) => b.initiative - a.initiative || b.dexMod - a.dexMod);
     const nextCombat = { ...s.combat, active: true, round: 1, turnIndex: 0, order };
     set({
       combat: nextCombat,
       obrStats: computeStats(s.settings, nextCombat, s.tokens, s.actors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
     });
-    if (s.liveObrMode) livePersistSceneCombat({ combat: nextCombat, lockedBeforePause: s.settings.lockedBeforePause });
+    if (s.liveObrMode) livePersistSceneCombat({ combat: nextCombat, mapAuras: s.mapAuras, lockedBeforePause: s.settings.lockedBeforePause });
     get().addLog({ id: `log-init-${Date.now()}`, timestamp: Date.now(), actorName: 'Initiative Tracker', kind: 'system', title: 'ทอย Initiative ทั้งหมดแล้ว!', body: order.map((o, i) => `${i + 1}. ${o.name} (${o.initiative})`).join(' • ') });
   },
 
@@ -1603,13 +2115,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (prevActor && prevTok) {
       const endRes = buildTurnTransitionChecks(prevActor, prevTok.id, 'end_of_turn');
       newPrompts.push(...endRes.prompts);
+      const auraEnd = evaluateAurasForTurn(prevTok.id, 'end_of_turn', s.tokens, s.actors, s.mapAuras, DEFAULT_PX_PER_5FT);
+      newPrompts.push(...auraEnd.prompts);
       get().updateActor(prevActor.id, () => tickActiveEffectsRound(endRes.updatedActor));
     }
+
     if (nextActor && nextTok) {
       const startRes = buildTurnTransitionChecks(nextActor, nextTok.id, 'start_of_turn');
       newPrompts.push(...startRes.prompts);
       recharged.push(...startRes.rechargedActions);
-      get().updateActor(nextActor.id, () => resetActorResources(startRes.updatedActor, 'turn'));
+      const auraStart = evaluateAurasForTurn(nextTok.id, 'start_of_turn', s.tokens, s.actors, s.mapAuras, DEFAULT_PX_PER_5FT);
+      newPrompts.push(...auraStart.prompts);
+      const bossLaReset = nextActor.legendaryMax && nextActor.legendaryMax > 0;
+      const resetActor = resetActorResources(startRes.updatedActor, 'turn');
+      if (bossLaReset) {
+        resetActor.legendaryCurrent = nextActor.legendaryMax;
+      }
+      if (auraStart.tempHpGrants.length > 0) {
+        const bestTemp = Math.max(...auraStart.tempHpGrants.map((g) => g.amount));
+        resetActor.tempHp = Math.max(resetActor.tempHp, bestTemp);
+      }
+      get().updateActor(nextActor.id, () => resetActor);
     }
 
     const nextCombat = { ...s.combat, round: nextRound, turnIndex: nextIdx };
@@ -1619,16 +2145,25 @@ export const useAppStore = create<AppState>((set, get) => ({
       obrStats: computeStats(st.settings, nextCombat, st.tokens, st.actors, st.perspective, st.obrStats.batchWriteCount, st.settings.lockedBeforePause, true),
     }));
     if (s.liveObrMode) {
-      livePersistSceneCombat({ combat: nextCombat, lockedBeforePause: s.settings.lockedBeforePause });
+      livePersistSceneCombat({ combat: nextCombat, mapAuras: s.mapAuras, lockedBeforePause: s.settings.lockedBeforePause });
       newPrompts.forEach((p) => liveBroadcastEvent({ type: 'prompt_add', prompt: p }));
     }
+    const isLair = Boolean(nextEntry?.isLairAction || nextEntry?.tokenId === 'lair-action');
     get().addLog({
       id: `log-turn-${Date.now()}`,
       timestamp: Date.now(),
-      actorName: nextEntry.name,
+      actorName: isLair ? 'Lair Action' : nextEntry.name,
       kind: 'system',
-      title: `Round ${nextRound} — เทิร์นของ ${nextEntry.name}`,
-      body: [recharged.length ? `Recharge สำเร็จ: ${recharged.join(', ')}` : '', newPrompts.length ? `Auto Check/Save: ${newPrompts.map((p) => p.title).join(', ')}` : ''].filter(Boolean).join(' • ') || 'เริ่มเทิร์นใหม่',
+      title: isLair
+        ? `Round ${nextRound} — 🏰 Lair Action (Initiative 20)`
+        : `Round ${nextRound} — เทิร์นของ ${nextEntry.name}`,
+      body: isLair
+        ? 'DM สามารถเลือกใช้ Lair Action ประจำดันเจี้ยนในจังหวะ Initiative 20 ได้ทันที!'
+        : [
+            recharged.length ? `Recharge สำเร็จ: ${recharged.join(', ')}` : '',
+            nextActor?.legendaryMax ? `LA รีเซ็ต ${nextActor.legendaryMax}/${nextActor.legendaryMax}` : '',
+            newPrompts.length ? `Auto Check/Save: ${newPrompts.map((p) => p.title).join(', ')}` : '',
+          ].filter(Boolean).join(' • ') || 'เริ่มเทิร์นใหม่',
     });
   },
 
@@ -1796,6 +2331,21 @@ export const useAppStore = create<AppState>((set, get) => ({
           };
           return { ...nextActor, ac: recalculateActorAc(nextActor) };
         });
+      }
+      const prevAuras = get().mapAuras;
+      const nextMapAuras = prevAuras.filter(
+        (a) =>
+          !(
+            a.ownerActorId === actorId &&
+            a.linkedConcentration?.toLowerCase() === lower
+          )
+      );
+      if (nextMapAuras.length !== prevAuras.length) {
+        set({ mapAuras: nextMapAuras });
+        const cur = get();
+        if (cur.liveObrMode) {
+          livePersistSceneCombat({ combat: cur.combat, mapAuras: nextMapAuras, lockedBeforePause: cur.settings.lockedBeforePause });
+        }
       }
     }
   },
@@ -1973,6 +2523,266 @@ export const useAppStore = create<AppState>((set, get) => ({
         title: `${actor.name} ใช้ Halfling Lucky (Reroll)!`,
         body: `ผลเก่า ${rxn.rollContext.originalRollTotal} → ผลใหม่ ${roll.total} (${rxn.rollContext.expr})`,
         roll,
+      });
+    } else if (rxn.kind === 'shield_spell') {
+      // Spend free use or lowest slot >= 1
+      get().updateActor(actor.id, (a) => {
+        let spentFree = false;
+        const nextSpells = a.spells.map((sp) => {
+          if (!spentFree && sp.name.toLowerCase() === 'shield' && (sp.freeUsesCurrent ?? 0) > 0) {
+            spentFree = true;
+            return { ...sp, freeUsesCurrent: (sp.freeUsesCurrent || 1) - 1 };
+          }
+          return sp;
+        });
+        let spentSlot = spentFree;
+        const nextSlots = a.spellSlots.map((p) => {
+          if (!spentSlot && p.level >= 1 && p.current > 0) {
+            spentSlot = true;
+            return { ...p, current: p.current - 1 };
+          }
+          return p;
+        });
+        const shieldEff: ActiveEffect = {
+          id: 'eff-shield-spell',
+          name: 'Shield (+5 AC)',
+          source: 'Shield Reaction',
+          durationRounds: 1,
+          enabled: true,
+          modifiers: [{ target: 'ac', value: 5 }],
+        };
+        const nextActor = {
+          ...a,
+          spells: nextSpells,
+          spellSlots: nextSlots,
+          activeEffects: [
+            ...a.activeEffects.filter((e) => e.id !== 'eff-shield-spell'),
+            shieldEff,
+          ],
+          updatedAt: Date.now(),
+        };
+        return { ...nextActor, ac: recalculateActorAc(nextActor) };
+      });
+      if (rxn.attackLogId) {
+        set((st) => ({
+          logs: st.logs.map((l) =>
+            l.id === rxn.attackLogId && l.attackSummary
+              ? {
+                  ...l,
+                  body: `${l.body} • 🛡️ BLOCKED BY SHIELD (MISS!)`,
+                  attackSummary: {
+                    ...l.attackSummary,
+                    hit: false,
+                    applied: true,
+                    blockedByShield: true,
+                  },
+                }
+              : l
+          ),
+        }));
+      }
+      get().pushToast(rxn.tokenId, '🛡️ Shield! +5 AC (MISS)', 'cyan');
+      get().addLog({
+        id: `log-sh-${Date.now()}`,
+        timestamp: Date.now(),
+        actorName: actor.name,
+        actorTokenId: rxn.tokenId,
+        kind: 'system',
+        title: `${actor.name} ร่าย Shield (+5 AC)!`,
+        body: `AC เพิ่มขึ้น +5 ปัดป้องการโจมตี (${rxn.attackTotal ?? '?'} vs AC ${(rxn.targetAc ?? actor.ac) + 5}) เป็น MISS!`,
+      });
+    } else if (rxn.kind === 'absorb_elements') {
+      const dmgType = rxn.damageType || 'fire';
+      get().updateActor(actor.id, (a) => {
+        let spent = false;
+        const nextSlots = a.spellSlots.map((p) => {
+          if (!spent && p.level >= 1 && p.current > 0) {
+            spent = true;
+            return { ...p, current: p.current - 1 };
+          }
+          return p;
+        });
+        const refunded = Math.floor((rxn.incomingDamage || 0) / 2);
+        const nextHp = Math.min(a.maxHp, a.hp + refunded);
+        const absorbEff: ActiveEffect = {
+          id: 'eff-absorb-elements',
+          name: `Absorb Elements (+1d6 ${dmgType})`,
+          source: 'Absorb Elements',
+          durationRounds: 1,
+          enabled: true,
+          modifiers: [
+            { target: 'damage_bonus', value: '+1d6' },
+            { target: 'resist_add', value: dmgType },
+          ],
+        };
+        return {
+          ...a,
+          hp: nextHp,
+          conditions: nextHp > 0 ? a.conditions.filter((c) => c.name !== 'Unconscious') : a.conditions,
+          spellSlots: nextSlots,
+          activeEffects: [
+            ...a.activeEffects.filter((e) => e.id !== 'eff-absorb-elements'),
+            absorbEff,
+          ],
+          updatedAt: Date.now(),
+        };
+      });
+      const refunded = Math.floor((rxn.incomingDamage || 0) / 2);
+      get().pushToast(rxn.tokenId, `Absorb Elements (+${refunded} HP)`, 'cyan');
+      get().addLog({
+        id: `log-abs-${Date.now()}`,
+        timestamp: Date.now(),
+        actorName: actor.name,
+        actorTokenId: rxn.tokenId,
+        kind: 'heal',
+        title: `${actor.name} ใช้ Absorb Elements!`,
+        body: `ต้านทาน ${dmgType} (คืน +${refunded} HP) และเสริม +1d6 ${dmgType} ในการโจมตีครั้งถัดไป`,
+      });
+    } else if (rxn.kind === 'counterspell') {
+      get().updateActor(actor.id, (a) => {
+        let spent = false;
+        const nextSlots = a.spellSlots.map((p) => {
+          if (!spent && p.level >= 3 && p.current > 0) {
+            spent = true;
+            return { ...p, current: p.current - 1 };
+          }
+          return p;
+        });
+        return { ...a, spellSlots: nextSlots, updatedAt: Date.now() };
+      });
+      const spLv = rxn.spellLevel ?? 3;
+      let success = spLv <= 3;
+      let checkNote = 'Auto-Countered (Spell ≤ Lv 3)';
+      if (!success) {
+        const eff = getEffectiveAbilities(actor);
+        const mod = abilityMod(eff[actor.spellcastingAbility || 'int']);
+        const dc = 10 + spLv;
+        const roll = rollDiceExpression(`1d20${mod >= 0 ? `+${mod}` : mod}`, {
+          label: `Counterspell Check (DC ${dc})`,
+          actorName: actor.name,
+          actorId: actor.id,
+          dc,
+        });
+        success = roll.total >= dc;
+        checkNote = `ทอย ${roll.total} vs DC ${dc} → ${success ? 'SUCCESS!' : 'FAIL'}`;
+        set({ latestRoll: roll, showDiceOverlay: true });
+      }
+      if (success) {
+        if (rxn.spellPromptId) {
+          get().dismissPrompt(rxn.spellPromptId);
+        }
+        if (rxn.casterTokenId) {
+          const casterTok = s.tokens.find((t) => t.id === rxn.casterTokenId);
+          const casterActorId = casterTok?.metadata.actorId as string | undefined;
+          if (casterActorId) get().clearActorConcentration(casterActorId);
+        }
+      }
+      get().pushToast(rxn.tokenId, success ? '✨ Counterspelled!' : 'Counterspell Failed', success ? 'purple' : 'amber');
+      get().addLog({
+        id: `log-cs-${Date.now()}`,
+        timestamp: Date.now(),
+        actorName: actor.name,
+        actorTokenId: rxn.tokenId,
+        kind: 'spell',
+        title: `${actor.name} ร่าย Counterspell ใส่ ${rxn.spellName || 'Spell'}!`,
+        body: `${checkNote}${success ? ' • ยกเลิกคาถาและล้าง Prompt/Concentration เรียบร้อย!' : ''}`,
+      });
+    } else if (rxn.kind === 'uncanny_dodge') {
+      const refunded = Math.floor((rxn.incomingDamage || 0) / 2);
+      get().updateActor(actor.id, (a) => {
+        const nextHp = Math.min(a.maxHp, a.hp + refunded);
+        return {
+          ...a,
+          hp: nextHp,
+          conditions: nextHp > 0 ? a.conditions.filter((c) => c.name !== 'Unconscious') : a.conditions,
+          updatedAt: Date.now(),
+        };
+      });
+      get().pushToast(rxn.tokenId, `Uncanny Dodge (+${refunded} HP)`, 'green');
+      get().addLog({
+        id: `log-ud-${Date.now()}`,
+        timestamp: Date.now(),
+        actorName: actor.name,
+        actorTokenId: rxn.tokenId,
+        kind: 'heal',
+        title: `${actor.name} ใช้ Uncanny Dodge!`,
+        body: `ลดดาเมจครึ่งหนึ่ง — ฟื้นคืน +${refunded} HP`,
+      });
+    } else if (rxn.kind === 'deflect_attacks') {
+      const eff = getEffectiveAbilities(actor);
+      const dexMod = abilityMod(eff.dex);
+      const monkLv = actor.classes.find((c) => c.className === 'Monk')?.level ?? actor.level;
+      const expr = `1d10+${dexMod + monkLv}`;
+      const roll = rollDiceExpression(expr, { label: 'Deflect Attacks', actorName: actor.name, actorId: actor.id });
+      const prevented = Math.max(0, Math.min(rxn.incomingDamage || roll.total, roll.total));
+      get().updateActor(actor.id, (a) => {
+        const nextHp = Math.min(a.maxHp, a.hp + prevented);
+        return {
+          ...a,
+          hp: nextHp,
+          conditions: nextHp > 0 ? a.conditions.filter((c) => c.name !== 'Unconscious') : a.conditions,
+          updatedAt: Date.now(),
+        };
+      });
+      set({ latestRoll: roll, showDiceOverlay: true });
+      get().pushToast(rxn.tokenId, `Deflect -${prevented}`, 'green');
+      get().addLog({
+        id: `log-da-${Date.now()}`,
+        timestamp: Date.now(),
+        actorName: actor.name,
+        actorTokenId: rxn.tokenId,
+        kind: 'heal',
+        title: `${actor.name} ใช้ Deflect Attacks!`,
+        body: `ทอย ${expr} = ${roll.total} (ลดดาเมจ ${prevented} HP)`,
+        roll,
+      });
+    } else if (rxn.kind === 'legendary_resistance') {
+      if (rxn.resourceId) get().adjustActorResource(actor.id, rxn.resourceId, -1);
+      if (rxn.promptId && rxn.promptTargetTokenId) {
+        set((st) => ({
+          pendingPrompts: st.pendingPrompts.map((p) => {
+            if (p.id !== rxn.promptId) return p;
+            return {
+              ...p,
+              targets: p.targets.map((t) => {
+                if (t.tokenId !== rxn.promptTargetTokenId) return t;
+                const damageOnPass = p.rolledDamage
+                  ? p.halfOnSuccess
+                    ? Math.floor(p.rolledDamage / 2)
+                    : 0
+                  : 0;
+                return {
+                  ...t,
+                  passed: true,
+                  legendaryResistanceUsed: true,
+                  damageToApply: damageOnPass,
+                  conditionToApply: undefined,
+                };
+              }),
+            };
+          }),
+        }));
+      }
+      get().pushToast(rxn.tokenId, '👑 Legendary Resistance! PASS', 'purple');
+      get().addLog({
+        id: `log-lr-${Date.now()}`,
+        timestamp: Date.now(),
+        actorName: actor.name,
+        actorTokenId: rxn.tokenId,
+        kind: 'system',
+        title: `${actor.name} ใช้ Legendary Resistance!`,
+        body: 'พลิกผลการทอย Save จาก FAIL → PASS สำเร็จ (ล้าง Condition และลดดาเมจตามกฎ Save Pass)',
+      });
+    } else if (rxn.kind === 'opportunity_attack') {
+      get().pushToast(rxn.tokenId, '⚔️ Opportunity Attack!', 'amber');
+      get().addLog({
+        id: `log-oa-${Date.now()}`,
+        timestamp: Date.now(),
+        actorName: actor.name,
+        actorTokenId: rxn.tokenId,
+        kind: 'system',
+        title: `${actor.name} ใช้ Opportunity Attack (Reaction)!`,
+        body: `${rxn.description} — กดโจมตีด้วยอาวุธระยะประชิดได้ทันที`,
       });
     }
   },
