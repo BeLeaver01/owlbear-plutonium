@@ -16,6 +16,9 @@ import {
   Lock,
   ExternalLink,
   Trash2,
+  ArrowUpCircle,
+  MapPin,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import {
@@ -46,9 +49,12 @@ import {
 import { useCompendiumCategory } from '../../data/compendiumHooks';
 import { hydrateActorDescriptions } from '../../data/hydration';
 import { formatWeight } from '../../data/tagParser';
+import { SUMMON_PRESETS } from '../../data/srd/summons';
+import { getHostedTokenUrl } from '../../obr/svgTokenGenerator';
 import { RichTagText } from '../../components/RichTagText';
 import { canEditActor, getSheetAccessLevel } from '../../rules/permissions';
 import { closePlutoniumSheet } from '../../obr/windowManager';
+import { LevelUpModal } from './LevelUpModal';
 import type {
   AbilityKey,
   ActiveEffectModifier,
@@ -62,6 +68,20 @@ import type {
   Spell5e,
 } from '../../types/dnd';
 
+const TOKEN_ART_PRESETS = [
+  'pc',
+  'humanoid',
+  'beast',
+  'dragon',
+  'fey',
+  'fiend',
+  'giant',
+  'monstrosity',
+  'ooze',
+  'undead',
+  'default',
+] as const;
+
 export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false }) => {
   const tokenId = useAppStore((s) => s.activeSheetTokenId);
   const tokens = useAppStore((s) => s.tokens);
@@ -71,10 +91,17 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
   const liveObrMode = useAppStore((s) => s.liveObrMode);
   const obrRole = useAppStore((s) => s.obrRole);
   const obrPlayerId = useAppStore((s) => s.obrPlayerId);
+  const partyPlayers = useAppStore((s) => s.partyPlayers);
 
   const setActiveSheetTokenId = useAppStore((s) => s.setActiveSheetTokenId);
   const setPolymorphTokenId = useAppStore((s) => s.setPolymorphTokenId);
   const updateActor = useAppStore((s) => s.updateActor);
+  const assignActorOwner = useAppStore((s) => s.assignActorOwner);
+  const setActorCover = useAppStore((s) => s.setActorCover);
+  const updateTokenArtwork = useAppStore((s) => s.updateTokenArtwork);
+  const levelUpActor = useAppStore((s) => s.levelUpActor);
+  const spawnSummonForToken = useAppStore((s) => s.spawnSummonForToken);
+  const startMapPlacement = useAppStore((s) => s.startMapPlacement);
   const adjustTokenHp = useAppStore((s) => s.adjustTokenHp);
   const toggleTokenCondition = useAppStore((s) => s.toggleTokenCondition);
   const rollAvrae = useAppStore((s) => s.rollAvrae);
@@ -117,6 +144,11 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
   const [showShop, setShowShop] = useState(false);
   const [shopSearch, setShopSearch] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [showLevelUp, setShowLevelUp] = useState(false);
+  const [showSummonMenu, setShowSummonMenu] = useState(false);
+  const [showArtworkPopover, setShowArtworkPopover] = useState(false);
+  const [artUrlDraft, setArtUrlDraft] = useState('');
+  const [artCorsStatus, setArtCorsStatus] = useState<string | null>(null);
 
   // Master Engine inline builders
   const [showAddCounter, setShowAddCounter] = useState(false);
@@ -243,73 +275,269 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
   return (
     <div className={`${fullPage ? 'h-screen w-screen' : 'fixed right-3 top-14 bottom-12 z-50 w-[94vw] max-w-[540px] rounded-2xl'} flex flex-col border border-slate-700 bg-slate-900/98 shadow-2xl backdrop-blur-md overflow-hidden`}>
       {/* Header */}
-      <div className="flex items-start justify-between gap-2 border-b border-slate-800 bg-slate-950 px-4 py-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <img
-            src={tok.imageUrl}
-            alt={actor.name}
-            className="h-11 w-11 rounded-full border-2 border-sky-400/70 bg-slate-800 shrink-0"
-          />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h2 className="truncate text-sm font-black text-white">{actor.name}</h2>
-              {actor.polymorph && (
-                <span className="rounded bg-purple-500/30 px-1.5 py-0.5 text-[10px] font-bold text-purple-200">
-                  Polymorphed
-                </span>
-              )}
-              {accessLevel === 'readonly' && (
-                <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
-                  <Lock className="h-3 w-3" /> Read-Only
-                </span>
-              )}
-              {settings.paused && !isGm && (
-                <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
-                  <Lock className="h-3 w-3" /> PAUSED
-                </span>
-              )}
-            </div>
-            <div className="truncate text-[11px] text-slate-400">
-              {actor.kind === 'pc'
-                ? `${actor.race || ''} • ${actor.classes.map((c) => `${c.className} ${c.level}`).join('/')} • Lv ${actor.level}`
-                : `CR ${actor.cr || '?'} • ${actor.size} ${actor.type} • ${actor.sourceRef || ''}`}
+      <div className="relative border-b border-slate-800 bg-slate-950 px-4 py-3 space-y-2">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              disabled={isFrozenForUser}
+              onClick={() => {
+                setArtUrlDraft(actor.tokenUrl || '');
+                setArtCorsStatus(null);
+                setShowArtworkPopover((v) => !v);
+                setShowSummonMenu(false);
+              }}
+              className="relative group shrink-0 cursor-pointer disabled:cursor-default"
+              title="คลิกเพื่อเปลี่ยนรูป Token Artwork (HTTPS URL / 11 PNG Presets)"
+            >
+              <img
+                src={tok.imageUrl}
+                alt={actor.name}
+                className="h-11 w-11 rounded-full border-2 border-sky-400/70 bg-slate-800 object-cover group-hover:border-amber-400 transition"
+              />
+              <span className="absolute -bottom-0.5 -right-0.5 rounded-full bg-slate-900 border border-slate-600 p-0.5 text-sky-300 opacity-85 group-hover:opacity-100">
+                <ImageIcon className="h-2.5 w-2.5" />
+              </span>
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <h2 className="truncate text-sm font-black text-white">{actor.name}</h2>
+                {actor.polymorph && (
+                  <span className="rounded bg-purple-500/30 px-1.5 py-0.5 text-[10px] font-bold text-purple-200">
+                    Polymorphed
+                  </span>
+                )}
+                {accessLevel === 'readonly' && (
+                  <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
+                    <Lock className="h-3 w-3" /> Read-Only
+                  </span>
+                )}
+                {settings.paused && !isGm && (
+                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                    <Lock className="h-3 w-3" /> PAUSED
+                  </span>
+                )}
+              </div>
+              <div className="truncate text-[11px] text-slate-400">
+                {actor.kind === 'pc'
+                  ? `${actor.race || ''} • ${actor.classes.map((c) => `${c.className} ${c.level}`).join('/')} • Lv ${actor.level}`
+                  : `CR ${actor.cr || '?'} • ${actor.size} ${actor.type} • ${actor.sourceRef || ''}`}
+              </div>
             </div>
           </div>
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
-          {isGm && (
+          <div className="flex items-center gap-1 shrink-0">
+            {actor.kind === 'pc' && actor.level < 20 && !isFrozenForUser && (
+              <button
+                onClick={() => setShowLevelUp(true)}
+                className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2 py-1 text-[10px] font-black text-slate-950 hover:bg-amber-400 cursor-pointer"
+                title="Level Up / Multiclass Wizard"
+              >
+                <ArrowUpCircle className="h-3.5 w-3.5" /> Level Up
+              </button>
+            )}
+            {isGm && (
+              <button
+                onClick={() => setPolymorphTokenId(tok.id)}
+                className="rounded-lg bg-slate-800 p-1.5 text-purple-300 hover:bg-slate-700 cursor-pointer"
+                title="Polymorph / Wild Shape"
+              >
+                <Wand2 className="h-4 w-4" />
+              </button>
+            )}
             <button
-              onClick={() => setPolymorphTokenId(tok.id)}
-              className="rounded-lg bg-slate-800 p-1.5 text-purple-300 hover:bg-slate-700 cursor-pointer"
-              title="Polymorph / Wild Shape"
+              onClick={async () => {
+                await saveActorToVault(actor);
+                notify(`บันทึก ${actor.name} ลง Character Vault แล้ว`);
+              }}
+              className="rounded-lg bg-slate-800 p-1.5 text-emerald-300 hover:bg-slate-700 cursor-pointer"
+              title="บันทึกตัวละครลงคลังใน Owlbear (Character Vault)"
             >
-              <Wand2 className="h-4 w-4" />
+              <Save className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => window.open(`#/sheet?tokenId=${encodeURIComponent(tok.id)}`, '_blank', 'width=560,height=740')}
+              className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700 cursor-pointer"
+              title="Popout หน้าต่างใหม่"
+            >
+              <ExternalLink className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => closePlutoniumSheet(setActiveSheetTokenId)}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* v2.0.0 Quick Controls Row: Owner (GM) • Cover Toggle • + Summon */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isGm && (
+              <label className="inline-flex items-center gap-1 text-slate-400">
+                Owner:
+                <select
+                  value={actor.ownerPlayerId || ''}
+                  onChange={(e) => assignActorOwner(actor.id, e.target.value)}
+                  className="rounded bg-slate-900 border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-200 cursor-pointer"
+                >
+                  <option value="">Unassigned</option>
+                  {partyPlayers.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div className="inline-flex items-center rounded-md border border-slate-700 bg-slate-900 overflow-hidden">
+              {(
+                [
+                  { id: 'none', label: 'No Cover' },
+                  { id: 'half', label: 'Half +2' },
+                  { id: 'three_quarters', label: '3/4 +5' },
+                ] as const
+              ).map((opt) => {
+                const active = (actor.cover || 'none') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    disabled={isFrozenForUser}
+                    onClick={() => {
+                      setActorCover(actor.id, opt.id);
+                      notify(`ตั้งค่า Cover: ${opt.label}`);
+                    }}
+                    className={`px-2 py-0.5 font-semibold cursor-pointer disabled:opacity-40 ${
+                      active ? 'bg-sky-600 text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {!isFrozenForUser && (
+            <button
+              onClick={() => {
+                setShowSummonMenu((v) => !v);
+                setShowArtworkPopover(false);
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-bold text-cyan-200 hover:bg-cyan-500/30 cursor-pointer"
+            >
+              + Summon
             </button>
           )}
-          <button
-            onClick={async () => {
-              await saveActorToVault(actor);
-              notify(`บันทึก ${actor.name} ลง Character Vault แล้ว`);
-            }}
-            className="rounded-lg bg-slate-800 p-1.5 text-emerald-300 hover:bg-slate-700 cursor-pointer"
-            title="บันทึกตัวละครลงคลังใน Owlbear (Character Vault)"
-          >
-            <Save className="h-4 w-4" />
-          </button>
-          <button
-            onClick={() => window.open(`#/sheet?tokenId=${encodeURIComponent(tok.id)}`, '_blank', 'width=560,height=740')}
-            className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700 cursor-pointer"
-            title="Popout หน้าต่างใหม่"
-          >
-            <ExternalLink className="h-4 w-4" />
-          </button>
-          <button
-            onClick={() => closePlutoniumSheet(setActiveSheetTokenId)}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
+
+        {/* Token Artwork Popover */}
+        {showArtworkPopover && (
+          <div className="rounded-xl border border-sky-500/50 bg-slate-900 p-3 shadow-2xl space-y-2.5 text-[11px]">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-sky-300">Token Artwork (HTTPS URL / 11 PNG Presets)</span>
+              <button onClick={() => setShowArtworkPopover(false)} className="text-slate-400 hover:text-white cursor-pointer">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="flex gap-1.5">
+              <input
+                value={artUrlDraft}
+                onChange={(e) => setArtUrlDraft(e.target.value)}
+                placeholder="https://example.com/token.png"
+                className="flex-1 rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1 text-[11px]"
+              />
+              <button
+                onClick={() => {
+                  const u = artUrlDraft.trim();
+                  if (!u) return;
+                  setArtCorsStatus('กำลังทดสอบ...');
+                  const probe = new Image();
+                  probe.crossOrigin = 'anonymous';
+                  probe.onload = () => setArtCorsStatus(`✅ โหลดสำเร็จ (${probe.naturalWidth}×${probe.naturalHeight})`);
+                  probe.onerror = () => setArtCorsStatus('❌ โหลดไม่ได้ / ติด CORS');
+                  probe.src = u;
+                }}
+                className="rounded-lg bg-slate-800 border border-slate-600 px-2 py-1 text-[10px] font-semibold hover:bg-slate-700 cursor-pointer shrink-0"
+              >
+                ทดสอบ CORS
+              </button>
+            </div>
+            {artCorsStatus && <div className="text-[10px] text-amber-200">{artCorsStatus}</div>}
+            <div className="flex gap-1.5">
+              <button
+                onClick={async () => {
+                  await updateTokenArtwork(tok.id, artUrlDraft.trim() || undefined);
+                  setShowArtworkPopover(false);
+                }}
+                className="rounded-lg bg-sky-600 px-3 py-1 text-[10px] font-bold text-white hover:bg-sky-500 cursor-pointer"
+              >
+                บันทึกรูป
+              </button>
+              <button
+                onClick={async () => {
+                  setArtUrlDraft('');
+                  await updateTokenArtwork(tok.id, undefined);
+                  setShowArtworkPopover(false);
+                }}
+                className="rounded-lg bg-slate-800 px-3 py-1 text-[10px] text-slate-300 hover:bg-slate-700 cursor-pointer"
+              >
+                รีเซ็ตค่าเริ่มต้น
+              </button>
+            </div>
+            <div>
+              <div className="text-[10px] text-slate-400 mb-1">Preset Tokens (11 PNG):</div>
+              <div className="grid grid-cols-6 gap-1.5">
+                {TOKEN_ART_PRESETS.map((key) => {
+                  const presetUrl = getHostedTokenUrl(key, key === 'pc');
+                  return (
+                    <button
+                      key={key}
+                      onClick={async () => {
+                        setArtUrlDraft(presetUrl);
+                        await updateTokenArtwork(tok.id, presetUrl);
+                        notify(`เปลี่ยนรูปเป็น ${key}.png แล้ว`);
+                      }}
+                      className="flex flex-col items-center gap-0.5 rounded-lg border border-slate-700 bg-slate-950 p-1 hover:border-sky-400 cursor-pointer"
+                    >
+                      <img src={presetUrl} alt={key} className="h-8 w-8 rounded-full object-cover" />
+                      <span className="text-[8px] text-slate-300 truncate w-full text-center">{key}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Summon Picker Popover */}
+        {showSummonMenu && (
+          <div className="rounded-xl border border-cyan-500/50 bg-slate-900 p-3 shadow-2xl space-y-2 text-[11px]">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-cyan-300">✨ Summon / Companion Quick-Spawner</span>
+              <button onClick={() => setShowSummonMenu(false)} className="text-slate-400 hover:text-white cursor-pointer">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {SUMMON_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  onClick={async () => {
+                    const res = await spawnSummonForToken(tok.id, preset.id);
+                    if (res.ok) notify(`อัญเชิญ ${preset.name} แล้ว!`);
+                    else notify(`⚠️ ${res.error}`);
+                    setShowSummonMenu(false);
+                  }}
+                  className="text-left rounded-lg border border-slate-700 bg-slate-950 p-2 hover:border-cyan-400 hover:bg-slate-800 cursor-pointer"
+                >
+                  <div className="font-bold text-white">{preset.name}</div>
+                  <div className="text-[9px] text-slate-400 leading-tight">{preset.subtitle}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Quick Vitals Strip */}
@@ -818,20 +1046,50 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
             {actor.spellSlots.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-950 p-2.5">
                 <span className="text-[11px] font-bold text-indigo-300">Spell Save DC {getSpellSaveDc(actor)}</span>
-                {actor.spellSlots.map((pool) => (
-                  <div key={pool.level} className="flex items-center gap-1 rounded bg-slate-900 px-2 py-1 border border-slate-800">
-                    <span className="text-[10px] text-slate-400">Lv{pool.level}</span>
-                    <button
-                      onClick={() => updateActor(actor.id, (a) => ({ ...a, spellSlots: a.spellSlots.map((p) => p.level === pool.level ? { ...p, current: Math.max(0, p.current - 1) } : p) }))}
-                      className="text-rose-300 font-bold cursor-pointer"
-                    >-</button>
-                    <span className="font-mono font-bold text-white">{pool.current}/{pool.max}</span>
-                    <button
-                      onClick={() => updateActor(actor.id, (a) => ({ ...a, spellSlots: a.spellSlots.map((p) => p.level === pool.level ? { ...p, current: Math.min(p.max, p.current + 1) } : p) }))}
-                      className="text-emerald-300 font-bold cursor-pointer"
-                    >+</button>
-                  </div>
-                ))}
+                {actor.spellSlots.map((pool) => {
+                  const isPact = Boolean(pool.isPact);
+                  return (
+                    <div
+                      key={`${isPact ? 'pact' : 'std'}-${pool.level}`}
+                      className={`flex items-center gap-1 rounded px-2 py-1 border ${
+                        isPact
+                          ? 'bg-purple-950/60 border-purple-500/60'
+                          : 'bg-slate-900 border-slate-800'
+                      }`}
+                    >
+                      <span className={`text-[10px] font-semibold ${isPact ? 'text-purple-200' : 'text-slate-400'}`}>
+                        {isPact ? `Pact Lv${pool.level} (SR)` : `Lv${pool.level}`}
+                      </span>
+                      <button
+                        onClick={() =>
+                          updateActor(actor.id, (a) => ({
+                            ...a,
+                            spellSlots: a.spellSlots.map((p) =>
+                              p.level === pool.level && Boolean(p.isPact) === isPact
+                                ? { ...p, current: Math.max(0, p.current - 1) }
+                                : p
+                            ),
+                          }))
+                        }
+                        className="text-rose-300 font-bold cursor-pointer"
+                      >-</button>
+                      <span className="font-mono font-bold text-white">{pool.current}/{pool.max}</span>
+                      <button
+                        onClick={() =>
+                          updateActor(actor.id, (a) => ({
+                            ...a,
+                            spellSlots: a.spellSlots.map((p) =>
+                              p.level === pool.level && Boolean(p.isPact) === isPact
+                                ? { ...p, current: Math.min(p.max, p.current + 1) }
+                                : p
+                            ),
+                          }))
+                        }
+                        className="text-emerald-300 font-bold cursor-pointer"
+                      >+</button>
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -961,13 +1219,37 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                       {sp.grantedByDm && <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[10px] text-amber-300">DM Grant</span>}
                       {!sp.prepared && <span className="text-[10px] text-slate-500">(ยังไม่เตรียม)</span>}
                     </div>
-                    <button
-                      disabled={isFrozenForUser}
-                      onClick={() => castTokenSpell(tok.id, sp, sp.level)}
-                      className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-500 cursor-pointer disabled:opacity-40"
-                    >
-                      Cast{sp.aoe ? ` (${sp.aoe.sizeFt}ft)` : ''}
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {(sp.aoe || sp.grantsAuraOrZone) && (
+                        <button
+                          disabled={isFrozenForUser}
+                          onClick={() => {
+                            startMapPlacement({
+                              kind: sp.grantsAuraOrZone?.kind === 'zone' ? 'zone' : 'aoe',
+                              shape: sp.aoe?.shape || 'sphere',
+                              sizeFt: sp.aoe?.sizeFt || sp.grantsAuraOrZone?.radiusFt || 15,
+                              label: sp.name,
+                              color: sp.grantsAuraOrZone?.color || '#ef4444',
+                              casterTokenId: tok.id,
+                              spell: sp,
+                              slotLevel: sp.level,
+                            });
+                            closePlutoniumSheet(setActiveSheetTokenId);
+                          }}
+                          className="inline-flex items-center gap-0.5 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30 cursor-pointer disabled:opacity-40"
+                          title="คลิกจุดวาง AoE / Zone บนแมพ"
+                        >
+                          <MapPin className="h-3 w-3" /> ปักจุด
+                        </button>
+                      )}
+                      <button
+                        disabled={isFrozenForUser}
+                        onClick={() => castTokenSpell(tok.id, sp, sp.level)}
+                        className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-500 cursor-pointer disabled:opacity-40"
+                      >
+                        Cast{sp.aoe ? ` (${sp.aoe.sizeFt}ft)` : ''}
+                      </button>
+                    </div>
                   </div>
                   <div className="text-[11px] text-slate-300"><RichTagText text={sp.description} /></div>
                 </div>
@@ -1586,6 +1868,16 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
           </div>
         )}
       </div>
+      {showLevelUp && (
+        <LevelUpModal
+          actor={actor}
+          onClose={() => setShowLevelUp(false)}
+          onConfirm={(input) => {
+            const res = levelUpActor(actor.id, input);
+            if (res.ok && res.summary) notify(res.summary);
+          }}
+        />
+      )}
     </div>
   );
 };

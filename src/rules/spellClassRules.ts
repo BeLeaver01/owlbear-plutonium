@@ -13,16 +13,31 @@ import { FULL_CASTER_SLOTS, SRD_CLASSES } from '../data/srd/classesRacesBackgrou
 export function getSpellSlotsForClassLevels(classes: ActorSheet['classes']): SpellSlotPool[] {
   let effectiveCasterLevel = 0;
   let pactLevel = 0;
+  const nonPactCasterCount = classes.filter((cl) => {
+    const def = SRD_CLASSES.find((c) => c.className === cl.className);
+    if (!def) return cl.className === 'Artificer';
+    return def.spellcastingType === 'full' || def.spellcastingType === 'half';
+  }).length;
+  const isMulticlassStandard = nonPactCasterCount > 1;
 
   for (const cl of classes) {
     const def = SRD_CLASSES.find((c) => c.className === cl.className);
     if (!def) {
-      if (cl.className === 'Artificer') effectiveCasterLevel += Math.ceil(cl.level / 2);
+      if (cl.className === 'Artificer') {
+        effectiveCasterLevel += isMulticlassStandard
+          ? Math.floor(cl.level / 2)
+          : Math.ceil(cl.level / 2);
+      }
       continue;
     }
     if (def.spellcastingType === 'full') effectiveCasterLevel += cl.level;
-    else if (def.spellcastingType === 'half') effectiveCasterLevel += Math.ceil(cl.level / 2);
-    else if (def.spellcastingType === 'pact') pactLevel = Math.max(pactLevel, cl.level);
+    else if (def.spellcastingType === 'half') {
+      effectiveCasterLevel += isMulticlassStandard
+        ? Math.floor(cl.level / 2)
+        : Math.ceil(cl.level / 2);
+    } else if (def.spellcastingType === 'pact') {
+      pactLevel = Math.max(pactLevel, cl.level);
+    }
   }
 
   const pools: SpellSlotPool[] = [];
@@ -32,10 +47,11 @@ export function getSpellSlotsForClassLevels(classes: ActorSheet['classes']): Spe
     arr.forEach((max, idx) => {
       pools.push({ level: idx + 1, max, current: max });
     });
-  } else if (pactLevel > 0) {
+  }
+  if (pactLevel > 0) {
     const slotLv = Math.min(5, Math.ceil(pactLevel / 2));
     const slotCount = pactLevel >= 17 ? 4 : pactLevel >= 11 ? 3 : pactLevel >= 2 ? 2 : 1;
-    pools.push({ level: slotLv, max: slotCount, current: slotCount });
+    pools.push({ level: slotLv, max: slotCount, current: slotCount, isPact: true });
   }
   return pools;
 }

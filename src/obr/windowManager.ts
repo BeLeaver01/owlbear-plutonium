@@ -15,12 +15,16 @@ export const SHEET_WINDOW_ID = 'com.plutonium.obr/sheet';
  */
 export async function openPlutoniumModal(
   tab: ModalTab,
-  fallbackSet: (tab: ModalTab | null) => void
+  fallbackSet: (tab: ModalTab | null) => void,
+  options?: { bindTokenId?: string }
 ): Promise<void> {
   if (OBR.isAvailable) {
+    const bindQuery = options?.bindTokenId
+      ? `&bindTokenId=${encodeURIComponent(options.bindTokenId)}`
+      : '';
     await OBR.modal.open({
       id: MODAL_WINDOW_ID,
-      url: `${BASE}#/modal?tab=${encodeURIComponent(tab)}`,
+      url: `${BASE}#/modal?tab=${encodeURIComponent(tab)}${bindQuery}`,
       fullScreen: true,
     });
     return;

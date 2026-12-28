@@ -32,7 +32,10 @@ const TOKEN_LAYER_FILTER = {
 export async function initLiveObrContextMenus(callbacks: {
   onOpenSheet: (tokenId: string) => void;
   onToggleTarget: (tokenId: string) => void;
-  onOpenCompendium: () => void;
+  onOpenCompendium?: () => void;
+  onBindMonster?: (tokenId: string) => void;
+  onBindVault?: (tokenId: string) => void;
+  onAddToInitiative?: (tokenId: string) => void;
   onOpenPolymorph: (tokenId: string) => void;
 }): Promise<void> {
   if (!OBR.isAvailable) return;
@@ -55,6 +58,15 @@ export async function initLiveObrContextMenus(callbacks: {
   });
 
   await OBR.contextMenu.create({
+    id: 'com.plutonium.obr/menu-add-init',
+    icons: [{ icon: ICON_URL, label: '⚔️ เพิ่มเข้า Initiative', filter: { roles: ['GM'], ...TOKEN_LAYER_FILTER } }],
+    onClick(context) {
+      const first = context.items[0];
+      if (first && callbacks.onAddToInitiative) callbacks.onAddToInitiative(first.id);
+    },
+  });
+
+  await OBR.contextMenu.create({
     id: 'com.plutonium.obr/menu-polymorph',
     icons: [{ icon: ICON_URL, label: 'Polymorph / Wild Shape', filter: { roles: ['GM'], ...TOKEN_LAYER_FILTER } }],
     onClick(context) {
@@ -66,10 +78,60 @@ export async function initLiveObrContextMenus(callbacks: {
   await OBR.contextMenu.create({
     id: 'com.plutonium.obr/menu-compendium',
     icons: [{ icon: ICON_URL, label: 'ผูก Statblock จาก 5e.tools', filter: { roles: ['GM'], ...TOKEN_LAYER_FILTER } }],
-    onClick() {
-      callbacks.onOpenCompendium();
+    onClick(context) {
+      const first = context.items[0];
+      if (first && callbacks.onBindMonster) {
+        callbacks.onBindMonster(first.id);
+      } else if (callbacks.onOpenCompendium) {
+        callbacks.onOpenCompendium();
+      }
     },
   });
+
+  await OBR.contextMenu.create({
+    id: 'com.plutonium.obr/menu-bind-vault',
+    icons: [{ icon: ICON_URL, label: 'ผูกตัวละครจาก Vault', filter: { roles: ['GM'], ...TOKEN_LAYER_FILTER } }],
+    onClick(context) {
+      const first = context.items[0];
+      if (first && callbacks.onBindVault) callbacks.onBindVault(first.id);
+    },
+  });
+}
+
+export const AOE_TOOL_ID = 'com.plutonium.obr/tool-aoe';
+export const AOE_TOOL_MODE_ID = 'com.plutonium.obr/tool-aoe-place';
+
+export async function registerPlutoniumAoeTool(
+  onMapClick: (pos: { x: number; y: number }) => void
+): Promise<void> {
+  if (!OBR.isAvailable) return;
+  try {
+    await OBR.tool.create({
+      id: AOE_TOOL_ID,
+      icons: [
+        {
+          icon: ICON_URL,
+          label: 'Plutonium AoE / Zone Placer',
+        },
+      ],
+      defaultMode: AOE_TOOL_MODE_ID,
+    });
+    await OBR.tool.createMode({
+      id: AOE_TOOL_MODE_ID,
+      icons: [
+        {
+          icon: ICON_URL,
+          label: 'คลิกวาง AoE / Zone',
+          filter: { activeTools: [AOE_TOOL_ID] },
+        },
+      ],
+      onToolClick(_context, event) {
+        onMapClick({ x: event.pointerPosition.x, y: event.pointerPosition.y });
+      },
+    });
+  } catch {
+    // ignore if tool API unavailable
+  }
 }
 
 export async function saveActorToLiveObrItem(itemId: string, actor: ActorSheet): Promise<void> {

@@ -70,6 +70,7 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   streamerMode: false,
   autoTargetOnSelect: true,
   autoRollMultiattack: true,
+  turnChimeEnabled: false,
   paused: false,
   blocklist: EMPTY_BLOCKLIST,
 };

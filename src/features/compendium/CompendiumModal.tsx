@@ -10,6 +10,7 @@ import {
   FileJson,
   Sparkles,
   Filter,
+  Link2,
 } from 'lucide-react';
 import {
   addBlocklistRule,
@@ -56,6 +57,9 @@ function parseCrValue(cr: string): number {
 export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned }) => {
   const settings = useAppStore((s) => s.settings);
   const spawnMonsterToken = useAppStore((s) => s.spawnMonsterToken);
+  const bindMonsterToToken = useAppStore((s) => s.bindMonsterToToken);
+  const pendingBindTokenId = useAppStore((s) => s.pendingBindTokenId);
+  const setPendingBindTokenId = useAppStore((s) => s.setPendingBindTokenId);
   const activeSheetTokenId = useAppStore((s) => s.activeSheetTokenId);
   const tokens = useAppStore((s) => s.tokens);
   const grantSpellToActor = useAppStore((s) => s.grantSpellToActor);
@@ -311,6 +315,23 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
         )}
       </div>
 
+      {pendingBindTokenId && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-cyan-500/50 bg-cyan-950/50 px-3 py-2 text-cyan-200">
+          <div className="flex items-center gap-1.5 font-semibold">
+            <Link2 className="h-3.5 w-3.5 text-cyan-400" />
+            โหมด Bind-to-Token: กำลังผูก Statblock เข้ากับ Token{' '}
+            <strong>{tokens.find((t) => t.id === pendingBindTokenId)?.name || pendingBindTokenId}</strong>{' '}
+            (คงรูป Token เดิมไว้)
+          </div>
+          <button
+            onClick={() => setPendingBindTokenId(null)}
+            className="text-[10px] text-slate-300 hover:text-white underline cursor-pointer"
+          >
+            ยกเลิก
+          </button>
+        </div>
+      )}
+
       {statusMsg && (
         <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-emerald-200 font-semibold">
           {statusMsg}
@@ -413,6 +434,19 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
                       <input type="checkbox" checked={rollHp} onChange={(e) => setRollHp(e.target.checked)} />
                       Roll HP
                     </label>
+                    {(pendingBindTokenId || activeSheetTokenId) && perspective === 'GM' && (
+                      <button
+                        onClick={() => {
+                          const targetTokId = pendingBindTokenId || activeSheetTokenId!;
+                          bindMonsterToToken(targetTokId, selected as Monster5e);
+                          setStatusMsg(`ผูก ${selected.name} เข้ากับ Token แล้ว (คงรูปเดิม)!`);
+                          onSpawned?.();
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-cyan-600 px-3 py-1.5 font-bold text-white hover:bg-cyan-500 cursor-pointer"
+                      >
+                        <Link2 className="h-3.5 w-3.5" /> Bind to Selected
+                      </button>
+                    )}
                     <button
                       disabled={spawning}
                       onClick={async () => {

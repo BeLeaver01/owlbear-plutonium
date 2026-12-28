@@ -29,17 +29,29 @@ export async function scan5eToolsMirror(baseUrl: string): Promise<ScannedMirror>
     }
   };
 
-  const [bestiaryIndex, spellsIndex, classIndex] = await Promise.all([
+  const [bestiaryIndex, spellsIndex, classIndex, booksJson] = await Promise.all([
     tryFetchJson(`${clean}/data/bestiary/index.json`),
     tryFetchJson(`${clean}/data/spells/index.json`),
     tryFetchJson(`${clean}/data/class/index.json`),
+    fetch(`${clean}/data/books.json`)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
   ]);
+
+  const bookIds: string[] = [];
+  if (booksJson && Array.isArray((booksJson as { book?: unknown[] }).book)) {
+    for (const b of (booksJson as { book: Record<string, unknown>[] }).book) {
+      const code = String(b.id || b.source || '').trim();
+      if (code) bookIds.push(code);
+    }
+  }
 
   const sources = Array.from(
     new Set([
       ...Object.keys(bestiaryIndex),
       ...Object.keys(spellsIndex),
       ...Object.keys(classIndex),
+      ...bookIds,
     ])
   ).sort();
 

@@ -438,7 +438,8 @@ describe('v1.1.0 Owlbear Rodeo Live Architecture & Compliance', () => {
     useAppStore.getState().switchScene('scene-dragon-lair');
     const prevCount = useAppStore.getState().tokens.length;
     const res = await useAppStore.getState().spawnMonsterToken(SRD_MONSTERS[0], { count: 2 });
-    expect(res).toEqual({ ok: true });
+    expect(res.ok).toBe(true);
+    expect(res.ids).toHaveLength(2);
     expect(useAppStore.getState().tokens.length).toBe(prevCount + 2);
   });
 });
@@ -1702,6 +1703,338 @@ describe('v1.5.0 Full Tabletop Automation Parity', () => {
     expect(upgraded && upgraded.category === 'optionalfeature' && upgraded.modifiers?.some((m) => m.target === 'ac' && m.value === 1)).toBe(true);
   });
 });
+
+describe('v2.0.0 Complete Edition', () => {
+  it('syncs reaction_add / reaction_resolve broadcasts and respects dynamic sceneGridDpi in aura checks', async () => {
+    const { useAppStore } = await import('../store/useAppStore');
+    const { getAuraSaveBonusForToken } = await import('../rules/spatialEngine');
+
+    const store = useAppStore.getState();
+    store.switchScene('scene-v13-arena');
+    useAppStore.getState().applyLiveBroadcast({
+      type: 'reaction_add',
+      reaction: {
+        id: 'rxn-sync-1',
+        kind: 'shield_spell',
+        tokenId: 'tok-lyra-arena',
+        actorId: 'actor-lyra-arena',
+        actorName: 'Lyra',
+        title: 'Shield Sync Test',
+        description: 'Synced over broadcast',
+        createdAt: Date.now(),
+      },
+    });
+    expect(useAppStore.getState().pendingReactions.some((r) => r.id === 'rxn-sync-1' && !r.resolved)).toBe(true);
+
+    useAppStore.getState().applyLiveBroadcast({
+      type: 'reaction_resolve',
+      promptId: 'rxn-sync-1',
+      accept: false,
+    });
+    expect(useAppStore.getState().pendingReactions.find((r) => r.id === 'rxn-sync-1')?.resolved).toBe(true);
+
+    // Distance between Ser Aldric (520,240) and Lyra (520,310) is 70 px.
+    // At dpi=150 px/5ft => 2.3 ft (inside 10 ft aura). At dpi=20 px/5ft => 17.5 ft (outside 10 ft aura).
+    const s = useAppStore.getState();
+    const inside = getAuraSaveBonusForToken('tok-lyra-arena', s.tokens, s.actors, s.mapAuras, 150);
+    const outside = getAuraSaveBonusForToken('tok-lyra-arena', s.tokens, s.actors, s.mapAuras, 20);
+    expect(inside.bonus).toBe(3);
+    expect(outside.bonus).toBe(0);
+  });
+
+  it('supports assignActorOwner, bindMonsterToToken preserving artwork, bindVaultCharacterToToken, and Initiative add/edit/remove', async () => {
+    const { useAppStore } = await import('../store/useAppStore');
+    const store = useAppStore.getState();
+    store.switchScene('scene-dragon-lair');
+    store.setPerspective('GM');
+
+    // assignActorOwner
+    store.assignActorOwner('actor-aldric', 'player-lyra');
+    expect(useAppStore.getState().actors['actor-aldric'].ownerPlayerId).toBe('player-lyra');
+    expect(useAppStore.getState().tokens.find((t) => t.id === 'tok-aldric')?.metadata.ownerPlayerId).toBe('player-lyra');
+    store.assignActorOwner('actor-aldric', 'player-aldric');
+
+    // bindMonsterToToken preserves existing http artwork URL
+    const customUrl = 'https://example.com/custom-goblin.png';
+    await useAppStore.getState().updateTokenArtwork('tok-goblin', customUrl);
+    const owlbear = SRD_MONSTERS.find((m) => m.name === 'Owlbear')!;
+    useAppStore.getState().bindMonsterToToken('tok-goblin', owlbear);
+    const boundTok = useAppStore.getState().tokens.find((t) => t.id === 'tok-goblin')!;
+    const boundActor = useAppStore.getState().actors[boundTok.metadata.actorId as string];
+    expect(boundActor.name).toBe('Owlbear');
+    expect(boundActor.tokenUrl).toBe(customUrl);
+    expect(boundTok.imageUrl).toBe(customUrl);
+
+    // bindVaultCharacterToToken
+    const vexSheet = useAppStore.getState().actors['actor-vex'];
+    useAppStore.getState().bindVaultCharacterToToken('tok-goblin', {
+      id: 'vault-test-vex',
+      name: vexSheet.name,
+      subtitle: 'Rogue 5',
+      level: 5,
+      classSummary: 'Rogue 5',
+      edition: '2024',
+      sheet: vexSheet,
+      updatedAt: Date.now(),
+    });
+    const boundVaultTok = useAppStore.getState().tokens.find((t) => t.id === 'tok-goblin')!;
+    expect(boundVaultTok.name).toBe('Vex');
+
+    // Initiative add / edit / remove
+    useAppStore.getState().removeFromInitiative('tok-goblin');
+    expect(useAppStore.getState().combat.order.some((o) => o.tokenId === 'tok-goblin')).toBe(false);
+    useAppStore.getState().addTokenToInitiative('tok-goblin', 25);
+    expect(useAppStore.getState().combat.order[0]?.tokenId).toBe('tok-goblin');
+    expect(useAppStore.getState().combat.order[0]?.initiative).toBe(25);
+    useAppStore.getState().setInitiativeValue('tok-goblin', 3);
+    expect(useAppStore.getState().combat.order.at(-1)?.tokenId).toBe('tok-goblin');
+  });
+
+  it('levels up Paladin 6 → Multiclass Warlock 1 → Warlock 2 with separate Pact Magic resetting on Short Rest, ASI/Feat, and cantrip scaling', async () => {
+    const { applyLevelUpToActor, scaleCantripDiceForLevel } = await import('../rules/levelUpEngine');
+    const { useAppStore } = await import('../store/useAppStore');
+
+    expect(scaleCantripDiceForLevel('1d10', 1)).toBe('1d10');
+    expect(scaleCantripDiceForLevel('1d10', 5)).toBe('2d10');
+    expect(scaleCantripDiceForLevel('1d10', 11)).toBe('3d10');
+    expect(scaleCantripDiceForLevel('1d10', 17)).toBe('4d10');
+
+    const paladinDef = SRD_CLASSES.find((c) => c.className === 'Paladin')!;
+    const warlockDef = SRD_CLASSES.find((c) => c.className === 'Warlock')!;
+    const humanDef = SRD_RACES.find((r) => r.name === 'Human')!;
+    const soldierDef = SRD_BACKGROUNDS.find((b) => b.name === 'Soldier')!;
+
+    const basePal = buildCharacterFromWizard({
+      name: 'PaladinMC',
+      level: 6,
+      classDef: paladinDef,
+      raceDef: humanDef,
+      bgDef: soldierDef,
+      abilities: { str: 16, dex: 10, con: 14, int: 10, wis: 12, cha: 16 },
+      selectedSpellDefs: SRD_SPELLS.filter((sp) => sp.name === 'Fire Bolt'),
+      selectedFeatDefs: [],
+      selectedItemDefs: [],
+      startingGoldGp: 50,
+      edition: '2024',
+    });
+
+    const mc1 = applyLevelUpToActor(basePal, { classDef: warlockDef, hpMode: 'average' }).actor;
+    expect(mc1.level).toBe(7);
+    expect(mc1.spellSlots.some((p) => p.isPact && p.level === 1 && p.max === 1)).toBe(true);
+    expect(mc1.spellSlots.some((p) => !p.isPact && p.level === 1 && p.max === 4)).toBe(true);
+    expect(mc1.spells.find((sp) => sp.name === 'Fire Bolt')?.damageDice).toBe('2d10');
+
+    const mc2 = applyLevelUpToActor(mc1, {
+      classDef: warlockDef,
+      hpMode: 'roll',
+      rolledHitDie: 6,
+      asiChoice: { type: 'asi', increases: { cha: 2 } },
+    }).actor;
+    expect(mc2.level).toBe(8);
+    expect(mc2.abilities.cha).toBe(18);
+    expect(mc2.spellSlots.find((p) => p.isPact)?.max).toBe(2);
+
+    // Spend 1 Standard Lv1 and 1 Pact Lv1, then Short Rest -> only Pact resets!
+    const spent = {
+      ...mc2,
+      id: 'actor-mc-sr-test',
+      spellSlots: mc2.spellSlots.map((p) => (p.level === 1 ? { ...p, current: p.current - 1 } : p)),
+    };
+    useAppStore.setState((s) => ({ actors: { ...s.actors, [spent.id]: spent } }));
+    useAppStore.getState().shortRestAll();
+    const afterSr = useAppStore.getState().actors[spent.id];
+    const stdLv1 = afterSr.spellSlots.find((p) => !p.isPact && p.level === 1)!;
+    const pactLv1 = afterSr.spellSlots.find((p) => p.isPact && p.level === 1)!;
+    expect(pactLv1.current).toBe(pactLv1.max);
+    expect(stdLv1.current).toBe(stdLv1.max - 1);
+  });
+
+  it('evaluates 2014 & 2024 Encounter difficulty, persists Encounters in Dexie v4, and merges books.json in scan5eToolsMirror', async () => {
+    const { evaluateEncounterDifficulty2014, evaluateEncounterDifficulty2024 } = await import('../rules/encounterMath');
+    const { saveEncounter, listEncounters, deleteEncounter } = await import('../data/db');
+    const { scan5eToolsMirror } = await import('../data/multiBookLoader');
+
+    const d2014 = evaluateEncounterDifficulty2014([5, 5, 5, 5], ['1', '1', '1', '1']);
+    expect(d2014.rawXp).toBe(800);
+    expect(d2014.multiplier).toBe(2);
+    expect(d2014.adjustedXp).toBe(1600);
+    expect(d2014.difficulty).toBe('Easy');
+
+    const d2024 = evaluateEncounterDifficulty2024([5, 5, 5, 5], ['10']);
+    expect(d2024.totalXp).toBe(5900);
+    expect(d2024.difficulty).toBe('High');
+
+    const encId = `enc-test-${Date.now()}`;
+    await saveEncounter({
+      id: encId,
+      name: 'Goblin Ambush Test',
+      partySize: 4,
+      partyLevel: 5,
+      ruleset: '2024',
+      entries: [{ monsterId: 'mon-goblin-boss', name: 'Goblin Boss', cr: '1', count: 3, rollHp: true }],
+      updatedAt: Date.now(),
+    });
+    const list = await listEncounters();
+    expect(list.some((e) => e.id === encId)).toBe(true);
+    await deleteEncounter(encId);
+
+    // Mock fetch for scan5eToolsMirror to verify books.json merging
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => {
+      if (url.includes('books.json')) {
+        return new Response(
+          JSON.stringify({ book: [{ id: 'XPHB', name: "Player's Handbook (2024)" }, { id: 'FRHoF', name: 'Heroes of Faerun' }] }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const scan = await scan5eToolsMirror('https://mock.mirror/data');
+      expect(scan.sources).toContain('XPHB');
+      expect(scan.sources).toContain('FRHoF');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('builds scaled Summon presets and spawns them into Initiative right after owner', async () => {
+    const { buildSummonActor, SUMMON_PRESETS } = await import('../data/srd/summons');
+    const { useAppStore } = await import('../store/useAppStore');
+
+    expect(SUMMON_PRESETS.length).toBe(6);
+    const owner = useAppStore.getState().actors['actor-ser-aldric'] || makeFighterLv1();
+    const sd = buildSummonActor({ ...owner, level: 7, proficiencyBonus: 3, abilities: { ...owner.abilities, int: 18 } }, 'steel-defender');
+    expect(sd.maxHp).toBe(2 + 4 + 35); // 2 + INT(+4) + 5*7
+    expect(sd.actions.find((a) => a.name === 'Force-Empowered Rend')?.damageDice).toBe('1d8+3');
+
+    useAppStore.getState().switchScene('scene-v13-arena');
+    useAppStore.getState().setPerspective('GM');
+    const spawnRes = await useAppStore.getState().spawnSummonForToken('tok-ser-aldric', 'steel-defender');
+    expect(spawnRes.ok).toBe(true);
+    const order = useAppStore.getState().combat.order;
+    const ownerIdx = order.findIndex((o) => o.tokenId === 'tok-ser-aldric');
+    expect(order[ownerIdx + 1]?.tokenId).toBe(spawnRes.tokenId);
+  });
+
+  it('applies Half (+2) and Three-Quarters (+5) Cover to both attack AC and DEX saving throws', async () => {
+    const { getCoverBonus, resolveAttackAction, rollTargetInPrompt } = await import('../features/combat/combatEngine');
+
+    const attacker = makeFighterLv1();
+    const baseTarget = monsterToActorSheet(SRD_MONSTERS[0]);
+    baseTarget.ac = 14;
+    baseTarget.abilities.dex = 10; // mod +0
+    baseTarget.saveProficiencies = [];
+
+    const halfTarget = { ...baseTarget, cover: 'half' as const };
+    const tqTarget = { ...baseTarget, cover: 'three_quarters' as const };
+    expect(getCoverBonus(halfTarget)).toBe(2);
+    expect(getCoverBonus(tqTarget)).toBe(5);
+
+    const action = {
+      id: 'test-atk',
+      name: 'Longbow',
+      category: 'action' as const,
+      attackType: 'ranged' as const,
+      attackBonus: 5,
+      damageDice: '1d8+3',
+      damageType: 'piercing' as const,
+      description: '',
+    };
+    // d20 = 10 => total 15: hits AC 14, misses Half Cover AC 16
+    const hitBase = resolveAttackAction(attacker, baseTarget, 'tok-t', action, { rng: makeDeterministicRng([10, 4]) });
+    const missHalf = resolveAttackAction(attacker, halfTarget, 'tok-t', action, { rng: makeDeterministicRng([10, 4]) });
+    expect(hitBase.log.attackSummary?.hit).toBe(true);
+    expect(missHalf.log.attackSummary?.hit).toBe(false);
+    expect(missHalf.log.attackSummary?.targetAc).toBe(16);
+
+    // DEX Save prompt: d20 = 10, base DEX mod 0, 3/4 Cover +5 => total 15 PASS vs DC 15
+    const prompt = {
+      id: 'p-cover',
+      title: 'Fireball',
+      sourceName: 'Fireball',
+      checkType: 'save' as const,
+      dc: 15,
+      ability: 'dex' as const,
+      targets: [{ tokenId: 'tok-t', tokenName: tqTarget.name, ability: 'dex' as const, dc: 15 }],
+      createdAt: Date.now(),
+    };
+    const res = rollTargetInPrompt(prompt, 'tok-t', tqTarget, makeDeterministicRng([10]));
+    expect(res.targets[0].total).toBe(15);
+    expect(res.targets[0].passed).toBe(true);
+  });
+
+  it('supports 1-click undoCombatLog restoring HP, Temp HP, Conditions, and Concentration', async () => {
+    const { useAppStore } = await import('../store/useAppStore');
+    const store = useAppStore.getState();
+    store.switchScene('scene-dragon-lair');
+    store.setPerspective('GM');
+
+    const before = useAppStore.getState().actors['actor-lyra'];
+    const prevHp = before.hp;
+    const prevTemp = before.tempHp;
+    const prevConc = before.concentratingOn?.spellName;
+
+    useAppStore.getState().adjustTokenHp('tok-lyra', -999, 'fire');
+    const damaged = useAppStore.getState().actors['actor-lyra'];
+    expect(damaged.hp).toBe(0);
+    expect(damaged.conditions.some((c) => c.name === 'Unconscious')).toBe(true);
+    expect(damaged.concentratingOn).toBeUndefined();
+
+    const dmgLog = useAppStore.getState().logs.find((l) => l.kind === 'damage' && l.actorTokenId === 'tok-lyra' && l.undoSnapshot && !l.undoSnapshot.undone)!;
+    expect(dmgLog).toBeDefined();
+
+    useAppStore.getState().undoCombatLog(dmgLog.id);
+    const restored = useAppStore.getState().actors['actor-lyra'];
+    expect(restored.hp).toBe(prevHp);
+    expect(restored.tempHp).toBe(prevTemp);
+    expect(restored.conditions.some((c) => c.name === 'Unconscious')).toBe(false);
+    expect(restored.concentratingOn?.spellName).toBe(prevConc);
+    expect(useAppStore.getState().logs.find((l) => l.id === dmgLog.id)?.undoSnapshot?.undone).toBe(true);
+  });
+
+  it('round-trips Campaign Backup JSON export/import and confirms interactive map placement', async () => {
+    const { exportCampaignBackup, importCampaignBackup, saveEncounter, deleteEncounter, listEncounters } = await import('../data/db');
+    const { useAppStore } = await import('../store/useAppStore');
+
+    const encId = `enc-bak-${Date.now()}`;
+    await saveEncounter({
+      id: encId,
+      name: 'Backup Enc',
+      partySize: 4,
+      partyLevel: 3,
+      ruleset: '2024',
+      entries: [{ monsterId: 'mon-dire-wolf', name: 'Dire Wolf', cr: '1', count: 2 }],
+      updatedAt: Date.now(),
+    });
+    const exported = await exportCampaignBackup({ turnChimeEnabled: true });
+    expect(exported.encounters.some((e) => e.id === encId)).toBe(true);
+    await deleteEncounter(encId);
+    expect((await listEncounters()).some((e) => e.id === encId)).toBe(false);
+
+    const impRes = await importCampaignBackup(exported);
+    expect(impRes.encounterCount).toBeGreaterThanOrEqual(1);
+    expect(impRes.settings?.turnChimeEnabled).toBe(true);
+    expect((await listEncounters()).some((e) => e.id === encId)).toBe(true);
+    await deleteEncounter(encId);
+
+    // Interactive AoE placement state flow
+    useAppStore.getState().switchScene('scene-v13-arena');
+    useAppStore.getState().clearAoeTemplates();
+    useAppStore.getState().startMapPlacement({
+      kind: 'aoe',
+      shape: 'sphere',
+      sizeFt: 20,
+      label: 'Fireball Test',
+      color: '#ef4444',
+    });
+    expect(useAppStore.getState().pendingMapPlacement?.label).toBe('Fireball Test');
+    useAppStore.getState().confirmMapPlacement({ x: 640, y: 260 });
+    expect(useAppStore.getState().pendingMapPlacement).toBeNull();
+    expect(useAppStore.getState().aoeTemplates.some((t) => t.label.includes('Fireball Test') && t.origin.x === 640)).toBe(true);
+  });
+});
+
 
 
 

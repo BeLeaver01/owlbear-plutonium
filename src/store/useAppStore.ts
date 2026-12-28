@@ -10,10 +10,13 @@ import type {
   JournalEntry,
   MapAuraOrZone,
   OptionalFeature5e,
+  PartyPlayerInfo,
   PendingCheckPrompt,
+  PendingMapPlacement,
   ReactionPrompt,
   ResourcePool,
   RoomSettings,
+  SavedEncounter,
   SceneTokenItem,
   VirtualDiceRoll,
   CharacterVaultEntry,
@@ -50,6 +53,7 @@ import {
   SRD_CLASSES,
   SRD_BACKGROUNDS,
 } from '../data/srd';
+import { buildSummonActor } from '../data/srd/summons';
 import { enrichMagicItemAutomation, enrichSpellAutomation } from '../data/automationParsers';
 import {
   applyConditionToActor,
@@ -74,6 +78,8 @@ import { item5eToInventory, recalculateActorAc, toggleWeaponMastered } from '../
 import { spellToActorEntry, grantSpellAsDm, getSpellSlotsForClassLevels } from '../rules/spellClassRules';
 import { applyFeatToActor } from '../rules/featPrereqRules';
 import { applyOptionalFeatureToActor, removeOptionalFeatureFromActor } from '../rules/optionalFeatureRules';
+import { applyLevelUpToActor, type LevelUpInput } from '../rules/levelUpEngine';
+import { playTurnChime } from '../rules/turnChime';
 import {
   DEFAULT_PX_PER_5FT,
   distanceFtBetweenTokens,
@@ -81,10 +87,21 @@ import {
   getAuraSaveBonusForToken,
   pushTokenPositionAway,
 } from '../rules/spatialEngine';
-import { saveCharacterToVault, deleteCharacterFromVault, ensureSeeded, listVaultCharacters, listJournals, saveJournal } from '../data/db';
+import {
+  saveCharacterToVault,
+  deleteCharacterFromVault,
+  ensureSeeded,
+  listVaultCharacters,
+  listJournals,
+  saveJournal,
+  listEncounters,
+  saveEncounter,
+  deleteEncounter,
+} from '../data/db';
 import OBR from '@owlbear-rodeo/sdk';
 import {
   liveApplyPauseLocks,
+  liveBindActorToToken,
   liveBroadcastEvent,
   liveClearAoeTemplates,
   livePersistActor,
@@ -92,6 +109,7 @@ import {
   livePersistSceneCombat,
   livePlaceAoeTemplate,
   liveSpawnTokens,
+  liveUpdateTokenImage,
   updateActionBadge,
   type LiveBroadcastEvent,
 } from '../obr/liveBridge';
@@ -100,6 +118,12 @@ import { computeTokenOverlayPlan, countShapesForDescriptor } from '../obr/localO
 export type ActivePerspective = 'GM' | 'player-aldric' | 'player-lyra';
 export type ModalTab = 'bookshelf' | 'compendium' | 'charactermancer' | 'vault' | 'blocklist' | 'dm_tools' | 'settings';
 export type SceneId = 'scene-dragon-lair' | 'scene-tavern-ambush' | 'scene-v13-arena' | 'scene-empty';
+
+export const DEFAULT_PARTY_PLAYERS: PartyPlayerInfo[] = [
+  { id: 'GM', name: 'GM', role: 'GM', color: '#f59e0b' },
+  { id: 'player-aldric', name: 'Aldric Player', role: 'PLAYER', color: '#38bdf8' },
+  { id: 'player-lyra', name: 'Lyra Player', role: 'PLAYER', color: '#a855f7' },
+];
 
 export interface SceneSnapshot {
   id: SceneId;
@@ -805,6 +829,11 @@ interface AppState {
   liveObrMode: boolean;
   obrRole: 'GM' | 'PLAYER';
   obrPlayerId: string;
+  partyPlayers: PartyPlayerInfo[];
+  sceneGridDpi: number;
+  pendingBindTokenId: string | null;
+  pendingMapPlacement: PendingMapPlacement | null;
+  savedEncounters: SavedEncounter[];
   sceneReady: boolean;
   activeSceneId: SceneId;
   scenes: Record<SceneId, SceneSnapshot>;
@@ -841,9 +870,10 @@ interface AppState {
   entitiesVersion: number;
 
   bootstrap: () => Promise<void>;
-  attachLiveState: (patch: Partial<Pick<AppState, 'liveObrMode' | 'obrRole' | 'obrPlayerId' | 'sceneReady' | 'perspective' | 'settings' | 'tokens' | 'actors' | 'combat' | 'mapAuras'>>) => void;
+  attachLiveState: (patch: Partial<Pick<AppState, 'liveObrMode' | 'obrRole' | 'obrPlayerId' | 'partyPlayers' | 'sceneGridDpi' | 'sceneReady' | 'perspective' | 'settings' | 'tokens' | 'actors' | 'combat' | 'mapAuras'>>) => void;
   applyLiveBroadcast: (ev: LiveBroadcastEvent) => void;
   setLiveOverlayStats: (shapeCount: number, changed: boolean) => void;
+  setPendingBindTokenId: (id: string | null) => void;
   switchScene: (sceneId: SceneId) => void;
   bumpEntitiesVersion: () => void;
   setPerspective: (p: ActivePerspective) => void;
@@ -858,21 +888,35 @@ interface AppState {
   toggleTokenTarget: (tokenId: string) => void;
   getMyTargets: () => string[];
   updateActor: (actorId: string, updater: (a: ActorSheet) => ActorSheet) => void;
-  adjustTokenHp: (tokenId: string, delta: number, dmgType?: DamageType, options?: { isAttackDamage?: boolean }) => void;
+  assignActorOwner: (actorId: string, ownerPlayerId: string) => void;
+  setActorCover: (actorId: string, cover: 'none' | 'half' | 'three_quarters') => void;
+  updateTokenArtwork: (tokenId: string, url: string | undefined) => Promise<void>;
+  levelUpActor: (actorId: string, input: LevelUpInput) => { ok: boolean; summary?: string };
+  adjustTokenHp: (tokenId: string, delta: number, dmgType?: DamageType, options?: { isAttackDamage?: boolean; skipUndoLog?: boolean }) => void;
+  undoCombatLog: (logId: string) => void;
   toggleTokenCondition: (tokenId: string, condName: string) => void;
-  spawnMonsterToken: (monster: Monster5e, options?: { rollHp?: boolean; count?: number }) => Promise<{ ok: boolean; error?: string }>;
+  spawnMonsterToken: (monster: Monster5e, options?: { rollHp?: boolean; count?: number }) => Promise<{ ok: boolean; error?: string; ids?: string[] }>;
   bindMonsterToToken: (tokenId: string, monster: Monster5e) => void;
+  bindVaultCharacterToToken: (tokenId: string, entry: CharacterVaultEntry) => void;
   spawnVaultCharacter: (entry: CharacterVaultEntry) => Promise<{ ok: boolean; error?: string }>;
+  spawnSummonForToken: (ownerTokenId: string, presetId: string) => Promise<{ ok: boolean; tokenId?: string; error?: string }>;
   saveActorToVault: (actor: ActorSheet) => Promise<void>;
   deleteVaultEntry: (id: string) => Promise<void>;
   saveJournalEntry: (entry: JournalEntry) => Promise<void>;
+  saveEncounterEntry: (enc: SavedEncounter) => Promise<void>;
+  deleteEncounterEntry: (id: string) => Promise<void>;
+  refreshPersistedData: () => Promise<void>;
+  spawnEncounter: (enc: SavedEncounter, allMonsters: Monster5e[], options?: { rollInit?: boolean }) => Promise<{ ok: boolean; count: number; error?: string }>;
   polymorphToken: (tokenId: string, form: Monster5e, mode: 'wild_shape' | 'polymorph' | 'custom') => void;
   restoreTokenForm: (tokenId: string) => void;
 
   rollAvrae: (cmd: string, actorTokenId?: string) => VirtualDiceRoll | null;
   rollTokenAttack: (attackerTokenId: string, action: MonsterAction, mode?: 'normal' | 'adv' | 'dis') => void;
   applyAttackDamageFromLog: (logId: string, factor?: 1 | 0.5 | 2) => void;
-  castTokenSpell: (casterTokenId: string, spell: ActorSpellEntry, slotLevel?: number) => void;
+  castTokenSpell: (casterTokenId: string, spell: ActorSpellEntry, slotLevel?: number, options?: { originOverride?: { x: number; y: number } }) => void;
+  startMapPlacement: (req: PendingMapPlacement) => void;
+  confirmMapPlacement: (pos: { x: number; y: number }) => void;
+  cancelMapPlacement: () => void;
   rollPromptTarget: (promptId: string, targetTokenId: string) => void;
   rollAllPromptTargets: (promptId: string) => void;
   applyPromptResults: (promptId: string) => void;
@@ -888,6 +932,9 @@ interface AppState {
   toggleWeaponMastery: (actorId: string, instanceId: string) => void;
 
   rollInitiativeAll: () => void;
+  addTokenToInitiative: (tokenId: string, value?: number) => void;
+  setInitiativeValue: (tokenId: string, value: number) => void;
+  removeFromInitiative: (tokenId: string) => void;
   nextTurn: () => void;
   shortRestAll: () => void;
   longRestAll: () => void;
@@ -913,6 +960,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   liveObrMode: false,
   obrRole: 'GM',
   obrPlayerId: 'GM',
+  partyPlayers: DEFAULT_PARTY_PLAYERS,
+  sceneGridDpi: DEFAULT_PX_PER_5FT,
+  pendingBindTokenId: null,
+  pendingMapPlacement: null,
+  savedEncounters: [],
   sceneReady: true,
   activeSceneId: 'scene-dragon-lair',
   scenes: initialScenes,
@@ -926,10 +978,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     {
       id: 'log-welcome',
       timestamp: Date.now(),
-      actorName: 'Plutonium OBR v1.5',
+      actorName: 'Plutonium OBR v2.0',
       kind: 'system',
-      title: 'Pretend Room v1.5.0 — Full Tabletop Automation Parity พร้อมใช้งาน!',
-      body: 'ลองสลับไป Scene 3: v1.5.0 Full Automation Arena เพื่อทดสอบ Weapon Mastery 8 แบบ, Retroactive Reactions (Shield/Counterspell/LR), Aura of Protection, Lair Action และ Optional Features!',
+      title: 'Pretend Room v2.0.0 — Complete Edition พร้อมใช้งาน!',
+      body: 'ครบชุด Live OBR Parity, Level-Up & Multiclass/Pact Magic, Custom Token Artwork, Encounter Builder, Hybrid AoE Tool, Summons, Cover +2/+5, 1-Click Undo และ Campaign Backup!',
     },
   ],
   pendingPrompts: [],
@@ -949,7 +1001,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   bootstrap: async () => {
     if (get().initialized) return;
     await ensureSeeded();
-    const [vaultEntries, journals] = await Promise.all([listVaultCharacters(), listJournals()]);
+    const [vaultEntries, journals, savedEncounters] = await Promise.all([
+      listVaultCharacters(),
+      listJournals(),
+      listEncounters(),
+    ]);
     if (vaultEntries.length === 0) {
       const seedEntries: CharacterVaultEntry[] = ['actor-aldric', 'actor-lyra', 'actor-vex']
         .map((id) => get().actors[id])
@@ -967,10 +1023,10 @@ export const useAppStore = create<AppState>((set, get) => ({
           updatedAt: Date.now(),
         }));
       for (const e of seedEntries) await saveCharacterToVault(e);
-      set({ vaultEntries: seedEntries, journals, initialized: true });
+      set({ vaultEntries: seedEntries, journals, savedEncounters, initialized: true });
       return;
     }
-    set({ vaultEntries, journals, initialized: true });
+    set({ vaultEntries, journals, savedEncounters, initialized: true });
   },
 
   attachLiveState: (patch) => {
@@ -1002,6 +1058,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       set((s) => ({ pendingPrompts: s.pendingPrompts.map((p) => (p.id === ev.prompt.id ? ev.prompt : p)) }));
     } else if (ev.type === 'prompt_dismiss') {
       set((s) => ({ pendingPrompts: s.pendingPrompts.filter((p) => p.id !== ev.promptId) }));
+    } else if (ev.type === 'reaction_add') {
+      set((s) => ({
+        pendingReactions: [
+          ev.reaction,
+          ...s.pendingReactions.filter((r) => r.id !== ev.reaction.id),
+        ],
+      }));
+    } else if (ev.type === 'reaction_resolve') {
+      set((s) => ({
+        pendingReactions: s.pendingReactions.map((r) =>
+          r.id === ev.promptId ? { ...r, resolved: true } : r
+        ),
+      }));
     } else if (ev.type === 'target_sync') {
       set((s) => ({
         combat: {
@@ -1011,6 +1080,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       }));
     }
   },
+
+  setPendingBindTokenId: (pendingBindTokenId) => set({ pendingBindTokenId }),
 
   setLiveOverlayStats: (shapeCount, changed) => {
     set((s) => ({
@@ -1128,7 +1199,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   dismissDiceOverlay: () => set({ showDiceOverlay: false }),
 
   moveToken: (tokenId, pos) => {
-    const { settings, tokens, actors, combat, pendingReactions } = get();
+    const { settings, tokens, actors, combat, pendingReactions, sceneGridDpi, liveObrMode } = get();
     const { role, playerId } = currentRoleAndPlayer(get());
     const tok = tokens.find((t) => t.id === tokenId);
     if (!tok) return;
@@ -1144,8 +1215,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (other.id === tok.id) continue;
         const otherActor = actors[other.metadata?.actorId as string];
         if (!otherActor || otherActor.hp <= 0 || otherActor.kind === actor.kind) continue;
-        const prevDist = distanceFtBetweenTokens(tok, other, DEFAULT_PX_PER_5FT);
-        const nextDist = distanceFtBetweenTokens(movedTok, other, DEFAULT_PX_PER_5FT);
+        const prevDist = distanceFtBetweenTokens(tok, other, sceneGridDpi);
+        const nextDist = distanceFtBetweenTokens(movedTok, other, sceneGridDpi);
         if (prevDist <= 7.5 && nextDist > 7.5) {
           const alreadyPending = pendingReactions.some(
             (r) =>
@@ -1176,6 +1247,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         newOaPrompts.length > 0 ? [...newOaPrompts, ...s.pendingReactions] : s.pendingReactions,
       obrStats: { ...s.obrStats, batchWriteCount: s.obrStats.batchWriteCount + 1 },
     }));
+    if (liveObrMode && newOaPrompts.length > 0) {
+      newOaPrompts.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
+    }
   },
 
   toggleTokenTarget: (tokenId) => {
@@ -1220,6 +1294,92 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  assignActorOwner: (actorId, ownerPlayerId) => {
+    const s = get();
+    if (currentRoleAndPlayer(s).role !== 'GM') return;
+    const existing = s.actors[actorId];
+    if (!existing) return;
+    const updated: ActorSheet = { ...existing, ownerPlayerId, updatedAt: Date.now() };
+    const nextActors = { ...s.actors, [actorId]: updated };
+    const nextTokens = s.tokens.map((t) =>
+      t.metadata.actorId === actorId
+        ? { ...t, metadata: { ...t.metadata, ownerPlayerId } }
+        : t
+    );
+    set({
+      actors: nextActors,
+      tokens: nextTokens,
+      obrStats: computeStats(s.settings, s.combat, nextTokens, nextActors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
+    });
+    if (s.liveObrMode) {
+      const tok = nextTokens.find((t) => t.metadata.actorId === actorId);
+      if (tok) liveBindActorToToken(tok.id, updated);
+    }
+  },
+
+  setActorCover: (actorId, cover) => {
+    get().updateActor(actorId, (a) => ({ ...a, cover, updatedAt: Date.now() }));
+  },
+
+  updateTokenArtwork: async (tokenId, url) => {
+    const s = get();
+    const tok = s.tokens.find((t) => t.id === tokenId);
+    if (!tok) return;
+    const actorId = tok.metadata?.actorId as string | undefined;
+    const actor = actorId ? s.actors[actorId] : undefined;
+    const cleanUrl = url?.trim() || undefined;
+    const fallbackUrl = getHostedTokenUrl(actor?.type || 'default', actor?.kind === 'pc');
+
+    if (actor && actorId) {
+      get().updateActor(actorId, (a) => ({ ...a, tokenUrl: cleanUrl, updatedAt: Date.now() }));
+    }
+
+    const previewUrl =
+      cleanUrl ||
+      generateSvgTokenDataUrl({
+        name: actor?.name || tok.name,
+        type: actor?.kind === 'pc' ? 'pc' : actor?.type || 'default',
+        isPc: actor?.kind === 'pc',
+      });
+    set((st) => ({
+      tokens: st.tokens.map((t) =>
+        t.id === tokenId
+          ? {
+              ...t,
+              imageUrl: st.liveObrMode ? cleanUrl || fallbackUrl : previewUrl,
+              metadata: { ...t.metadata, hostedTokenUrl: cleanUrl || fallbackUrl },
+            }
+          : t
+      ),
+    }));
+    if (s.liveObrMode) {
+      const gridCells = actor ? sizeToGridCells(actor.size) : 1;
+      await liveUpdateTokenImage(tokenId, cleanUrl, fallbackUrl, gridCells);
+    }
+    get().pushToast(tokenId, 'อัปเดตรูป Token แล้ว', 'cyan');
+  },
+
+  levelUpActor: (actorId, input) => {
+    const s = get();
+    const actor = s.actors[actorId];
+    if (!actor || actor.level >= 20) return { ok: false };
+    const { role, playerId } = currentRoleAndPlayer(s);
+    if (!canEditActor(actor, role, playerId, s.settings.paused)) return { ok: false };
+    const res = applyLevelUpToActor(actor, input);
+    get().updateActor(actorId, () => res.actor);
+    get().addLog({
+      id: `log-lvl-${Date.now()}`,
+      timestamp: Date.now(),
+      actorName: actor.name,
+      kind: 'system',
+      title: `⬆️ ${res.summary}`,
+      body: `HP ${actor.hp}/${actor.maxHp} → ${res.actor.hp}/${res.actor.maxHp} • Classes: ${res.actor.classes.map((c) => `${c.className} ${c.level}`).join(' / ')}`,
+    });
+    const tok = s.tokens.find((t) => t.metadata.actorId === actorId);
+    if (tok) get().pushToast(tok.id, `Lv ${res.actor.level}!`, 'amber');
+    return { ok: true, summary: res.summary };
+  },
+
   adjustTokenHp: (tokenId, delta, dmgType = 'bludgeoning', options) => {
     const s = get();
     const { role, playerId } = currentRoleAndPlayer(s);
@@ -1228,6 +1388,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!actorId || !s.actors[actorId]) return;
     const actor = s.actors[actorId];
     if (!canEditActor(actor, role, playerId, s.settings.paused)) return;
+
+    const prevSnapshot = options?.skipUndoLog
+      ? undefined
+      : {
+          actorId,
+          tokenId,
+          prevHp: actor.hp,
+          prevTempHp: actor.tempHp,
+          prevConditions: actor.conditions.map((c) => ({ ...c })),
+          prevConcentratingOn: actor.concentratingOn ? { ...actor.concentratingOn } : undefined,
+        };
 
     if (delta < 0) {
       const prevConcSpell = actor.concentratingOn?.spellName?.toLowerCase();
@@ -1266,6 +1437,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (concentrationPrompt) {
           liveBroadcastEvent({ type: 'prompt_add', prompt: { ...concentrationPrompt, targets: [{ ...concentrationPrompt.targets[0], tokenId }] } });
         }
+        reactionPrompts.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
       }
       get().pushToast(tokenId, `-${calc.final} ${dmgType}${calc.reason ? ` (${calc.reason})` : ''}`, 'red');
       get().addLog({
@@ -1276,6 +1448,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         kind: 'damage',
         title: `${actor.name} เสีย ${calc.final} HP`,
         body: `HP ${actor.hp} → ${updated.hp}/${updated.maxHp}${calc.tempHpAbsorbed ? ` (Temp HP รับ ${calc.tempHpAbsorbed})` : ''}${calc.droppedToZero ? ' • หมดสติ!' : ''}${concentrationPrompt ? ` • ⚠️ เช็ค Concentration DC ${calc.concentrationDc}!` : ''}`,
+        undoSnapshot: prevSnapshot,
       });
     } else if (delta > 0) {
       const updated = applyHealToActor(actor, delta);
@@ -1286,7 +1459,55 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       if (s.liveObrMode) livePersistActor(tokenId, updated);
       get().pushToast(tokenId, `+${delta} HP`, 'green');
+      if (!options?.skipUndoLog) {
+        get().addLog({
+          id: `log-heal-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          timestamp: Date.now(),
+          actorName: actor.name,
+          actorTokenId: tokenId,
+          kind: 'heal',
+          title: `${actor.name} ฟื้นฟู +${delta} HP`,
+          body: `HP ${actor.hp} → ${updated.hp}/${updated.maxHp}`,
+          undoSnapshot: prevSnapshot,
+        });
+      }
     }
+  },
+
+  undoCombatLog: (logId) => {
+    const s = get();
+    const entry = s.logs.find((l) => l.id === logId);
+    const snap = entry?.undoSnapshot;
+    if (!entry || !snap || snap.undone) return;
+    const actor = s.actors[snap.actorId];
+    if (!actor) return;
+    const { role, playerId } = currentRoleAndPlayer(s);
+    if (!canEditActor(actor, role, playerId, s.settings.paused)) return;
+
+    const restored: ActorSheet = {
+      ...actor,
+      hp: snap.prevHp,
+      tempHp: snap.prevTempHp,
+      conditions: snap.prevConditions.map((c) => ({ ...c })),
+      concentratingOn: snap.prevConcentratingOn ? { ...snap.prevConcentratingOn } : undefined,
+      updatedAt: Date.now(),
+    };
+    const nextActors = { ...s.actors, [snap.actorId]: restored };
+    set({
+      actors: nextActors,
+      logs: s.logs.map((l) =>
+        l.id === logId && l.undoSnapshot
+          ? {
+              ...l,
+              body: `${l.body} • ↩ UNDONE`,
+              undoSnapshot: { ...l.undoSnapshot, undone: true },
+            }
+          : l
+      ),
+      obrStats: computeStats(s.settings, s.combat, s.tokens, nextActors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
+    });
+    if (s.liveObrMode) livePersistActor(snap.tokenId, restored);
+    get().pushToast(snap.tokenId, `↩ คืนค่า ${snap.prevHp} HP`, 'cyan');
   },
 
   toggleTokenCondition: (tokenId, condName) => {
@@ -1334,7 +1555,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       newTokens.push({
         id: tokId,
         name: actor.name,
-        imageUrl: generateSvgTokenDataUrl({ name: monster.name, type: monster.type, cr: monster.cr }),
+        imageUrl: monster.tokenUrl || generateSvgTokenDataUrl({ name: monster.name, type: monster.type, cr: monster.cr }),
         position: { x: 640 + (i % 4) * 72, y: 120 + Math.floor(i / 4) * 78 },
         scale: { x: scale, y: scale },
         width: Math.max(46, Math.round(56 * Math.min(scale, 2.2))),
@@ -1342,10 +1563,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         layer: 'CHARACTER',
         visible: true,
         locked: false,
-        metadata: { actorId: actor.id, kind: 'npc', hostedTokenUrl: hostedUrl },
+        metadata: { actorId: actor.id, kind: 'npc', hostedTokenUrl: actor.tokenUrl },
       });
     }
 
+    let spawnedIds: string[] = [];
     if (isLive) {
       const res = await liveSpawnTokens(liveEntries);
       if (!res.ok) {
@@ -1359,9 +1581,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
         return { ok: false, error: res.error };
       }
+      spawnedIds = res.ids;
     } else {
       const nextTokens = [...s.tokens, ...newTokens];
       const nextActors = { ...s.actors, ...newActors };
+      spawnedIds = newTokens.map((t) => t.id);
       set({
         tokens: nextTokens,
         actors: nextActors,
@@ -1376,24 +1600,80 @@ export const useAppStore = create<AppState>((set, get) => ({
       title: `เสก ${monster.name} ×${count} ลงแมพแล้ว`,
       body: `AC ${monster.ac} • Size ${monster.size} • CR ${monster.cr} • Artwork: ${hostedUrl.split('/').pop()}`,
     });
-    return { ok: true };
+    return { ok: true, ids: spawnedIds };
   },
 
   bindMonsterToToken: (tokenId, monster) => {
     const s = get();
     const { role } = currentRoleAndPlayer(s);
     if (role !== 'GM') return;
+    const tok = s.tokens.find((t) => t.id === tokenId);
+    if (!tok) return;
     const actor = monsterToActorSheet(monster);
-    const scale = sizeToGridCells(monster.size);
+    // Preserve the token's existing artwork URL
+    const hosted = typeof tok.metadata.hostedTokenUrl === 'string' ? tok.metadata.hostedTokenUrl : undefined;
+    actor.tokenUrl = hosted || (tok.imageUrl.startsWith('http') ? tok.imageUrl : undefined);
     set({
       actors: { ...s.actors, [actor.id]: actor },
       tokens: s.tokens.map((t) =>
         t.id === tokenId
-          ? { ...t, name: monster.name, scale: { x: scale, y: scale }, metadata: { ...t.metadata, actorId: actor.id, kind: 'npc' } }
+          ? { ...t, name: monster.name, metadata: { ...t.metadata, actorId: actor.id, kind: 'npc' } }
           : t
       ),
+      pendingBindTokenId: null,
     });
-    if (s.liveObrMode) livePersistActor(tokenId, actor);
+    if (s.liveObrMode) liveBindActorToToken(tokenId, actor);
+    get().addLog({
+      id: `log-bind-${Date.now()}`,
+      timestamp: Date.now(),
+      actorName: 'GM Bind',
+      kind: 'system',
+      title: `ผูก Statblock "${monster.name}" เข้ากับ Token แล้ว`,
+      body: `คงรูป Token เดิมไว้เรียบร้อย (AC ${actor.ac} • HP ${actor.hp}/${actor.maxHp})`,
+    });
+    get().pushToast(tokenId, `Bound: ${monster.name}`, 'cyan');
+  },
+
+  bindVaultCharacterToToken: (tokenId, entry) => {
+    const s = get();
+    const { role } = currentRoleAndPlayer(s);
+    if (role !== 'GM') return;
+    const tok = s.tokens.find((t) => t.id === tokenId);
+    if (!tok) return;
+    const boundSheet: ActorSheet = {
+      ...entry.sheet,
+      id: `${entry.sheet.id}-bound-${Date.now()}`,
+      tokenUrl: entry.sheet.tokenUrl || (tok.imageUrl.startsWith('http') ? tok.imageUrl : undefined),
+      updatedAt: Date.now(),
+    };
+    set({
+      actors: { ...s.actors, [boundSheet.id]: boundSheet },
+      tokens: s.tokens.map((t) =>
+        t.id === tokenId
+          ? {
+              ...t,
+              name: boundSheet.name,
+              metadata: {
+                ...t.metadata,
+                actorId: boundSheet.id,
+                kind: boundSheet.kind,
+                ownerPlayerId: boundSheet.ownerPlayerId,
+              },
+            }
+          : t
+      ),
+      pendingBindTokenId: null,
+    });
+    if (s.liveObrMode) liveBindActorToToken(tokenId, boundSheet);
+    get().addLog({
+      id: `log-bind-v-${Date.now()}`,
+      timestamp: Date.now(),
+      actorName: 'GM Bind',
+      kind: 'system',
+      title: `ผูกตัวละคร "${boundSheet.name}" จาก Vault เข้ากับ Token แล้ว`,
+      body: `คงรูป Token เดิมไว้ • HP ${boundSheet.hp}/${boundSheet.maxHp} • AC ${boundSheet.ac}`,
+    });
+    get().pushToast(tokenId, `Bound: ${boundSheet.name}`, 'cyan');
   },
 
   spawnVaultCharacter: async (entry) => {
@@ -1431,7 +1711,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const tok: SceneTokenItem = {
       id: tokId,
       name: sheetCopy.name,
-      imageUrl: generateSvgTokenDataUrl({ name: sheetCopy.name, type: 'pc', isPc: true, accentColor: '#38bdf8' }),
+      imageUrl: sheetCopy.tokenUrl || generateSvgTokenDataUrl({ name: sheetCopy.name, type: 'pc', isPc: true, accentColor: '#38bdf8' }),
       position: { x: 470, y: 145 },
       scale: { x: 1, y: 1 },
       width: 56,
@@ -1439,7 +1719,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       layer: 'CHARACTER',
       visible: true,
       locked: false,
-      metadata: { actorId: sheetCopy.id, kind: 'pc', ownerPlayerId: sheetCopy.ownerPlayerId || 'player-aldric', hostedTokenUrl: hostedUrl },
+      metadata: { actorId: sheetCopy.id, kind: 'pc', ownerPlayerId: sheetCopy.ownerPlayerId || 'player-aldric', hostedTokenUrl: sheetCopy.tokenUrl || hostedUrl },
     };
     const nextTokens = [...s.tokens, tok];
     const nextActors = { ...s.actors, [sheetCopy.id]: sheetCopy };
@@ -1457,6 +1737,77 @@ export const useAppStore = create<AppState>((set, get) => ({
       body: `${entry.subtitle} • HP ${sheetCopy.hp}/${sheetCopy.maxHp} • AC ${sheetCopy.ac}`,
     });
     return { ok: true };
+  },
+
+  spawnSummonForToken: async (ownerTokenId, presetId) => {
+    const s = get();
+    const ownerTok = s.tokens.find((t) => t.id === ownerTokenId);
+    const ownerActor = ownerTok ? s.actors[ownerTok.metadata.actorId as string] : undefined;
+    if (!ownerTok || !ownerActor) return { ok: false, error: 'ไม่พบเจ้าของ Summon' };
+
+    const summonActor = buildSummonActor(ownerActor, presetId);
+    const hostedUrl = getHostedTokenUrl(summonActor.type, false);
+    summonActor.tokenUrl = hostedUrl;
+
+    const isLive = s.liveObrMode || OBR.isAvailable;
+    let tokId = '';
+    if (isLive) {
+      const res = await liveSpawnTokens([{ actor: summonActor, imageUrl: hostedUrl }]);
+      if (!res.ok) return { ok: false, error: res.error };
+      tokId = res.ids[0] || `tok-sum-${Date.now()}`;
+    } else {
+      tokId = `tok-sum-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const tok: SceneTokenItem = {
+        id: tokId,
+        name: summonActor.name,
+        imageUrl: generateSvgTokenDataUrl({ name: summonActor.name.split(' (')[0], type: summonActor.type, accentColor: '#22d3ee' }),
+        position: { x: ownerTok.position.x + 62, y: ownerTok.position.y + 12 },
+        scale: { x: sizeToGridCells(summonActor.size), y: sizeToGridCells(summonActor.size) },
+        width: 48,
+        height: 48,
+        layer: 'CHARACTER',
+        visible: true,
+        locked: false,
+        metadata: { actorId: summonActor.id, kind: summonActor.kind, ownerPlayerId: summonActor.ownerPlayerId, hostedTokenUrl: hostedUrl },
+      };
+      set((st) => ({
+        tokens: [...st.tokens, tok],
+        actors: { ...st.actors, [summonActor.id]: summonActor },
+      }));
+    }
+
+    // Insert into Initiative immediately after owner
+    const curCombat = get().combat;
+    if (curCombat.active && curCombat.order.length > 0) {
+      const ownerIdx = curCombat.order.findIndex((o) => o.tokenId === ownerTokenId);
+      const ownerInit = ownerIdx >= 0 ? curCombat.order[ownerIdx].initiative : 10;
+      const entry = {
+        tokenId: tokId,
+        name: summonActor.name,
+        initiative: ownerInit,
+        dexMod: Math.floor((summonActor.abilities.dex - 10) / 2) - 1,
+      };
+      const nextOrder = [...curCombat.order];
+      if (ownerIdx >= 0) nextOrder.splice(ownerIdx + 1, 0, entry);
+      else nextOrder.push(entry);
+      const nextCombat = { ...curCombat, order: nextOrder };
+      set({ combat: nextCombat });
+      if (s.liveObrMode) {
+        livePersistSceneCombat({ combat: nextCombat, mapAuras: get().mapAuras, lockedBeforePause: s.settings.lockedBeforePause });
+      }
+    }
+
+    get().addLog({
+      id: `log-sum-${Date.now()}`,
+      timestamp: Date.now(),
+      actorName: ownerActor.name,
+      actorTokenId: ownerTokenId,
+      kind: 'system',
+      title: `✨ อัญเชิญ ${summonActor.name} ลงแมพแล้ว!`,
+      body: `HP ${summonActor.hp}/${summonActor.maxHp} • AC ${summonActor.ac} • ผูกสิทธิ์เจ้าของ + จัดเข้าลำดับ Initiative หลัง ${ownerActor.name}`,
+    });
+    get().pushToast(ownerTokenId, `Summon: ${summonActor.name.split(' (')[0]}`, 'cyan');
+    return { ok: true, tokenId: tokId };
   },
 
   saveActorToVault: async (actor) => {
@@ -1486,6 +1837,49 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ journals: await listJournals() });
   },
 
+  saveEncounterEntry: async (enc) => {
+    await saveEncounter(enc);
+    set({ savedEncounters: await listEncounters() });
+  },
+
+  deleteEncounterEntry: async (id) => {
+    await deleteEncounter(id);
+    set({ savedEncounters: await listEncounters() });
+  },
+
+  refreshPersistedData: async () => {
+    const [vaultEntries, journals, savedEncounters] = await Promise.all([
+      listVaultCharacters(),
+      listJournals(),
+      listEncounters(),
+    ]);
+    set({ vaultEntries, journals, savedEncounters });
+  },
+
+  spawnEncounter: async (enc, allMonsters, options = {}) => {
+    let total = 0;
+    for (const slot of enc.entries) {
+      const m =
+        allMonsters.find((x) => x.id === slot.monsterId) ||
+        allMonsters.find((x) => x.name.toLowerCase() === slot.name.toLowerCase());
+      if (!m) continue;
+      const res = await get().spawnMonsterToken(m, { count: slot.count, rollHp: slot.rollHp });
+      if (res.ok) total += slot.count;
+    }
+    if (options.rollInit && total > 0) {
+      get().rollInitiativeAll();
+    }
+    get().addLog({
+      id: `log-enc-${Date.now()}`,
+      timestamp: Date.now(),
+      actorName: 'Encounter Builder',
+      kind: 'system',
+      title: `⚔️ เสก Encounter "${enc.name}" สำเร็จ (${total} ตัว)`,
+      body: options.rollInit ? 'จัดเข้าฉากและทอย Initiative ทั้งหมดแล้ว' : 'เสกมอนสเตอร์ครบชุดลงแมพแล้ว',
+    });
+    return { ok: total > 0, count: total };
+  },
+
   polymorphToken: (tokenId, form, mode) => {
     const s = get();
     const { role } = currentRoleAndPlayer(s);
@@ -1495,15 +1889,38 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!actorId || !s.actors[actorId]) return;
     const scale = sizeToGridCells(form.size);
     const transformed = applyPolymorph(s.actors[actorId], form, mode);
+    if (transformed.polymorph && !transformed.polymorph.originalImage) {
+      const hosted = typeof tok?.metadata.hostedTokenUrl === 'string' ? tok.metadata.hostedTokenUrl : undefined;
+      const prevUrl = hosted || (tok?.imageUrl.startsWith('http') ? tok.imageUrl : undefined);
+      if (prevUrl) {
+        transformed.polymorph.originalImage = {
+          url: prevUrl,
+          width: 256,
+          height: 256,
+          mime: 'image/png',
+          dpi: 256,
+        };
+      }
+    }
+    const formUrl = form.tokenUrl || getHostedTokenUrl(form.type, false);
     set({
       actors: { ...s.actors, [actorId]: transformed },
       tokens: s.tokens.map((t) =>
         t.id === tokenId
-          ? { ...t, scale: { x: scale, y: scale }, imageUrl: generateSvgTokenDataUrl({ name: form.name, type: form.type, cr: form.cr, accentColor: '#f59e0b' }) }
+          ? {
+              ...t,
+              scale: { x: scale, y: scale },
+              imageUrl: s.liveObrMode
+                ? formUrl
+                : generateSvgTokenDataUrl({ name: form.name, type: form.type, cr: form.cr, accentColor: '#f59e0b' }),
+            }
           : t
       ),
     });
-    if (s.liveObrMode) livePersistActor(tokenId, transformed);
+    if (s.liveObrMode) {
+      livePersistActor(tokenId, transformed);
+      liveUpdateTokenImage(tokenId, formUrl, getHostedTokenUrl(form.type, false), scale);
+    }
     get().pushToast(tokenId, `→ ${form.name}`, 'purple');
   },
 
@@ -1512,16 +1929,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     const tok = s.tokens.find((t) => t.id === tokenId);
     const actorId = tok?.metadata?.actorId as string | undefined;
     if (!actorId || !s.actors[actorId]) return;
+    const prevOriginalImg = s.actors[actorId].polymorph?.originalImage?.url;
     const restored = restoreTransformation(s.actors[actorId]);
+    const fallbackUrl = getHostedTokenUrl(restored.kind === 'pc' ? 'pc' : restored.type, restored.kind === 'pc');
     set({
       actors: { ...s.actors, [actorId]: restored },
       tokens: s.tokens.map((t) =>
         t.id === tokenId
-          ? { ...t, scale: { x: 1, y: 1 }, imageUrl: generateSvgTokenDataUrl({ name: restored.name, type: restored.kind === 'pc' ? 'pc' : restored.type, isPc: restored.kind === 'pc' }) }
+          ? {
+              ...t,
+              scale: { x: 1, y: 1 },
+              imageUrl: s.liveObrMode
+                ? prevOriginalImg || restored.tokenUrl || fallbackUrl
+                : prevOriginalImg || generateSvgTokenDataUrl({ name: restored.name, type: restored.kind === 'pc' ? 'pc' : restored.type, isPc: restored.kind === 'pc' }),
+            }
           : t
       ),
     });
-    if (s.liveObrMode) livePersistActor(tokenId, restored);
+    if (s.liveObrMode) {
+      livePersistActor(tokenId, restored);
+      liveUpdateTokenImage(tokenId, prevOriginalImg || restored.tokenUrl, fallbackUrl, 1);
+    }
     get().pushToast(tokenId, 'Restored!', 'cyan');
   },
 
@@ -1691,7 +2119,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           atkTok.position,
           targetTok.position,
           masteryEffects.pushTargetFt,
-          DEFAULT_PX_PER_5FT
+          s.sceneGridDpi
         );
         set((st) => ({
           tokens: st.tokens.map((t) => (t.id === targetId ? { ...t, position: pushedPos } : t)),
@@ -1709,6 +2137,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         liveBroadcastEvent({ type: 'log', entry: log });
         if (log.roll) liveBroadcastEvent({ type: 'roll', roll: log.roll });
         autoPrompts.forEach((p) => liveBroadcastEvent({ type: 'prompt_add', prompt: p }));
+        reactionPrompts.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
       }
       get().pushToast(
         targetId,
@@ -1738,7 +2167,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
 
-  castTokenSpell: (casterTokenId, spell, slotLevel) => {
+  castTokenSpell: (casterTokenId, spell, slotLevel, options) => {
     const s = get();
     const { role, playerId } = currentRoleAndPlayer(s);
     if (!canUserAct(s.settings, role)) return;
@@ -1754,10 +2183,19 @@ export const useAppStore = create<AppState>((set, get) => ({
           spells: a.spells.map((sp) => (sp.spellId === spell.spellId ? { ...sp, freeUsesCurrent: (sp.freeUsesCurrent || 1) - 1 } : sp)),
         }));
       } else {
-        get().updateActor(caster.id, (a) => ({
-          ...a,
-          spellSlots: a.spellSlots.map((p) => (p.level === useLevel && p.current > 0 ? { ...p, current: p.current - 1 } : p)),
-        }));
+        get().updateActor(caster.id, (a) => {
+          let spent = false;
+          return {
+            ...a,
+            spellSlots: a.spellSlots.map((p) => {
+              if (!spent && p.level === useLevel && p.current > 0) {
+                spent = true;
+                return { ...p, current: p.current - 1 };
+              }
+              return p;
+            }),
+          };
+        });
       }
     }
     if (spell.concentration) {
@@ -1769,13 +2207,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     let targetIds = get().getMyTargets();
-    if (targetIds.length === 0) {
+    const overrideOrigin = options?.originOverride;
+    if (overrideOrigin && spell.aoe) {
+      targetIds = get().placeAoeTemplate(spell.aoe.shape, spell.aoe.sizeFt, spell.name, overrideOrigin);
+    } else if (targetIds.length === 0) {
       targetIds =
         spell.healDice || spell.grantsEffect
           ? [casterTokenId]
           : s.tokens.filter((t) => t.metadata.kind === 'npc').map((t) => t.id).slice(0, 2);
     }
-    if (spell.aoe && targetIds.length > 0) {
+    if (!overrideOrigin && spell.aoe && targetIds.length > 0) {
       const firstTok = s.tokens.find((t) => t.id === targetIds[0]);
       get().placeAoeTemplate(spell.aoe.shape, spell.aoe.sizeFt, spell.name, firstTok?.position);
     }
@@ -1786,7 +2227,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const firstTargetTok = s.tokens.find((t) => t.id === targetIds[0]);
       const origin =
         spell.grantsAuraOrZone.kind === 'zone'
-          ? firstTargetTok?.position || cTok.position
+          ? overrideOrigin || firstTargetTok?.position || cTok.position
           : undefined;
       get().addMapAura({
         ...spell.grantsAuraOrZone,
@@ -1840,7 +2281,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (other.id === cTok.id) continue;
         const otherActor = s.actors[other.metadata.actorId as string];
         if (!otherActor || otherActor.hp <= 0 || otherActor.kind === caster.kind) continue;
-        const dist = distanceFtBetweenTokens(cTok, other, DEFAULT_PX_PER_5FT);
+        const dist = distanceFtBetweenTokens(cTok, other, s.sceneGridDpi);
         if (dist > 60) continue;
         const hasCounterspell = otherActor.spells.some(
           (sp) => sp.prepared && sp.name.toLowerCase() === 'counterspell'
@@ -1874,11 +2315,42 @@ export const useAppStore = create<AppState>((set, get) => ({
       pendingReactions:
         counterPrompts.length > 0 ? [...counterPrompts, ...st.pendingReactions] : st.pendingReactions,
     }));
-    if (s.liveObrMode && res.pendingPrompt) liveBroadcastEvent({ type: 'prompt_add', prompt: res.pendingPrompt });
+    if (s.liveObrMode) {
+      if (res.pendingPrompt) liveBroadcastEvent({ type: 'prompt_add', prompt: res.pendingPrompt });
+      counterPrompts.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
+    }
+  },
+
+  startMapPlacement: (req) => {
+    set({ pendingMapPlacement: req });
+  },
+
+  cancelMapPlacement: () => {
+    set({ pendingMapPlacement: null });
+  },
+
+  confirmMapPlacement: (pos) => {
+    const s = get();
+    const req = s.pendingMapPlacement;
+    if (!req) return;
+    set({ pendingMapPlacement: null });
+    if (req.spell && req.casterTokenId) {
+      get().castTokenSpell(req.casterTokenId, req.spell, req.slotLevel, { originOverride: pos });
+      return;
+    }
+    const affected = get().placeAoeTemplate(req.shape, req.sizeFt, req.label, pos);
+    get().addLog({
+      id: `log-aoe-${Date.now()}`,
+      timestamp: Date.now(),
+      actorName: 'AoE Tool',
+      kind: 'system',
+      title: `📍 วาง ${req.label} (${req.shape.toUpperCase()} ${req.sizeFt} ft)`,
+      body: `พิกัด (${Math.round(pos.x)}, ${Math.round(pos.y)}) • กระทบเป้าหมาย ${affected.length} ตัว`,
+    });
   },
 
   rollPromptTarget: (promptId, targetTokenId) => {
-    const { pendingPrompts, tokens, actors, mapAuras, liveObrMode } = get();
+    const { pendingPrompts, tokens, actors, mapAuras, liveObrMode, sceneGridDpi } = get();
     const prompt = pendingPrompts.find((p) => p.id === promptId);
     if (!prompt) return;
     const tok = tokens.find((t) => t.id === targetTokenId);
@@ -1886,7 +2358,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!actor) return;
     const auraBonus =
       prompt.checkType === 'save'
-        ? getAuraSaveBonusForToken(targetTokenId, tokens, actors, mapAuras, DEFAULT_PX_PER_5FT)
+        ? getAuraSaveBonusForToken(targetTokenId, tokens, actors, mapAuras, sceneGridDpi)
         : { bonus: 0, sources: [] };
     const updated = rollTargetInPrompt(prompt, targetTokenId, actor, undefined, {
       extraSaveBonus: auraBonus.bonus,
@@ -1917,7 +2389,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       pendingReactions:
         newReactions.length > 0 ? [...newReactions, ...s.pendingReactions] : s.pendingReactions,
     }));
-    if (liveObrMode) liveBroadcastEvent({ type: 'prompt_update', prompt: updated });
+    if (liveObrMode) {
+      liveBroadcastEvent({ type: 'prompt_update', prompt: updated });
+      newReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
+    }
     if (tRes) {
       const auraTag = auraBonus.bonus > 0 ? ` (+${auraBonus.bonus} Aura)` : '';
       get().pushToast(targetTokenId, `${tRes.passed ? 'PASS!' : 'FAIL!'}${auraTag}`, tRes.passed ? 'green' : 'red');
@@ -1990,9 +2465,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   placeAoeTemplate: (shape, sizeFt, label, origin) => {
     const s = get();
     const center = origin || { x: 750, y: 270 };
-    const radiusPx = Math.max(55, (sizeFt / 5) * 32);
+    const radiusPx = Math.max(40, (sizeFt / 5) * s.sceneGridDpi);
     const affected = s.tokens
-      .filter((t) => Math.hypot(t.position.x - center.x, t.position.y - center.y) <= radiusPx + 24)
+      .filter((t) => Math.hypot(t.position.x - center.x, t.position.y - center.y) <= radiusPx + s.sceneGridDpi * 0.45)
       .map((t) => t.id);
     const tpl: ActiveAoeTemplate = {
       id: `aoe-${Date.now()}`,
@@ -2137,6 +2612,61 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().addLog({ id: `log-init-${Date.now()}`, timestamp: Date.now(), actorName: 'Initiative Tracker', kind: 'system', title: 'ทอย Initiative ทั้งหมดแล้ว!', body: order.map((o, i) => `${i + 1}. ${o.name} (${o.initiative})`).join(' • ') });
   },
 
+  addTokenToInitiative: (tokenId, value) => {
+    const s = get();
+    if (currentRoleAndPlayer(s).role !== 'GM') return;
+    if (s.combat.order.some((o) => o.tokenId === tokenId)) return;
+    const tok = s.tokens.find((t) => t.id === tokenId);
+    if (!tok) return;
+    const actor = s.actors[tok.metadata.actorId as string];
+    const dexMod = actor ? Math.floor((actor.abilities.dex - 10) / 2) : 0;
+    const initMod = actor ? getInitiativeModifier(actor) : 0;
+    const initiative = typeof value === 'number' ? value : Math.floor(Math.random() * 20) + 1 + initMod;
+    const order = [
+      ...s.combat.order,
+      { tokenId: tok.id, name: tok.name, initiative, dexMod },
+    ].sort((a, b) => b.initiative - a.initiative || b.dexMod - a.dexMod);
+    const nextCombat = { ...s.combat, active: true, order };
+    set({
+      combat: nextCombat,
+      obrStats: computeStats(s.settings, nextCombat, s.tokens, s.actors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
+    });
+    if (s.liveObrMode) livePersistSceneCombat({ combat: nextCombat, mapAuras: s.mapAuras, lockedBeforePause: s.settings.lockedBeforePause });
+    get().pushToast(tokenId, `Init ${initiative}`, 'amber');
+  },
+
+  setInitiativeValue: (tokenId, value) => {
+    const s = get();
+    if (currentRoleAndPlayer(s).role !== 'GM') return;
+    const currentTurnTokenId = s.combat.order[s.combat.turnIndex]?.tokenId;
+    const order = s.combat.order
+      .map((o) => (o.tokenId === tokenId ? { ...o, initiative: value } : o))
+      .sort((a, b) => b.initiative - a.initiative || b.dexMod - a.dexMod);
+    const nextTurnIdx = Math.max(0, order.findIndex((o) => o.tokenId === currentTurnTokenId));
+    const nextCombat = { ...s.combat, order, turnIndex: nextTurnIdx };
+    set({
+      combat: nextCombat,
+      obrStats: computeStats(s.settings, nextCombat, s.tokens, s.actors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
+    });
+    if (s.liveObrMode) livePersistSceneCombat({ combat: nextCombat, mapAuras: s.mapAuras, lockedBeforePause: s.settings.lockedBeforePause });
+  },
+
+  removeFromInitiative: (tokenId) => {
+    const s = get();
+    if (currentRoleAndPlayer(s).role !== 'GM') return;
+    const order = s.combat.order.filter((o) => o.tokenId !== tokenId);
+    const nextCombat = {
+      ...s.combat,
+      order,
+      turnIndex: Math.min(s.combat.turnIndex, Math.max(0, order.length - 1)),
+    };
+    set({
+      combat: nextCombat,
+      obrStats: computeStats(s.settings, nextCombat, s.tokens, s.actors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
+    });
+    if (s.liveObrMode) livePersistSceneCombat({ combat: nextCombat, mapAuras: s.mapAuras, lockedBeforePause: s.settings.lockedBeforePause });
+  },
+
   nextTurn: () => {
     const s = get();
     if (s.combat.order.length === 0) return;
@@ -2156,7 +2686,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (prevActor && prevTok) {
       const endRes = buildTurnTransitionChecks(prevActor, prevTok.id, 'end_of_turn');
       newPrompts.push(...endRes.prompts);
-      const auraEnd = evaluateAurasForTurn(prevTok.id, 'end_of_turn', s.tokens, s.actors, s.mapAuras, DEFAULT_PX_PER_5FT);
+      const auraEnd = evaluateAurasForTurn(prevTok.id, 'end_of_turn', s.tokens, s.actors, s.mapAuras, s.sceneGridDpi);
       newPrompts.push(...auraEnd.prompts);
       get().updateActor(prevActor.id, () => tickActiveEffectsRound(endRes.updatedActor));
     }
@@ -2165,7 +2695,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const startRes = buildTurnTransitionChecks(nextActor, nextTok.id, 'start_of_turn');
       newPrompts.push(...startRes.prompts);
       recharged.push(...startRes.rechargedActions);
-      const auraStart = evaluateAurasForTurn(nextTok.id, 'start_of_turn', s.tokens, s.actors, s.mapAuras, DEFAULT_PX_PER_5FT);
+      const auraStart = evaluateAurasForTurn(nextTok.id, 'start_of_turn', s.tokens, s.actors, s.mapAuras, s.sceneGridDpi);
       newPrompts.push(...auraStart.prompts);
       const bossLaReset = nextActor.legendaryMax && nextActor.legendaryMax > 0;
       const resetActor = resetActorResources(startRes.updatedActor, 'turn');
@@ -2185,6 +2715,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       pendingPrompts: [...newPrompts, ...st.pendingPrompts],
       obrStats: computeStats(st.settings, nextCombat, st.tokens, st.actors, st.perspective, st.obrStats.batchWriteCount, st.settings.lockedBeforePause, true),
     }));
+    if (s.settings.turnChimeEnabled) {
+      playTurnChime();
+    }
     if (s.liveObrMode) {
       livePersistSceneCombat({ combat: nextCombat, mapAuras: s.mapAuras, lockedBeforePause: s.settings.lockedBeforePause });
       newPrompts.forEach((p) => liveBroadcastEvent({ type: 'prompt_add', prompt: p }));
@@ -2214,17 +2747,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       for (const [id, a] of Object.entries(s.actors)) {
         if (a.kind !== 'pc') { nextActors[id] = a; continue; }
         const heal = Math.floor(a.hitDice.die / 2) + 1 + Math.floor((a.abilities.con - 10) / 2);
-        const isWarlock = a.classes.some((c) => c.className === 'Warlock');
+        const isPureWarlock =
+          a.classes.length === 1 && a.classes[0].className === 'Warlock';
         const restored = resetActorResources(a, 'short_rest');
         nextActors[id] = {
           ...restored,
           hp: Math.min(a.maxHp, a.hp + Math.max(1, heal)),
-          spellSlots: isWarlock ? a.spellSlots.map((p) => ({ ...p, current: p.max })) : a.spellSlots,
+          spellSlots: a.spellSlots.map((p) =>
+            p.isPact || isPureWarlock ? { ...p, current: p.max } : p
+          ),
         };
       }
       return { actors: nextActors };
     });
-    get().addLog({ id: `log-sr-${Date.now()}`, timestamp: Date.now(), actorName: 'Party', kind: 'heal', title: 'Short Rest เสร็จสิ้น', body: 'ฟื้นฟู HP เบื้องต้น, รีเซ็ต Resource แบบ Short Rest และ Pact Magic ของ Warlock' });
+    get().addLog({ id: `log-sr-${Date.now()}`, timestamp: Date.now(), actorName: 'Party', kind: 'heal', title: 'Short Rest เสร็จสิ้น', body: 'ฟื้นฟู HP เบื้องต้น, รีเซ็ต Resource แบบ Short Rest และ Pact Magic ของ Warlock (คง Standard Slots เดิม)' });
   },
 
   longRestAll: () => {
@@ -2496,6 +3032,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((st) => ({
       pendingReactions: st.pendingReactions.map((r) => (r.id === promptId ? { ...r, resolved: true } : r)),
     }));
+    if (s.liveObrMode) {
+      liveBroadcastEvent({ type: 'reaction_resolve', promptId, accept });
+    }
     if (!accept) return;
 
     const actor = s.actors[rxn.actorId];

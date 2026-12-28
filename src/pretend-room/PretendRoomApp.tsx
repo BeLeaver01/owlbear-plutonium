@@ -18,7 +18,7 @@ import {
 import { useAppStore, type ActivePerspective, type SceneId } from '../store/useAppStore';
 import { getHealthStatusLabel } from '../obr/metadata';
 import { canUseGmMenu } from '../rules/permissions';
-import { DEFAULT_PX_PER_5FT, getAuraCenter } from '../rules/spatialEngine';
+import { getAuraCenter } from '../rules/spatialEngine';
 import { ActionPopover } from '../features/combat/ActionPopover';
 import { ActorSheet } from '../features/sheet/ActorSheet';
 import { MainModalShell } from '../components/MainModalShell';
@@ -33,6 +33,8 @@ export const PretendRoomApp: React.FC = () => {
   const activeSceneId = useAppStore((s) => s.activeSceneId);
   const scenes = useAppStore((s) => s.scenes);
   const sceneReady = useAppStore((s) => s.sceneReady);
+  const sceneGridDpi = useAppStore((s) => s.sceneGridDpi);
+  const pendingMapPlacement = useAppStore((s) => s.pendingMapPlacement);
   const obrStats = useAppStore((s) => s.obrStats);
   const switchScene = useAppStore((s) => s.switchScene);
   const settings = useAppStore((s) => s.settings);
@@ -51,13 +53,18 @@ export const PretendRoomApp: React.FC = () => {
   const moveToken = useAppStore((s) => s.moveToken);
   const toggleTokenTarget = useAppStore((s) => s.toggleTokenTarget);
   const setActiveSheetTokenId = useAppStore((s) => s.setActiveSheetTokenId);
+  const setActiveModalTab = useAppStore((s) => s.setActiveModalTab);
+  const setPendingBindTokenId = useAppStore((s) => s.setPendingBindTokenId);
   const setPolymorphTokenId = useAppStore((s) => s.setPolymorphTokenId);
+  const confirmMapPlacement = useAppStore((s) => s.confirmMapPlacement);
+  const cancelMapPlacement = useAppStore((s) => s.cancelMapPlacement);
   const clearAoeTemplates = useAppStore((s) => s.clearAoeTemplates);
   const removeMapAura = useAppStore((s) => s.removeMapAura);
   const adjustTokenHp = useAppStore((s) => s.adjustTokenHp);
 
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>('tok-aldric');
   const [popoverOpen, setPopoverOpen] = useState(true);
+  const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
   const dragRef = useRef<{ tokenId: string; startX: number; startY: number; origX: number; origY: number } | null>(null);
   const boardRef = useRef<HTMLDivElement | null>(null);
 
@@ -67,6 +74,11 @@ export const PretendRoomApp: React.FC = () => {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Escape' && pendingMapPlacement) {
+        e.preventDefault();
+        cancelMapPlacement();
+        return;
+      }
       if (e.code === 'Space' && perspective === 'GM') {
         const tag = (e.target as HTMLElement)?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -76,7 +88,7 @@ export const PretendRoomApp: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [perspective, togglePause]);
+  }, [cancelMapPlacement, pendingMapPlacement, perspective, togglePause]);
 
   const role = perspective === 'GM' ? 'GM' : 'PLAYER';
   const isGm = canUseGmMenu(role);
@@ -88,6 +100,7 @@ export const PretendRoomApp: React.FC = () => {
   const actionBadgeText = settings.paused ? '⏸' : unresolvedPrompts > 0 ? String(unresolvedPrompts) : '';
 
   const handlePointerDown = (e: React.PointerEvent, tokenId: string) => {
+    if (pendingMapPlacement) return;
     e.stopPropagation();
     setSelectedTokenId(tokenId);
     const tok = tokens.find((t) => t.id === tokenId);
@@ -107,6 +120,10 @@ export const PretendRoomApp: React.FC = () => {
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
+    if (pendingMapPlacement && boardRef.current) {
+      const rect = boardRef.current.getBoundingClientRect();
+      setCursorPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+    }
     if (!dragRef.current) return;
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
@@ -134,7 +151,7 @@ export const PretendRoomApp: React.FC = () => {
           <div>
             <div className="font-bold leading-tight text-white">
               Owlbear Rodeo <span className="text-sky-400">Pretend Room</span>{' '}
-              <span className="rounded bg-emerald-500/20 px-1 py-0.5 font-mono text-[10px] text-emerald-300">v1.5.1</span>
+              <span className="rounded bg-emerald-500/20 px-1 py-0.5 font-mono text-[10px] text-emerald-300">v2.0.0</span>
             </div>
             <div className="text-[10px] text-slate-400">
               {settings.streamerMode ? 'SRD Companion' : 'Plutonium OBR'} • จำลอง Multi-Scene &amp; Multi-Iframe
@@ -235,10 +252,17 @@ export const PretendRoomApp: React.FC = () => {
       {/* Main Canvas Area */}
       <main
         ref={boardRef}
-        onClick={() => setSelectedTokenId(null)}
+        onClick={(e) => {
+          if (pendingMapPlacement && boardRef.current) {
+            const rect = boardRef.current.getBoundingClientRect();
+            confirmMapPlacement({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+            return;
+          }
+          setSelectedTokenId(null);
+        }}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        className="relative flex-1 battlemap-grid overflow-hidden"
+        className={`relative flex-1 battlemap-grid overflow-hidden ${pendingMapPlacement ? 'cursor-crosshair' : ''}`}
       >
         {!sceneReady ? (
           <div className="flex h-full w-full items-center justify-center">
@@ -265,9 +289,38 @@ export const PretendRoomApp: React.FC = () => {
               <div className="absolute left-[880px] top-[90px] h-14 w-14 rounded-full border-4 border-slate-500 bg-slate-800" />
             </div>
 
+            {/* Interactive Ghost Circle for Hybrid AoE / Zone Placement */}
+            {pendingMapPlacement && (
+              <>
+                <div className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-[65] rounded-full border border-amber-400/70 bg-slate-950/95 px-4 py-1.5 text-xs font-bold text-amber-200 shadow-2xl">
+                  📍 คลิกบนแมพเพื่อวาง <span className="text-white">{pendingMapPlacement.label}</span> ({pendingMapPlacement.sizeFt} ft) • กด <kbd className="rounded bg-slate-800 px-1 py-0.5 text-[10px]">Esc</kbd> ยกเลิก
+                </div>
+                {cursorPos && (() => {
+                  const ghostRadius = Math.max(40, (pendingMapPlacement.sizeFt / 5) * sceneGridDpi);
+                  return (
+                    <div
+                      className="pointer-events-none absolute z-40 rounded-full border-2 border-dashed flex items-center justify-center"
+                      style={{
+                        left: cursorPos.x - ghostRadius,
+                        top: cursorPos.y - ghostRadius,
+                        width: ghostRadius * 2,
+                        height: ghostRadius * 2,
+                        backgroundColor: `${pendingMapPlacement.color}30`,
+                        borderColor: pendingMapPlacement.color,
+                      }}
+                    >
+                      <span className="rounded bg-slate-950/85 px-2 py-0.5 text-[10px] font-bold text-white shadow">
+                        {pendingMapPlacement.label} ({pendingMapPlacement.sizeFt} ft)
+                      </span>
+                    </div>
+                  );
+                })()}
+              </>
+            )}
+
             {/* Shared AoE Spell Templates (OBR.scene.items) */}
             {aoeTemplates.map((tpl) => {
-              const radiusPx = Math.max(55, (tpl.sizeFt / 5) * 32);
+              const radiusPx = Math.max(40, (tpl.sizeFt / 5) * sceneGridDpi);
               return (
                 <div
                   key={tpl.id}
@@ -304,7 +357,7 @@ export const PretendRoomApp: React.FC = () => {
             {mapAuras.map((aura) => {
               const center = getAuraCenter(aura, tokens);
               if (!center) return null;
-              const radiusPx = Math.max(44, (aura.radiusFt / 5) * DEFAULT_PX_PER_5FT);
+              const radiusPx = Math.max(44, (aura.radiusFt / 5) * sceneGridDpi);
               const isZone = aura.kind === 'zone';
               return (
                 <div
@@ -361,6 +414,7 @@ export const PretendRoomApp: React.FC = () => {
                   key={tok.id}
                   onPointerDown={(e) => handlePointerDown(e, tok.id)}
                   onClick={(e) => {
+                    if (pendingMapPlacement) return;
                     e.stopPropagation();
                     setSelectedTokenId(tok.id);
                   }}
@@ -397,6 +451,16 @@ export const PretendRoomApp: React.FC = () => {
                       {isGm && (
                         <>
                           <span className="text-slate-600">|</span>
+                          <button
+                            onClick={() => {
+                              setPendingBindTokenId(tok.id);
+                              setActiveModalTab('compendium');
+                            }}
+                            className="rounded-full px-1.5 py-0.5 text-cyan-300 hover:bg-cyan-500/20 cursor-pointer"
+                            title="GM: ผูก Statblock เข้า Token นี้ (คงรูปเดิม)"
+                          >
+                            Bind
+                          </button>
                           <button
                             onClick={() => adjustTokenHp(tok.id, -5)}
                             className="rounded-full px-1.5 py-0.5 text-rose-300 hover:bg-rose-500/20 cursor-pointer"

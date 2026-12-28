@@ -44,6 +44,18 @@ export default defineConfig(() => {
         'Access-Control-Allow-Origin': '*',
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'vendor-react': ['react', 'react-dom', 'zustand'],
+            'vendor-dexie': ['dexie'],
+            'vendor-obr': ['@owlbear-rodeo/sdk'],
+            'vendor-icons': ['lucide-react'],
+          },
+        },
+      },
+    },
     test: {
       environment: 'jsdom',
       globals: true,

@@ -1,11 +1,14 @@
 import Dexie, { type Table } from 'dexie';
 import type {
   AnyEntity5e,
+  CampaignBackupFile,
   CharacterVaultEntry,
   EntityCategory,
   HomebrewPack,
   InstalledBookRecord,
   JournalEntry,
+  RoomSettings,
+  SavedEncounter,
 } from '../types/dnd';
 import { ALL_SRD_ENTITIES } from './srd';
 
@@ -30,7 +33,7 @@ import {
 import { detectEdition } from './deepParser5e';
 import { getOfficialBookTitle } from './sourceRegistry';
 
-const STARTER_SEED_VERSION = 'starter_v1.5.0';
+const STARTER_SEED_VERSION = 'starter_v2.0.0';
 
 class PlutoniumDB extends Dexie {
   entities!: Table<StoredEntity, string>;
@@ -40,6 +43,7 @@ class PlutoniumDB extends Dexie {
   mirrors!: Table<MirrorMeta, string>;
   books!: Table<InstalledBookRecord, string>;
   meta!: Table<{ key: string; value: string }, string>;
+  encounters!: Table<SavedEncounter, string>;
 
   constructor() {
     super('PlutoniumOBRDB');
@@ -66,6 +70,16 @@ class PlutoniumDB extends Dexie {
       mirrors: 'url',
       books: 'id, sourceCode, origin, enabled',
       meta: 'key',
+    });
+    this.version(4).stores({
+      entities: 'id, category, source, edition, name',
+      homebrew: 'id, sourceCode, name',
+      vault: 'id, name, level, ownerPlayerId, updatedAt',
+      journals: 'id, category, sharedWithPlayers, updatedAt',
+      mirrors: 'url',
+      books: 'id, sourceCode, origin, enabled',
+      meta: 'key',
+      encounters: 'id, name, updatedAt',
     });
   }
 }
@@ -302,4 +316,65 @@ export async function deduplicateEntities(): Promise<number> {
     await db.entities.bulkDelete(toDelete);
   }
   return toDelete.length;
+}
+
+export async function saveEncounter(enc: SavedEncounter): Promise<void> {
+  await db.encounters.put(enc);
+}
+
+export async function deleteEncounter(id: string): Promise<void> {
+  await db.encounters.delete(id);
+}
+
+export async function listEncounters(): Promise<SavedEncounter[]> {
+  try {
+    return await db.encounters.orderBy('updatedAt').reverse().toArray();
+  } catch {
+    return [];
+  }
+}
+
+export async function exportCampaignBackup(
+  settings?: Partial<RoomSettings>
+): Promise<CampaignBackupFile> {
+  const [vault, encounters, journals] = await Promise.all([
+    listVaultCharacters(),
+    listEncounters(),
+    listJournals(),
+  ]);
+  return {
+    schemaVersion: 2,
+    exportedAt: Date.now(),
+    vault,
+    encounters,
+    journals,
+    settings,
+  };
+}
+
+export async function importCampaignBackup(
+  file: CampaignBackupFile
+): Promise<{
+  vaultCount: number;
+  encounterCount: number;
+  journalCount: number;
+  settings?: Partial<RoomSettings>;
+}> {
+  if (!file || typeof file !== 'object') {
+    throw new Error('ไฟล์ Campaign Backup ไม่ถูกต้อง');
+  }
+  const vault = Array.isArray(file.vault) ? file.vault : [];
+  const encounters = Array.isArray(file.encounters) ? file.encounters : [];
+  const journals = Array.isArray(file.journals) ? file.journals : [];
+
+  if (vault.length > 0) await db.vault.bulkPut(vault);
+  if (encounters.length > 0) await db.encounters.bulkPut(encounters);
+  if (journals.length > 0) await db.journals.bulkPut(journals);
+
+  return {
+    vaultCount: vault.length,
+    encounterCount: encounters.length,
+    journalCount: journals.length,
+    settings: file.settings,
+  };
 }

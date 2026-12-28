@@ -35,6 +35,12 @@ import {
 import { recalculateActorAc } from '../../rules/inventoryEngine';
 import { rollDiceExpression } from '../dice/avraeParser';
 
+export function getCoverBonus(actor: ActorSheet): number {
+  if (actor.cover === 'half') return 2;
+  if (actor.cover === 'three_quarters') return 5;
+  return 0;
+}
+
 export interface DamageCalcResult {
   raw: number;
   final: number;
@@ -559,13 +565,21 @@ export function resolveAttackAction(
   const keptD20 = atkRoll.groups[0]?.dice.find((d) => d.kept)?.value ?? atkRoll.total;
   const critThreshold = getCritThreshold(attacker);
 
+  const coverBonus = getCoverBonus(target);
+  const effectiveTargetAc = target.ac + coverBonus;
+  if (coverBonus > 0) {
+    toggleNotes.push(coverBonus === 2 ? 'Half Cover +2 AC' : '3/4 Cover +5 AC');
+  }
+
   const meleeAutoCrit =
     action.attackType === 'melee' &&
     (hasCondition(target, 'Paralyzed') || hasCondition(target, 'Unconscious'));
 
-  const isCrit = Boolean(atkRoll.isCrit || keptD20 >= critThreshold || (atkRoll.total >= target.ac && meleeAutoCrit));
+  const isCrit = Boolean(
+    atkRoll.isCrit || keptD20 >= critThreshold || (atkRoll.total >= effectiveTargetAc && meleeAutoCrit)
+  );
   const isFumble = Boolean(atkRoll.isFumble || keptD20 === 1);
-  const hit = !isFumble && (isCrit || atkRoll.total >= target.ac);
+  const hit = !isFumble && (isCrit || atkRoll.total >= effectiveTargetAc);
 
   const dmgType = action.damageType || 'slashing';
   let dmgTotal = 0;
@@ -698,7 +712,7 @@ export function resolveAttackAction(
   }
 
   // Retroactive Shield (+5 AC) ReactionPrompt when hit is blockable by Shield
-  if (hit && !isCrit && atkRoll.total < target.ac + 5) {
+  if (hit && !isCrit && atkRoll.total < effectiveTargetAc + 5) {
     const hasShieldSpell = target.spells.some(
       (sp) => sp.prepared && sp.name.toLowerCase() === 'shield'
     );
@@ -714,25 +728,26 @@ export function resolveAttackAction(
         actorId: target.id,
         actorName: target.name,
         title: `Shield (+5 AC) (${target.name})`,
-        description: `โดนโจมตี ${atkRoll.total} vs AC ${target.ac} — ใช้ Reaction ร่าย Shield (AC เป็น ${target.ac + 5}) เพื่อปัดป้องเป็น MISS?`,
+        description: `โดนโจมตี ${atkRoll.total} vs AC ${effectiveTargetAc} — ใช้ Reaction ร่าย Shield (AC เป็น ${effectiveTargetAc + 5}) เพื่อปัดป้องเป็น MISS?`,
         attackLogId: logId,
         attackTotal: atkRoll.total,
-        targetAc: target.ac,
+        targetAc: effectiveTargetAc,
         requiredSlotLevel: 1,
         createdAt: Date.now(),
       });
     }
   }
 
+  const coverSuffix = coverBonus > 0 ? ` [Cover +${coverBonus}]` : '';
   const statusText = isCrit
     ? 'CRITICAL HIT!'
     : isFumble
       ? 'FUMBLE (Miss)'
       : hit
-        ? `HIT (${atkRoll.total} vs AC ${target.ac})`
+        ? `HIT (${atkRoll.total} vs AC ${effectiveTargetAc}${coverSuffix})`
         : grazeApplied
           ? `MISS • Mastery Graze: ${dmgTotal} ${dmgType}`
-          : `MISS (${atkRoll.total} vs AC ${target.ac})`;
+          : `MISS (${atkRoll.total} vs AC ${effectiveTargetAc}${coverSuffix})`;
 
   return {
     log: {
@@ -747,7 +762,7 @@ export function resolveAttackAction(
       attackSummary: {
         targetTokenId,
         targetName: target.name,
-        targetAc: target.ac,
+        targetAc: effectiveTargetAc,
         attackTotal: atkRoll.total,
         attackD20: keptD20,
         isCrit,
@@ -1050,10 +1065,12 @@ export function rollTargetInPrompt(
           ? getSkillModifier(targetActor, t.skill)
           : getAbilityCheckModifier(targetActor, t.ability)
         : getSaveModifier(targetActor, t.ability);
+    const coverDexBonus =
+      prompt.checkType === 'save' && t.ability === 'dex' ? getCoverBonus(targetActor) : 0;
     const mod =
-      prompt.checkType === 'save' && options?.extraSaveBonus
-        ? baseMod + options.extraSaveBonus
-        : baseMod;
+      baseMod +
+      (prompt.checkType === 'save' && options?.extraSaveBonus ? options.extraSaveBonus : 0) +
+      coverDexBonus;
 
     const saveBonusDice = prompt.checkType === 'save' ? getDiceModifierFormulas(targetActor, 'save_bonus') : [];
     const expr = `1d20${formatSigned(mod)}${saveBonusDice.map((d) => (d.startsWith('+') ? d : `+${d}`)).join('')}`;

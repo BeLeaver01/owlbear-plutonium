@@ -1,12 +1,26 @@
-import React from 'react';
-import { X, Library, BookOpen, UserPlus, Users, ShieldAlert, Wrench } from 'lucide-react';
+import React, { Suspense } from 'react';
+import { X, Library, BookOpen, UserPlus, Users, ShieldAlert, Wrench, Loader2 } from 'lucide-react';
 import { useAppStore, type ModalTab } from '../store/useAppStore';
-import { BookShelfView } from '../features/bookshelf/BookShelfView';
-import { BlocklistAndMirrorView, CompendiumView } from '../features/compendium/CompendiumModal';
-import { CharactermancerModal } from '../features/charactermancer/CharactermancerModal';
-import { CharacterVaultView } from '../features/vault/CharacterVaultView';
-import { DmToolsView } from '../features/dm-tools/DmToolsView';
 import { closePlutoniumModal } from '../obr/windowManager';
+
+const BookShelfView = React.lazy(() =>
+  import('../features/bookshelf/BookShelfView').then((m) => ({ default: m.BookShelfView }))
+);
+const CompendiumView = React.lazy(() =>
+  import('../features/compendium/CompendiumModal').then((m) => ({ default: m.CompendiumView }))
+);
+const BlocklistAndMirrorView = React.lazy(() =>
+  import('../features/compendium/CompendiumModal').then((m) => ({ default: m.BlocklistAndMirrorView }))
+);
+const CharactermancerModal = React.lazy(() =>
+  import('../features/charactermancer/CharactermancerModal').then((m) => ({ default: m.CharactermancerModal }))
+);
+const CharacterVaultView = React.lazy(() =>
+  import('../features/vault/CharacterVaultView').then((m) => ({ default: m.CharacterVaultView }))
+);
+const DmToolsView = React.lazy(() =>
+  import('../features/dm-tools/DmToolsView').then((m) => ({ default: m.DmToolsView }))
+);
 
 const TABS: { id: ModalTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'bookshelf', label: 'Book Shelf', icon: Library },
@@ -58,12 +72,21 @@ export const MainModalShell: React.FC<{ fullPage?: boolean }> = ({ fullPage = fa
 
       {/* Body */}
       <div className="flex-1 min-h-0 p-4">
-        {tab === 'bookshelf' && <BookShelfView />}
-        {tab === 'compendium' && <CompendiumView onSpawned={handleClose} />}
-        {tab === 'charactermancer' && <CharactermancerModal onDone={handleClose} />}
-        {tab === 'vault' && <CharacterVaultView onSpawned={handleClose} />}
-        {tab === 'blocklist' && <BlocklistAndMirrorView />}
-        {tab === 'dm_tools' && <DmToolsView />}
+        <Suspense
+          fallback={
+            <div className="flex h-full items-center justify-center gap-2 text-xs text-slate-400">
+              <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
+              กำลังโหลดโมดูล...
+            </div>
+          }
+        >
+          {tab === 'bookshelf' && <BookShelfView />}
+          {tab === 'compendium' && <CompendiumView onSpawned={handleClose} />}
+          {tab === 'charactermancer' && <CharactermancerModal onDone={handleClose} />}
+          {tab === 'vault' && <CharacterVaultView onSpawned={handleClose} />}
+          {tab === 'blocklist' && <BlocklistAndMirrorView />}
+          {tab === 'dm_tools' && <DmToolsView />}
+        </Suspense>
       </div>
     </div>
   );

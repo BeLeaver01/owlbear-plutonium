@@ -37,10 +37,15 @@ export const ActionPopover: React.FC = () => {
   const pendingPrompts = useAppStore((s) => s.pendingPrompts);
   const pendingReactions = useAppStore((s) => s.pendingReactions);
   const resolveReactionPrompt = useAppStore((s) => s.resolveReactionPrompt);
+  const liveObrMode = useAppStore((s) => s.liveObrMode);
+  const obrPlayerId = useAppStore((s) => s.obrPlayerId);
   const { books } = useInstalledBooks();
 
   const togglePause = useAppStore((s) => s.togglePause);
   const rollInitiativeAll = useAppStore((s) => s.rollInitiativeAll);
+  const addTokenToInitiative = useAppStore((s) => s.addTokenToInitiative);
+  const setInitiativeValue = useAppStore((s) => s.setInitiativeValue);
+  const removeFromInitiative = useAppStore((s) => s.removeFromInitiative);
   const nextTurn = useAppStore((s) => s.nextTurn);
   const toggleLairAction = useAppStore((s) => s.toggleLairAction);
   const spendLegendaryAction = useAppStore((s) => s.spendLegendaryAction);
@@ -51,6 +56,7 @@ export const ActionPopover: React.FC = () => {
   const setActiveModalTab = useAppStore((s) => s.setActiveModalTab);
   const rollAvrae = useAppStore((s) => s.rollAvrae);
   const applyAttackDamageFromLog = useAppStore((s) => s.applyAttackDamageFromLog);
+  const undoCombatLog = useAppStore((s) => s.undoCombatLog);
   const rollPromptTarget = useAppStore((s) => s.rollPromptTarget);
   const rollAllPromptTargets = useAppStore((s) => s.rollAllPromptTargets);
   const applyPromptResults = useAppStore((s) => s.applyPromptResults);
@@ -59,11 +65,19 @@ export const ActionPopover: React.FC = () => {
 
   const [tab, setTab] = useState<'combat' | 'log' | 'dice'>('combat');
   const [diceCmd, setDiceCmd] = useState('!r 4d6kh3');
-  const myTargets = combat.targetsByPlayer[perspective] || [];
+  const [editingInitTokenId, setEditingInitTokenId] = useState<string | null>(null);
+  const [initDraft, setInitDraft] = useState('');
+  const activePlayerId = liveObrMode ? obrPlayerId : perspective;
+  const myTargets = combat.targetsByPlayer[activePlayerId] || [];
   const isGm = perspective === 'GM';
-  const unresolvedReactions = pendingReactions.filter((r) => !r.resolved);
+  const unresolvedReactions = pendingReactions.filter((r) => {
+    if (r.resolved) return false;
+    if (isGm) return true;
+    return actors[r.actorId]?.ownerPlayerId === activePlayerId;
+  });
   const activePromptCount = pendingPrompts.filter((p) => !p.resolved).length + unresolvedReactions.length;
   const brandLabel = settings.streamerMode ? 'SRD Companion' : 'Plutonium OBR';
+  const missingFromInit = tokens.filter((t) => !combat.order.some((o) => o.tokenId === t.id));
 
   const installedSlugs = new Set(books.map((b) => b.slug).filter(Boolean));
   const missingSyncedSlugs = (settings.syncedBooks?.open5eSlugs || []).filter((slug) => !installedSlugs.has(slug));
@@ -392,14 +406,48 @@ export const ActionPopover: React.FC = () => {
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1.5">
-                      <button
-                        onClick={() => openPlutoniumSheet(tok.id, setActiveSheetTokenId)}
-                        className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
-                      >
-                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-slate-800 font-mono text-[11px] font-bold text-sky-300">
-                          {entry.initiative}
-                        </span>
-                        <div className="min-w-0">
+                      <div className="flex items-center gap-2 min-w-0 text-left flex-1">
+                        {isGm && editingInitTokenId === tok.id ? (
+                          <input
+                            type="number"
+                            autoFocus
+                            value={initDraft}
+                            onChange={(e) => setInitDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                setInitiativeValue(tok.id, Number(initDraft) || 0);
+                                setEditingInitTokenId(null);
+                              } else if (e.key === 'Escape') {
+                                setEditingInitTokenId(null);
+                              }
+                            }}
+                            onBlur={() => {
+                              setInitiativeValue(tok.id, Number(initDraft) || 0);
+                              setEditingInitTokenId(null);
+                            }}
+                            className="h-6 w-11 shrink-0 rounded bg-slate-900 border border-sky-400 px-1 text-center font-mono text-[11px] font-bold text-sky-200 focus:outline-none"
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!isGm) {
+                                openPlutoniumSheet(tok.id, setActiveSheetTokenId);
+                                return;
+                              }
+                              setEditingInitTokenId(tok.id);
+                              setInitDraft(String(entry.initiative));
+                            }}
+                            title={isGm ? 'คลิกเพื่อแก้ Initiative' : undefined}
+                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded bg-slate-800 font-mono text-[11px] font-bold text-sky-300 ${isGm ? 'hover:ring-1 hover:ring-sky-400 cursor-pointer' : ''}`}
+                          >
+                            {entry.initiative}
+                          </button>
+                        )}
+                        <button
+                          onClick={() => openPlutoniumSheet(tok.id, setActiveSheetTokenId)}
+                          className="min-w-0 text-left cursor-pointer"
+                        >
                           <div className="truncate text-xs font-bold flex items-center gap-1">
                             {isTurn && <span className="text-sky-400">▶</span>}
                             <span>{actor.name}</span>
@@ -415,15 +463,15 @@ export const ActionPopover: React.FC = () => {
                             )}
                           </div>
                           <div className="text-[10px] text-slate-400 flex items-center gap-1.5">
-                            <span>AC {actor.ac}</span>
+                            <span>AC {actor.ac}{actor.cover === 'half' ? '+2' : actor.cover === 'three_quarters' ? '+5' : ''}</span>
                             {actor.conditions.length > 0 && (
                               <span className="text-amber-300 truncate">
                                 {actor.conditions.map((c) => c.name).join(', ')}
                               </span>
                             )}
                           </div>
-                        </div>
-                      </button>
+                        </button>
+                      </div>
 
                       <div className="flex items-center gap-1 shrink-0">
                         {isGm && hasLa && (
@@ -454,6 +502,15 @@ export const ActionPopover: React.FC = () => {
                         >
                           <Crosshair className="h-3.5 w-3.5" />
                         </button>
+                        {isGm && (
+                          <button
+                            onClick={() => removeFromInitiative(tok.id)}
+                            className="rounded px-1 py-0.5 text-[11px] text-slate-500 hover:bg-rose-500/20 hover:text-rose-300 cursor-pointer"
+                            title="นำออกจาก Initiative"
+                          >
+                            ×
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -468,6 +525,23 @@ export const ActionPopover: React.FC = () => {
                 );
               })}
             </div>
+
+            {isGm && missingFromInit.length > 0 && (
+              <div className="rounded-lg border border-dashed border-slate-700 bg-slate-950/50 p-2 space-y-1">
+                <div className="text-[10px] font-semibold text-slate-400">+ Add to Init:</div>
+                <div className="flex flex-wrap gap-1">
+                  {missingFromInit.map((tok) => (
+                    <button
+                      key={tok.id}
+                      onClick={() => addTokenToInitiative(tok.id)}
+                      className="rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-600 hover:text-white cursor-pointer"
+                    >
+                      + {tok.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Rest buttons */}
             <div className="flex gap-1.5 pt-1 border-t border-slate-800">
@@ -506,7 +580,18 @@ export const ActionPopover: React.FC = () => {
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-slate-100 truncate">{log.title}</span>
-                  <span className="text-[9px] uppercase text-slate-500">{log.kind}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {log.undoSnapshot && !log.undoSnapshot.undone && (
+                      <button
+                        onClick={() => undoCombatLog(log.id)}
+                        className="rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[9px] font-bold text-cyan-200 hover:bg-cyan-500/30 cursor-pointer"
+                        title="ย้อนกลับ HP / Temp HP / Conditions ก่อนหน้านี้"
+                      >
+                        ↩ Undo
+                      </button>
+                    )}
+                    <span className="text-[9px] uppercase text-slate-500">{log.kind}</span>
+                  </div>
                 </div>
                 <div className="text-[11px] text-slate-300 leading-relaxed">{log.body}</div>
                 {log.attackSummary?.blockedByShield && (

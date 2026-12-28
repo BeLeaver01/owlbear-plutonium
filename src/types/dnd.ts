@@ -751,6 +751,7 @@ export interface SpellSlotPool {
   level: number;
   max: number;
   current: number;
+  isPact?: boolean;
 }
 
 export interface PolymorphBackup {
@@ -763,6 +764,13 @@ export interface PolymorphBackup {
   originalAbilities: AbilityScores;
   originalActions: MonsterAction[];
   originalSpeed: string;
+  originalImage?: {
+    url: string;
+    width: number;
+    height: number;
+    mime: string;
+    dpi: number;
+  };
   mode: 'wild_shape' | 'polymorph' | 'custom';
   formName: string;
   formTokenUrl?: string;
@@ -773,6 +781,8 @@ export interface ActorSheet {
   name: string;
   kind: 'pc' | 'npc';
   ownerPlayerId?: string;
+  summonOwnerId?: string;
+  cover?: 'none' | 'half' | 'three_quarters';
   size: CreatureSize;
   type: string;
   alignment: string;
@@ -936,6 +946,15 @@ export interface CombatLogEntry {
     grazeApplied?: boolean;
     blockedByShield?: boolean;
   };
+  undoSnapshot?: {
+    tokenId: string;
+    actorId: string;
+    prevHp: number;
+    prevTempHp: number;
+    prevConditions: AppliedCondition[];
+    prevConcentratingOn?: { spellName: string; targetTokenIds?: string[] };
+    undone?: boolean;
+  };
   pendingPromptId?: string;
   isHidden?: boolean;
 }
@@ -948,6 +967,7 @@ export interface RoomSettings {
   streamerMode: boolean;
   autoTargetOnSelect: boolean;
   autoRollMultiattack: boolean;
+  turnChimeEnabled?: boolean;
   paused: boolean;
   pausedBy?: string;
   pausedAt?: number;
@@ -1058,4 +1078,47 @@ export interface FloatingToast {
   text: string;
   color: 'red' | 'green' | 'amber' | 'cyan' | 'purple';
   createdAt: number;
+}
+
+export interface PartyPlayerInfo {
+  id: string;
+  name: string;
+  role: 'GM' | 'PLAYER';
+  color: string;
+}
+
+export interface SavedEncounter {
+  id: string;
+  name: string;
+  partySize: number;
+  partyLevel: number;
+  ruleset: '2014' | '2024';
+  entries: {
+    monsterId: string;
+    name: string;
+    cr: string;
+    count: number;
+    rollHp?: boolean;
+  }[];
+  updatedAt: number;
+}
+
+export interface PendingMapPlacement {
+  kind: 'aoe' | 'zone';
+  shape: ActiveAoeTemplate['shape'];
+  sizeFt: number;
+  label: string;
+  color: string;
+  casterTokenId?: string;
+  spell?: ActorSpellEntry;
+  slotLevel?: number;
+}
+
+export interface CampaignBackupFile {
+  schemaVersion: number;
+  exportedAt: number;
+  vault: CharacterVaultEntry[];
+  encounters: SavedEncounter[];
+  journals: JournalEntry[];
+  settings?: Partial<RoomSettings>;
 }

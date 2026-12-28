@@ -5,7 +5,9 @@ import type {
   CombatLogEntry,
   CombatState,
   MapAuraOrZone,
+  PartyPlayerInfo,
   PendingCheckPrompt,
+  ReactionPrompt,
   RoomSettings,
   SceneTokenItem,
   VirtualDiceRoll,
@@ -44,10 +46,14 @@ export type LiveBroadcastEvent =
   | { type: 'prompt_add'; prompt: PendingCheckPrompt }
   | { type: 'prompt_update'; prompt: PendingCheckPrompt }
   | { type: 'prompt_dismiss'; promptId: string }
+  | { type: 'reaction_add'; reaction: ReactionPrompt }
+  | { type: 'reaction_resolve'; promptId: string; accept: boolean }
   | { type: 'target_sync'; playerId: string; targetIds: string[] };
 
 export interface LiveBridgeCallbacks {
   onIdentity: (role: 'GM' | 'PLAYER', playerId: string) => void;
+  onPartyChange?: (players: PartyPlayerInfo[]) => void;
+  onGridDpiChange?: (dpi: number) => void;
   onRoomSettings: (settings: RoomSettings) => void;
   onSceneReady: (ready: boolean) => void;
   onSceneData: (
@@ -183,6 +189,63 @@ export async function livePersistActor(itemId: string, actor: ActorSheet): Promi
   await OBR.scene.items.updateItems([itemId], (items) => {
     for (const item of items) {
       item.metadata[ACTOR_META_KEY] = payload;
+    }
+  });
+}
+
+export async function liveGetSelectedTokenIds(): Promise<string[]> {
+  if (!OBR.isAvailable) return [];
+  try {
+    const sel = await OBR.player.getSelection();
+    return sel || [];
+  } catch {
+    return [];
+  }
+}
+
+export async function liveUpdateTokenImage(
+  itemId: string,
+  preferredUrl: string | undefined,
+  fallbackUrl: string,
+  gridCells = 1
+): Promise<boolean> {
+  if (!OBR.isAvailable) return false;
+  if (!(await OBR.scene.isReady())) return false;
+  const img = await resolveRenderableTokenImage(preferredUrl, fallbackUrl);
+  await OBR.scene.items.updateItems([itemId], (items) => {
+    for (const item of items) {
+      const imageItem = item as Image;
+      imageItem.image = {
+        width: img.width,
+        height: img.height,
+        mime: img.mime,
+        url: img.url,
+      };
+      imageItem.grid = {
+        dpi: Math.max(1, Math.round(img.width / Math.max(0.5, gridCells))),
+        offset: {
+          x: Math.round(img.width / 2),
+          y: Math.round(img.height / 2),
+        },
+      };
+    }
+  });
+  return true;
+}
+
+export async function liveBindActorToToken(
+  itemId: string,
+  actor: ActorSheet
+): Promise<void> {
+  if (!OBR.isAvailable) return;
+  if (!(await OBR.scene.isReady())) return;
+  const { payload } = encodeActorMetadata(actor);
+  await OBR.scene.items.updateItems([itemId], (items) => {
+    for (const item of items) {
+      item.name = actor.name;
+      item.metadata[ACTOR_META_KEY] = payload;
+      item.metadata.kind = actor.kind;
+      item.metadata.ownerPlayerId = actor.ownerPlayerId;
     }
   });
 }
@@ -421,6 +484,42 @@ export async function startLiveObrBridge(cb: LiveBridgeCallbacks): Promise<() =>
   cachedPlayerId = await OBR.player.getId();
   cb.onIdentity(cachedRole, cachedPlayerId);
 
+  if (cb.onPartyChange) {
+    const emitParty = async () => {
+      try {
+        const [myName, players] = await Promise.all([
+          OBR.player.getName().catch(() => 'GM'),
+          OBR.party.getPlayers().catch(() => []),
+        ]);
+        const list: PartyPlayerInfo[] = [
+          {
+            id: cachedPlayerId,
+            name: myName || (cachedRole === 'GM' ? 'GM' : 'Player'),
+            role: cachedRole,
+            color: cachedRole === 'GM' ? '#f59e0b' : '#38bdf8',
+          },
+          ...players
+            .filter((p) => p.id !== cachedPlayerId)
+            .map((p) => ({
+              id: p.id,
+              name: p.name || 'Player',
+              role: p.role,
+              color: p.color || '#38bdf8',
+            })),
+        ];
+        cb.onPartyChange?.(list);
+      } catch {
+        // ignore
+      }
+    };
+    await emitParty();
+    try {
+      unsubs.push(OBR.party.onChange(() => void emitParty()));
+    } catch {
+      // ignore
+    }
+  }
+
   const loadRoom = async () => {
     const meta = await OBR.room.getMetadata();
     const s = meta[ROOM_SETTINGS_KEY] as RoomSettings | undefined;
@@ -454,10 +553,14 @@ export async function startLiveObrBridge(cb: LiveBridgeCallbacks): Promise<() =>
       return;
     }
 
-    const [items, sceneMeta] = await Promise.all([
+    const [items, sceneMeta, gridDpi] = await Promise.all([
       OBR.scene.items.getItems((it) => it.layer === 'CHARACTER' || it.layer === 'MOUNT'),
       OBR.scene.getMetadata(),
+      OBR.scene.grid.getDpi().catch(() => 150),
     ]);
+    if (typeof gridDpi === 'number' && gridDpi > 0) {
+      cb.onGridDpiChange?.(gridDpi);
+    }
     const nextActors: Record<string, ActorSheet> = {};
     const nextTokens: SceneTokenItem[] = [];
     for (const it of items) {
@@ -476,6 +579,7 @@ export async function startLiveObrBridge(cb: LiveBridgeCallbacks): Promise<() =>
     cachedActors = nextActors;
     cb.onSceneData(nextTokens, nextActors, cachedCombat, cachedMapAuras);
     await refreshSceneOverlays(cb);
+    await syncAuraOverlaysToObr(cachedMapAuras, cachedTokens, gridDpi || 150).catch(() => {});
   };
 
   await hydrateScene();

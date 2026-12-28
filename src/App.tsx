@@ -7,7 +7,7 @@ import { MainModalShell } from './components/MainModalShell';
 import { VirtualDiceOverlay } from './features/dice/VirtualDiceOverlay';
 import { PretendRoomApp } from './pretend-room/PretendRoomApp';
 import { useAppStore, type ModalTab } from './store/useAppStore';
-import { initLiveObrContextMenus, isInsideOwlbearRodeo } from './obr/liveAdapter';
+import { initLiveObrContextMenus, isInsideOwlbearRodeo, registerPlutoniumAoeTool } from './obr/liveAdapter';
 import {
   openDiceToastOverlay,
   startLiveObrBridge,
@@ -31,6 +31,8 @@ function useLiveObrBootstrap() {
       cleanup = await startLiveObrBridge({
         onIdentity: (role, playerId) =>
           attachLiveState({ liveObrMode: true, obrRole: role, obrPlayerId: playerId, perspective: role === 'GM' ? 'GM' : 'player-aldric' }),
+        onPartyChange: (partyPlayers) => attachLiveState({ partyPlayers }),
+        onGridDpiChange: (sceneGridDpi) => attachLiveState({ sceneGridDpi }),
         onRoomSettings: (settings) => {
           const st = useAppStore.getState();
           attachLiveState({ settings });
@@ -55,6 +57,9 @@ function BackgroundController() {
   const setActiveSheetTokenId = useAppStore((s) => s.setActiveSheetTokenId);
   const setActiveModalTab = useAppStore((s) => s.setActiveModalTab);
   const setPolymorphTokenId = useAppStore((s) => s.setPolymorphTokenId);
+  const setPendingBindTokenId = useAppStore((s) => s.setPendingBindTokenId);
+  const addTokenToInitiative = useAppStore((s) => s.addTokenToInitiative);
+  const confirmMapPlacement = useAppStore((s) => s.confirmMapPlacement);
 
   useLiveObrBootstrap();
 
@@ -66,16 +71,33 @@ function BackgroundController() {
           openPlutoniumSheet(id, setActiveSheetTokenId);
         },
         onToggleTarget: (id) => toggleTokenTarget(id),
-        onOpenCompendium: () => {
-          openPlutoniumModal('compendium', setActiveModalTab);
+        onBindMonster: (id) => {
+          setPendingBindTokenId(id);
+          openPlutoniumModal('compendium', setActiveModalTab, { bindTokenId: id });
         },
+        onBindVault: (id) => {
+          setPendingBindTokenId(id);
+          openPlutoniumModal('vault', setActiveModalTab, { bindTokenId: id });
+        },
+        onAddToInitiative: (id) => addTokenToInitiative(id),
         onOpenPolymorph: (id) => {
           setPolymorphTokenId(id);
           openPlutoniumSheet(id, setActiveSheetTokenId);
         },
       });
+      registerPlutoniumAoeTool((pos) => {
+        confirmMapPlacement(pos);
+      });
     });
-  }, [setActiveModalTab, setActiveSheetTokenId, setPolymorphTokenId, toggleTokenTarget]);
+  }, [
+    addTokenToInitiative,
+    confirmMapPlacement,
+    setActiveModalTab,
+    setActiveSheetTokenId,
+    setPendingBindTokenId,
+    setPolymorphTokenId,
+    toggleTokenTarget,
+  ]);
 
   return null;
 }
@@ -140,6 +162,7 @@ export const App: React.FC = () => {
   const bootstrap = useAppStore((s) => s.bootstrap);
   const setActiveSheetTokenId = useAppStore((s) => s.setActiveSheetTokenId);
   const setActiveModalTab = useAppStore((s) => s.setActiveModalTab);
+  const setPendingBindTokenId = useAppStore((s) => s.setPendingBindTokenId);
   const tokens = useAppStore((s) => s.tokens);
 
   useEffect(() => {
@@ -159,9 +182,11 @@ export const App: React.FC = () => {
     } else if (hash.startsWith('#/modal')) {
       const params = new URLSearchParams(search);
       const tab = (params.get('tab') as ModalTab | null) || 'compendium';
+      const bindId = params.get('bindTokenId');
+      setPendingBindTokenId(bindId || null);
       setActiveModalTab(tab);
     }
-  }, [bootstrap, hash, search, setActiveModalTab, setActiveSheetTokenId, tokens]);
+  }, [bootstrap, hash, search, setActiveModalTab, setActiveSheetTokenId, setPendingBindTokenId, tokens]);
 
   if (hash.startsWith('#/background')) {
     return <BackgroundController />;
