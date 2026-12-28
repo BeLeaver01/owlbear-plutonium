@@ -134,7 +134,7 @@ export const PretendRoomApp: React.FC = () => {
           <div>
             <div className="font-bold leading-tight text-white">
               Owlbear Rodeo <span className="text-sky-400">Pretend Room</span>{' '}
-              <span className="rounded bg-emerald-500/20 px-1 py-0.5 font-mono text-[10px] text-emerald-300">v1.5.0</span>
+              <span className="rounded bg-emerald-500/20 px-1 py-0.5 font-mono text-[10px] text-emerald-300">v1.5.1</span>
             </div>
             <div className="text-[10px] text-slate-400">
               {settings.streamerMode ? 'SRD Companion' : 'Plutonium OBR'} • จำลอง Multi-Scene &amp; Multi-Iframe

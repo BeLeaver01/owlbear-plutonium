@@ -151,7 +151,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
 
     await saveActorToVault(finalActor);
     if (spawnImmediately) {
-      spawnVaultCharacter({
+      const res = await spawnVaultCharacter({
         id: `vault-${finalActor.id}`,
         name: finalActor.name,
         subtitle: `${raceDef.name} ${classDef.className} ${level}`,
@@ -163,6 +163,10 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
         sheet: finalActor,
         updatedAt: Date.now(),
       });
+      if (!res.ok) {
+        setSavedMsg(`บันทึก ${finalActor.name} ลง Vault แล้ว แต่เสกลงแมพไม่สำเร็จ: ${res.error || ''}`);
+        return;
+      }
     }
     setSavedMsg(`สร้างและบันทึก ${finalActor.name} ลง Character Vault${spawnImmediately ? ' พร้อมเสกลงแมพ' : ''} เรียบร้อย!`);
     setTimeout(() => onDone?.(), 1000);

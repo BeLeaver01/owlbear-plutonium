@@ -420,12 +420,26 @@ describe('v1.1.0 Owlbear Rodeo Live Architecture & Compliance', () => {
     expect(scenes['scene-empty'].tokens.length).toBe(0);
   });
 
-  it('resolves static hosted SVG token URLs under configured base path', () => {
+  it('resolves static hosted PNG token URLs, infers raster MIME types, and awaits spawnMonsterToken', async () => {
+    const { inferImageMime } = await import('../obr/svgTokenGenerator');
+    const { useAppStore } = await import('../store/useAppStore');
     expect(resolveTokenTypeKey('Dragon')).toBe('dragon');
     expect(resolveTokenTypeKey('Humanoid', true)).toBe('pc');
     expect(resolveTokenTypeKey('Unknown Alien')).toBe('default');
     const url = getHostedTokenUrl('Young Red Dragon', false, '/owlbear-plutonium/');
-    expect(url).toContain('/owlbear-plutonium/tokens/dragon.svg');
+    expect(url).toContain('/owlbear-plutonium/tokens/dragon.png');
+    expect(inferImageMime('https://example.com/a.webp?v=1')).toBe('image/webp');
+    expect(inferImageMime('https://example.com/a.png')).toBe('image/png');
+    expect(inferImageMime('https://example.com/a.jpg')).toBe('image/jpeg');
+    expect(inferImageMime('https://example.com/a.jpeg')).toBe('image/jpeg');
+    expect(inferImageMime('https://example.com/a.gif')).toBe('image/gif');
+    expect(inferImageMime('https://example.com/a.svg')).toBe('image/png');
+
+    useAppStore.getState().switchScene('scene-dragon-lair');
+    const prevCount = useAppStore.getState().tokens.length;
+    const res = await useAppStore.getState().spawnMonsterToken(SRD_MONSTERS[0], { count: 2 });
+    expect(res).toEqual({ ok: true });
+    expect(useAppStore.getState().tokens.length).toBe(prevCount + 2);
   });
 });
 

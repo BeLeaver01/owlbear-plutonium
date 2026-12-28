@@ -28,7 +28,7 @@ import {
   syncAuraOverlaysToObr,
   syncLocalOverlaysToObr,
 } from './localOverlayRenderer';
-import { getHostedTokenUrl, sizeToGridCells } from './svgTokenGenerator';
+import { getHostedTokenUrl, inferImageMime, sizeToGridCells } from './svgTokenGenerator';
 
 const BASE = import.meta.env.BASE_URL.endsWith('/')
   ? import.meta.env.BASE_URL
@@ -187,32 +187,176 @@ export async function livePersistActor(itemId: string, actor: ActorSheet): Promi
   });
 }
 
-export async function liveSpawnToken(actor: ActorSheet, imageUrl?: string): Promise<string | null> {
-  if (!OBR.isAvailable) return null;
-  if (!(await OBR.scene.isReady())) return null;
-  const dpi = await OBR.scene.grid.getDpi();
-  const center = await OBR.viewport.inverseTransformPoint({
-    x: window.innerWidth / 2,
-    y: window.innerHeight / 2,
-  });
-  const gridCells = sizeToGridCells(actor.size);
-  const url = imageUrl || getHostedTokenUrl(actor.type, actor.kind === 'pc');
-  const { payload } = encodeActorMetadata(actor);
-  const token = buildImage(
-    { height: 256, width: 256, mime: 'image/svg+xml', url },
-    { dpi: 256 / gridCells, offset: { x: 128, y: 128 } }
-  )
-    .name(actor.name)
-    .position(center)
-    .layer('CHARACTER')
-    .metadata({ [ACTOR_META_KEY]: payload, kind: actor.kind, ownerPlayerId: actor.ownerPlayerId })
-    .build();
+export interface ResolvedTokenImage {
+  url: string;
+  width: number;
+  height: number;
+  mime: string;
+}
 
-  // Keep center scaled nicely to scene DPI
-  const scaleFactor = (dpi / 256) * gridCells;
-  token.scale = { x: scaleFactor, y: scaleFactor };
-  await OBR.scene.items.addItems([token]);
-  return token.id;
+/**
+ * Ensures any token URL sent to Owlbear Rodeo is a loadable raster image (PNG/WebP/JPG/GIF).
+ * Never passes data: URIs or .svg files (which CanvasKit/Skia fails to decode reliably).
+ */
+export async function resolveRenderableTokenImage(
+  preferredUrl: string | undefined,
+  fallbackPngUrl: string
+): Promise<ResolvedTokenImage> {
+  const fallback: ResolvedTokenImage = {
+    url: fallbackPngUrl,
+    width: 256,
+    height: 256,
+    mime: 'image/png',
+  };
+  if (
+    !preferredUrl ||
+    preferredUrl.startsWith('data:') ||
+    /\.svg(\?.*|#.*)?$/i.test(preferredUrl) ||
+    preferredUrl === fallbackPngUrl
+  ) {
+    return fallback;
+  }
+  if (typeof window === 'undefined' || typeof window.Image === 'undefined') {
+    return fallback;
+  }
+
+  return await new Promise<ResolvedTokenImage>((resolve) => {
+    const img = new window.Image();
+    let settled = false;
+    const finish = (res: ResolvedTokenImage) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      resolve(res);
+    };
+    const timer = window.setTimeout(() => finish(fallback), 2500);
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        finish({
+          url: preferredUrl,
+          width: img.naturalWidth,
+          height: img.naturalHeight,
+          mime: inferImageMime(preferredUrl),
+        });
+      } else {
+        finish(fallback);
+      }
+    };
+    img.onerror = () => finish(fallback);
+    img.src = preferredUrl;
+  });
+}
+
+export async function liveSpawnTokens(
+  entries: { actor: ActorSheet; imageUrl?: string }[]
+): Promise<{ ok: boolean; ids: string[]; error?: string }> {
+  if (!OBR.isAvailable) {
+    return { ok: false, ids: [], error: 'ไม่ได้อยู่ในห้อง Owlbear Rodeo' };
+  }
+  if (entries.length === 0) {
+    return { ok: true, ids: [] };
+  }
+  try {
+    if (!(await OBR.scene.isReady())) {
+      return {
+        ok: false,
+        ids: [],
+        error: 'กรุณาเปิดแมพ (Scene) ใน Owlbear Rodeo ก่อนเสก Token',
+      };
+    }
+
+    const [vw, vh, dpi] = await Promise.all([
+      OBR.viewport.getWidth(),
+      OBR.viewport.getHeight(),
+      OBR.scene.grid.getDpi(),
+    ]);
+    const center = await OBR.viewport.inverseTransformPoint({
+      x: vw / 2,
+      y: vh / 2,
+    });
+
+    const resolvedImages = await Promise.all(
+      entries.map(({ actor, imageUrl }) =>
+        resolveRenderableTokenImage(
+          imageUrl,
+          getHostedTokenUrl(actor.type, actor.kind === 'pc')
+        )
+      )
+    );
+
+    const cols = Math.min(4, entries.length);
+    const rows = Math.ceil(entries.length / 4);
+    const builtItems = entries.map(({ actor }, idx) => {
+      const img = resolvedImages[idx];
+      const gridCells = sizeToGridCells(actor.size);
+      const stepPx = Math.max(1, gridCells) * dpi;
+      const col = idx % 4;
+      const row = Math.floor(idx / 4);
+      const pos = {
+        x: Math.round(center.x + (col - (cols - 1) / 2) * stepPx),
+        y: Math.round(center.y + (row - (rows - 1) / 2) * stepPx),
+      };
+      const { payload } = encodeActorMetadata(actor);
+      return buildImage(
+        {
+          width: img.width,
+          height: img.height,
+          mime: img.mime,
+          url: img.url,
+        },
+        {
+          dpi: Math.max(1, Math.round(img.width / gridCells)),
+          offset: {
+            x: Math.round(img.width / 2),
+            y: Math.round(img.height / 2),
+          },
+        }
+      )
+        .name(actor.name)
+        .plainText(actor.name)
+        .position(pos)
+        .layer('CHARACTER')
+        .metadata({
+          [ACTOR_META_KEY]: payload,
+          kind: actor.kind,
+          ownerPlayerId: actor.ownerPlayerId,
+        })
+        .build();
+    });
+
+    await OBR.scene.items.addItems(builtItems);
+    try {
+      await OBR.notification.show(
+        entries.length === 1
+          ? `เสก Token ${entries[0].actor.name} ลงแมพแล้ว!`
+          : `เสก Token ${entries.length} ตัวลงแมพแล้ว!`,
+        'SUCCESS'
+      );
+    } catch {
+      // ignore if notification API unavailable
+    }
+    return { ok: true, ids: builtItems.map((i) => i.id) };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('[Plutonium OBR] liveSpawnTokens failed:', err);
+    try {
+      await OBR.notification.show(`เสก Token ไม่สำเร็จ: ${message}`, 'ERROR');
+    } catch {
+      // ignore
+    }
+    return { ok: false, ids: [], error: message };
+  }
+}
+
+export async function liveSpawnToken(
+  actor: ActorSheet,
+  imageUrl?: string
+): Promise<string | null> {
+  const res = await liveSpawnTokens([{ actor, imageUrl }]);
+  return res.ok ? res.ids[0] ?? null : null;
 }
 
 export async function liveApplyPauseLocks(

@@ -75,10 +75,14 @@ export const CharacterVaultView: React.FC<{ onSpawned?: () => void }> = ({ onSpa
             </div>
             <div className="flex gap-1.5">
               <button
-                onClick={() => {
-                  spawnVaultCharacter(entry);
-                  setMsg(`เสก ${entry.name} ลงแมพแล้ว!`);
-                  onSpawned?.();
+                onClick={async () => {
+                  const res = await spawnVaultCharacter(entry);
+                  if (res.ok) {
+                    setMsg(`เสก ${entry.name} ลงแมพแล้ว!`);
+                    onSpawned?.();
+                  } else {
+                    setMsg(`⚠️ ${res.error || 'เสกตัวละครไม่สำเร็จ'}`);
+                  }
                 }}
                 className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-sky-600 py-1.5 font-bold text-white hover:bg-sky-500 cursor-pointer"
               >

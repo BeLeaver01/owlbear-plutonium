@@ -82,6 +82,7 @@ import {
   pushTokenPositionAway,
 } from '../rules/spatialEngine';
 import { saveCharacterToVault, deleteCharacterFromVault, ensureSeeded, listVaultCharacters, listJournals, saveJournal } from '../data/db';
+import OBR from '@owlbear-rodeo/sdk';
 import {
   liveApplyPauseLocks,
   liveBroadcastEvent,
@@ -90,7 +91,7 @@ import {
   livePersistRoomSettings,
   livePersistSceneCombat,
   livePlaceAoeTemplate,
-  liveSpawnToken,
+  liveSpawnTokens,
   updateActionBadge,
   type LiveBroadcastEvent,
 } from '../obr/liveBridge';
@@ -859,9 +860,9 @@ interface AppState {
   updateActor: (actorId: string, updater: (a: ActorSheet) => ActorSheet) => void;
   adjustTokenHp: (tokenId: string, delta: number, dmgType?: DamageType, options?: { isAttackDamage?: boolean }) => void;
   toggleTokenCondition: (tokenId: string, condName: string) => void;
-  spawnMonsterToken: (monster: Monster5e, options?: { rollHp?: boolean; count?: number }) => void;
+  spawnMonsterToken: (monster: Monster5e, options?: { rollHp?: boolean; count?: number }) => Promise<{ ok: boolean; error?: string }>;
   bindMonsterToToken: (tokenId: string, monster: Monster5e) => void;
-  spawnVaultCharacter: (entry: CharacterVaultEntry) => void;
+  spawnVaultCharacter: (entry: CharacterVaultEntry) => Promise<{ ok: boolean; error?: string }>;
   saveActorToVault: (actor: ActorSheet) => Promise<void>;
   deleteVaultEntry: (id: string) => Promise<void>;
   saveJournalEntry: (entry: JournalEntry) => Promise<void>;
@@ -1299,16 +1300,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().pushToast(tokenId, condName, 'amber');
   },
 
-  spawnMonsterToken: (monster, options = {}) => {
+  spawnMonsterToken: async (monster, options = {}) => {
     const s = get();
-    if (!s.sceneReady) {
-      get().addLog({ id: `log-noscene-${Date.now()}`, timestamp: Date.now(), actorName: 'OBR Scene', kind: 'system', title: '⚠️ ยังไม่ได้เปิด Scene', body: 'กรุณาเปิดแมพ (Scene) ก่อนเสก Token ลงฉาก' });
-      return;
+    const isLive = s.liveObrMode || OBR.isAvailable;
+    if (!s.sceneReady && !isLive) {
+      const error = 'กรุณาเปิดแมพ (Scene) ก่อนเสก Token ลงฉาก';
+      get().addLog({ id: `log-noscene-${Date.now()}`, timestamp: Date.now(), actorName: 'OBR Scene', kind: 'system', title: '⚠️ ยังไม่ได้เปิด Scene', body: error });
+      return { ok: false, error };
     }
     const count = Math.max(1, Math.min(8, options.count ?? 1));
     const scale = sizeToGridCells(monster.size);
     const newTokens: SceneTokenItem[] = [];
     const newActors: Record<string, ActorSheet> = {};
+    const liveEntries: { actor: ActorSheet; imageUrl?: string }[] = [];
     const hostedUrl = getHostedTokenUrl(monster.type, false);
 
     for (let i = 0; i < count; i++) {
@@ -1321,8 +1325,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         nameOverride: count > 1 ? `${monster.name} ${i + 1}` : monster.name,
       });
       actor.tokenUrl = monster.tokenUrl || hostedUrl;
-      if (s.liveObrMode) {
-        liveSpawnToken(actor, actor.tokenUrl);
+      if (isLive) {
+        liveEntries.push({ actor, imageUrl: actor.tokenUrl });
         continue;
       }
       const tokId = `tok-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 5)}`;
@@ -1342,7 +1346,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     }
 
-    if (!s.liveObrMode) {
+    if (isLive) {
+      const res = await liveSpawnTokens(liveEntries);
+      if (!res.ok) {
+        get().addLog({
+          id: `log-spawn-err-${Date.now()}`,
+          timestamp: Date.now(),
+          actorName: 'Plutonium Spawner',
+          kind: 'system',
+          title: `⚠️ เสก ${monster.name} ไม่สำเร็จ`,
+          body: res.error || 'เกิดข้อผิดพลาดในการสร้าง Token บน Owlbear Rodeo',
+        });
+        return { ok: false, error: res.error };
+      }
+    } else {
       const nextTokens = [...s.tokens, ...newTokens];
       const nextActors = { ...s.actors, ...newActors };
       set({
@@ -1359,6 +1376,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       title: `เสก ${monster.name} ×${count} ลงแมพแล้ว`,
       body: `AC ${monster.ac} • Size ${monster.size} • CR ${monster.cr} • Artwork: ${hostedUrl.split('/').pop()}`,
     });
+    return { ok: true };
   },
 
   bindMonsterToToken: (tokenId, monster) => {
@@ -1378,14 +1396,36 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (s.liveObrMode) livePersistActor(tokenId, actor);
   },
 
-  spawnVaultCharacter: (entry) => {
+  spawnVaultCharacter: async (entry) => {
     const s = get();
-    if (!s.sceneReady) return;
+    const isLive = s.liveObrMode || OBR.isAvailable;
+    if (!s.sceneReady && !isLive) {
+      return { ok: false, error: 'กรุณาเปิดแมพ (Scene) ก่อนเสก Token' };
+    }
     const sheetCopy: ActorSheet = { ...entry.sheet, id: `${entry.sheet.id}-${Date.now()}`, updatedAt: Date.now() };
     const hostedUrl = getHostedTokenUrl('pc', true);
-    if (s.liveObrMode) {
-      liveSpawnToken(sheetCopy, hostedUrl);
-      return;
+    if (isLive) {
+      const res = await liveSpawnTokens([{ actor: sheetCopy, imageUrl: sheetCopy.tokenUrl || hostedUrl }]);
+      if (!res.ok) {
+        get().addLog({
+          id: `log-vspawn-err-${Date.now()}`,
+          timestamp: Date.now(),
+          actorName: 'Character Vault',
+          kind: 'system',
+          title: `⚠️ เสกตัวละคร ${sheetCopy.name} ไม่สำเร็จ`,
+          body: res.error || 'เกิดข้อผิดพลาดในการสร้าง Token บน Owlbear Rodeo',
+        });
+        return { ok: false, error: res.error };
+      }
+      get().addLog({
+        id: `log-vspawn-${Date.now()}`,
+        timestamp: Date.now(),
+        actorName: 'Character Vault',
+        kind: 'system',
+        title: `นำตัวละคร ${sheetCopy.name} ลงแมพแล้ว`,
+        body: `${entry.subtitle} • HP ${sheetCopy.hp}/${sheetCopy.maxHp} • AC ${sheetCopy.ac}`,
+      });
+      return { ok: true };
     }
     const tokId = `tok-pc-${Date.now()}`;
     const tok: SceneTokenItem = {
@@ -1416,6 +1456,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       title: `นำตัวละคร ${sheetCopy.name} ลงแมพแล้ว`,
       body: `${entry.subtitle} • HP ${sheetCopy.hp}/${sheetCopy.maxHp} • AC ${sheetCopy.ac}`,
     });
+    return { ok: true };
   },
 
   saveActorToVault: async (actor) => {

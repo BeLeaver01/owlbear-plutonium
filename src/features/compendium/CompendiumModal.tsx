@@ -23,6 +23,7 @@ import {
 import { useCompendiumCategory } from '../../data/compendiumHooks';
 import { importHomebrewJsonText, loadFromMirrorUrl } from '../../data/mirrorAndHomebrew';
 import { SRD_SOURCES } from '../../data/srd';
+import { generateSvgTokenDataUrl } from '../../obr/svgTokenGenerator';
 import { RichTagText } from '../../components/RichTagText';
 import { useAppStore } from '../../store/useAppStore';
 import type { AnyEntity5e, EntityCategory, Monster5e, Spell5e, Item5e, Feat5e } from '../../types/dnd';
@@ -77,6 +78,7 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
   const [selected, setSelected] = useState<AnyEntity5e | null>(null);
   const [spawnCount, setSpawnCount] = useState(1);
   const [rollHp, setRollHp] = useState(false);
+  const [spawning, setSpawning] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const { items: entities, sources, loading } = useCompendiumCategory<AnyEntity5e>(category);
@@ -372,10 +374,28 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
           ) : (
             <>
               <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-800 pb-2.5">
-                <div>
-                  <h3 className="text-base font-black text-white">{selected.name}</h3>
-                  <div className="text-[11px] text-slate-400">
-                    Source: {selected.source} • Edition: {selected.edition}
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {selected.category === 'monster' && (() => {
+                    const m = selected as Monster5e;
+                    const fallbackPreview = generateSvgTokenDataUrl({ name: m.name, type: m.type, cr: m.cr });
+                    return (
+                      <img
+                        src={m.tokenUrl || fallbackPreview}
+                        alt={m.name}
+                        onError={(e) => {
+                          if (e.currentTarget.src !== fallbackPreview) {
+                            e.currentTarget.src = fallbackPreview;
+                          }
+                        }}
+                        className="h-12 w-12 rounded-full object-cover border border-slate-700 bg-slate-900 shrink-0"
+                      />
+                    );
+                  })()}
+                  <div className="min-w-0">
+                    <h3 className="text-base font-black text-white truncate">{selected.name}</h3>
+                    <div className="text-[11px] text-slate-400">
+                      Source: {selected.source} • Edition: {selected.edition}
+                    </div>
                   </div>
                 </div>
 
@@ -394,14 +414,24 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
                       Roll HP
                     </label>
                     <button
-                      onClick={() => {
-                        spawnMonsterToken(selected as Monster5e, { count: spawnCount, rollHp });
-                        setStatusMsg(`เสก ${selected.name} ×${spawnCount} ลงแมพแล้ว!`);
-                        onSpawned?.();
+                      disabled={spawning}
+                      onClick={async () => {
+                        setSpawning(true);
+                        try {
+                          const res = await spawnMonsterToken(selected as Monster5e, { count: spawnCount, rollHp });
+                          if (res.ok) {
+                            setStatusMsg(`เสก ${selected.name} ×${spawnCount} ลงแมพแล้ว!`);
+                            onSpawned?.();
+                          } else {
+                            setStatusMsg(`⚠️ ${res.error || 'เสก Token ไม่สำเร็จ'}`);
+                          }
+                        } finally {
+                          setSpawning(false);
+                        }
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 font-bold text-white hover:bg-sky-500 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 font-bold text-white hover:bg-sky-500 cursor-pointer disabled:opacity-50"
                     >
-                      <Plus className="h-3.5 w-3.5" /> Spawn Token
+                      <Plus className="h-3.5 w-3.5" /> {spawning ? 'กำลังเสก...' : 'Spawn Token'}
                     </button>
                   </div>
                 )}

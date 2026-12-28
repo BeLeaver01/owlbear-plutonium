@@ -35,8 +35,20 @@ export function resolveTokenTypeKey(type: string, isPc?: boolean): string {
 }
 
 /**
- * Returns a compact static HTTPS SVG token URL suitable for OBR.scene.items `buildImage`.
- * Avoids embedding bulky base64 data URIs inside Owlbear Scene JSON.
+ * Infers a raster MIME type accepted by Owlbear Rodeo's CanvasKit/Skia renderer.
+ * Falls back to 'image/png' (never 'image/svg+xml').
+ */
+export function inferImageMime(url: string): string {
+  const clean = url.split('?')[0].split('#')[0].toLowerCase();
+  if (clean.endsWith('.webp')) return 'image/webp';
+  if (clean.endsWith('.jpg') || clean.endsWith('.jpeg')) return 'image/jpeg';
+  if (clean.endsWith('.gif')) return 'image/gif';
+  return 'image/png';
+}
+
+/**
+ * Returns a compact static HTTPS PNG token URL suitable for OBR.scene.items `buildImage`.
+ * Uses raster PNG (not SVG) so Owlbear Rodeo's CanvasKit/Skia canvas renders reliably.
  */
 export function getHostedTokenUrl(
   type: string,
@@ -54,7 +66,7 @@ export function getHostedTokenUrl(
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
       : '';
-  return `${origin}${normBase}tokens/${key}.svg`;
+  return `${origin}${normBase}tokens/${key}.png`;
 }
 
 const TYPE_STYLE: Record<string, { bg: string; ring: string; glyph: string }> = {
