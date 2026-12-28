@@ -20,11 +20,20 @@ import {
   XCircle,
   Send,
   Sparkles,
+  Megaphone,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { useInstalledBooks } from '../../data/compendiumHooks';
 import { getHealthStatusLabel } from '../../obr/metadata';
 import { openPlutoniumModal, openPlutoniumSheet } from '../../obr/windowManager';
+import {
+  canEditActor,
+  canUseGmMenu,
+  formatPromptTitleForRole,
+  getVisiblePendingPrompts,
+  getVisiblePendingReactions,
+} from '../../rules/permissions';
+import { DmRequestRollModal } from './DmRequestRollModal';
 
 export const ActionPopover: React.FC = () => {
   const perspective = useAppStore((s) => s.perspective);
@@ -38,6 +47,7 @@ export const ActionPopover: React.FC = () => {
   const pendingReactions = useAppStore((s) => s.pendingReactions);
   const resolveReactionPrompt = useAppStore((s) => s.resolveReactionPrompt);
   const liveObrMode = useAppStore((s) => s.liveObrMode);
+  const obrRole = useAppStore((s) => s.obrRole);
   const obrPlayerId = useAppStore((s) => s.obrPlayerId);
   const { books } = useInstalledBooks();
 
@@ -67,15 +77,16 @@ export const ActionPopover: React.FC = () => {
   const [diceCmd, setDiceCmd] = useState('!r 4d6kh3');
   const [editingInitTokenId, setEditingInitTokenId] = useState<string | null>(null);
   const [initDraft, setInitDraft] = useState('');
+  const [showRequestRoll, setShowRequestRoll] = useState(false);
+
   const activePlayerId = liveObrMode ? obrPlayerId : perspective;
+  const role = liveObrMode ? obrRole : perspective === 'GM' ? 'GM' : 'PLAYER';
+  const isGm = canUseGmMenu(role);
   const myTargets = combat.targetsByPlayer[activePlayerId] || [];
-  const isGm = perspective === 'GM';
-  const unresolvedReactions = pendingReactions.filter((r) => {
-    if (r.resolved) return false;
-    if (isGm) return true;
-    return actors[r.actorId]?.ownerPlayerId === activePlayerId;
-  });
-  const activePromptCount = pendingPrompts.filter((p) => !p.resolved).length + unresolvedReactions.length;
+  const unresolvedReactions = getVisiblePendingReactions(pendingReactions, actors, role, activePlayerId);
+  const visiblePrompts = getVisiblePendingPrompts(pendingPrompts, tokens, actors, role, activePlayerId);
+  const visibleLogs = logs.filter((l) => isGm || !l.isHidden);
+  const activePromptCount = visiblePrompts.length + unresolvedReactions.length;
   const brandLabel = settings.streamerMode ? 'SRD Companion' : 'Plutonium OBR';
   const missingFromInit = tokens.filter((t) => !combat.order.some((o) => o.tokenId === t.id));
 
@@ -85,7 +96,7 @@ export const ActionPopover: React.FC = () => {
   const handleDiceSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!diceCmd.trim()) return;
-    const myTok = tokens.find((t) => t.metadata.ownerPlayerId === perspective) || tokens[0];
+    const myTok = tokens.find((t) => t.metadata.ownerPlayerId === activePlayerId) || tokens[0];
     rollAvrae(diceCmd, myTok?.id);
   };
 
@@ -105,6 +116,16 @@ export const ActionPopover: React.FC = () => {
           </div>
         </div>
         <div className="flex items-center gap-1">
+          {isGm && (
+            <button
+              onClick={() => setShowRequestRoll(true)}
+              className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 border border-amber-500/50 px-2 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 cursor-pointer"
+              title="DM สั่งทอย Skill / Ability / Save แบบอิสระ"
+            >
+              <Megaphone className="h-3 w-3" />
+              สั่งทอย
+            </button>
+          )}
           {isGm && (
             <button
               onClick={togglePause}
@@ -212,7 +233,7 @@ export const ActionPopover: React.FC = () => {
             tab === 'log' ? 'border-sky-400 text-sky-300' : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
-          📜 Log ({logs.length})
+          📜 Log ({visibleLogs.length})
         </button>
         <button
           onClick={() => setTab('dice')}
@@ -256,68 +277,106 @@ export const ActionPopover: React.FC = () => {
           </div>
         ))}
 
-        {/* Pending Auto-Triggered Saves / Ability Checks ALWAYS surface prominently */}
-        {pendingPrompts.filter((p) => !p.resolved).map((prompt) => (
+        {/* Pending Auto-Triggered / DM-Requested Saves & Ability Checks (Strictly Private per Player) */}
+        {visiblePrompts.map((prompt) => (
           <div
             key={prompt.id}
-            className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-2.5 space-y-1.5"
+            className={`rounded-lg border p-2.5 space-y-1.5 ${
+              prompt.blindRoll
+                ? 'border-purple-500/60 bg-purple-500/10'
+                : 'border-amber-500/50 bg-amber-500/10'
+            }`}
           >
             <div className="flex items-start justify-between gap-1">
-              <div className="text-[11px] font-bold text-amber-200 flex items-center gap-1">
+              <div className="text-[11px] font-bold text-amber-200 flex flex-wrap items-center gap-1">
                 <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                <span>{prompt.title}</span>
+                <span>{formatPromptTitleForRole(prompt, role)}</span>
+                {prompt.blindRoll && (
+                  <span className="rounded bg-purple-500/30 border border-purple-400/40 px-1 py-0.5 text-[9px] font-black text-purple-100">
+                    🔒 Blind
+                  </span>
+                )}
+                {isGm && prompt.hideDc && !prompt.blindRoll && (
+                  <span className="rounded bg-sky-500/25 border border-sky-400/40 px-1 py-0.5 text-[9px] font-black text-sky-200">
+                    👁️‍🗨️ Hidden DC
+                  </span>
+                )}
               </div>
-              <button
-                onClick={() => dismissPrompt(prompt.id)}
-                className="text-[10px] text-slate-400 hover:text-white cursor-pointer"
-              >
-                ✕
-              </button>
+              {isGm && (
+                <button
+                  onClick={() => dismissPrompt(prompt.id)}
+                  className="text-[10px] text-slate-400 hover:text-white cursor-pointer"
+                  title="GM: ปิด Prompt นี้"
+                >
+                  ✕
+                </button>
+              )}
             </div>
             <div className="space-y-1">
-              {prompt.targets.map((t) => (
-                <div
-                  key={t.tokenId}
-                  className="flex items-center justify-between gap-1 rounded bg-slate-950/70 px-2 py-1 text-[11px]"
-                >
-                  <span className="font-medium truncate">{t.tokenName}</span>
-                  {t.rolled ? (
-                    <span className={`inline-flex items-center gap-1 font-mono font-bold ${t.passed ? 'text-emerald-300' : 'text-rose-300'}`}>
-                      {t.passed ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
-                      {t.total} {t.passed ? 'PASS' : 'FAIL'}
-                      {t.legendaryResistanceUsed && (
-                        <span className="rounded bg-purple-500/30 px-1 py-0.5 text-[9px] font-black text-purple-200">
-                          LR
+              {prompt.targets.map((t) => {
+                const targetTok = tokens.find((tk) => tk.id === t.tokenId);
+                const targetActor = targetTok ? actors[targetTok.metadata.actorId as string] : undefined;
+                const canRollTarget =
+                  isGm || (targetActor ? canEditActor(targetActor, role, activePlayerId, settings.paused) : false);
+
+                return (
+                  <div
+                    key={t.tokenId}
+                    className="flex items-center justify-between gap-1 rounded bg-slate-950/70 px-2 py-1 text-[11px]"
+                  >
+                    <span className="font-medium truncate">{t.tokenName}</span>
+                    {t.rolled ? (
+                      !isGm && prompt.blindRoll ? (
+                        <span className="inline-flex items-center gap-1 font-mono font-bold text-purple-200">
+                          🔒 ส่งผลให้ GM แล้ว
                         </span>
-                      )}
-                      {t.damageToApply ? ` (-${t.damageToApply})` : ''}
-                      {t.conditionToApply && !t.passed ? ` +${t.conditionToApply}` : ''}
-                    </span>
-                  ) : (
-                    <button
-                      onClick={() => rollPromptTarget(prompt.id, t.tokenId)}
-                      className="rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-sky-500 cursor-pointer"
-                    >
-                      ทอย {t.skill ? t.skill : t.ability.toUpperCase()}
-                    </button>
-                  )}
-                </div>
-              ))}
+                      ) : !isGm && prompt.hideDc ? (
+                        <span className="inline-flex items-center gap-1 font-mono font-bold text-sky-200">
+                          ทอยได้ {t.total}
+                        </span>
+                      ) : (
+                        <span className={`inline-flex items-center gap-1 font-mono font-bold ${t.passed ? 'text-emerald-300' : 'text-rose-300'}`}>
+                          {t.passed ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
+                          {t.total} {t.passed ? 'PASS' : 'FAIL'}
+                          {t.legendaryResistanceUsed && (
+                            <span className="rounded bg-purple-500/30 px-1 py-0.5 text-[9px] font-black text-purple-200">
+                              LR
+                            </span>
+                          )}
+                          {t.damageToApply ? ` (-${t.damageToApply})` : ''}
+                          {t.conditionToApply && !t.passed ? ` +${t.conditionToApply}` : ''}
+                        </span>
+                      )
+                    ) : canRollTarget ? (
+                      <button
+                        onClick={() => rollPromptTarget(prompt.id, t.tokenId)}
+                        className="rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-sky-500 cursor-pointer"
+                      >
+                        ทอย {t.skill ? t.skill : t.ability.toUpperCase()}
+                      </button>
+                    ) : (
+                      <span className="text-[10px] text-slate-400">รอผู้เล่น/GM ทอย...</span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
-            <div className="flex gap-1.5 pt-1">
-              <button
-                onClick={() => rollAllPromptTargets(prompt.id)}
-                className="flex-1 rounded bg-amber-500 py-1 text-[10px] font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
-              >
-                ทอยทั้งหมดอัตโนมัติ
-              </button>
-              <button
-                onClick={() => applyPromptResults(prompt.id)}
-                className="flex-1 rounded bg-emerald-600 py-1 text-[10px] font-bold text-white hover:bg-emerald-500 cursor-pointer"
-              >
-                Apply ผลทั้งหมด
-              </button>
-            </div>
+            {isGm && (
+              <div className="flex gap-1.5 pt-1">
+                <button
+                  onClick={() => rollAllPromptTargets(prompt.id)}
+                  className="flex-1 rounded bg-amber-500 py-1 text-[10px] font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
+                >
+                  ทอยทั้งหมดอัตโนมัติ
+                </button>
+                <button
+                  onClick={() => applyPromptResults(prompt.id)}
+                  className="flex-1 rounded bg-emerald-600 py-1 text-[10px] font-bold text-white hover:bg-emerald-500 cursor-pointer"
+                >
+                  Apply ผลทั้งหมด
+                </button>
+              </div>
+            )}
           </div>
         ))}
 
@@ -573,13 +632,22 @@ export const ActionPopover: React.FC = () => {
                 <Trash2 className="h-3 w-3" /> ล้าง Log
               </button>
             </div>
-            {logs.map((log) => (
+            {visibleLogs.map((log) => (
               <div
                 key={log.id}
-                className="rounded-lg border border-slate-800 bg-slate-950/75 p-2 text-xs space-y-1"
+                className={`rounded-lg border p-2 text-xs space-y-1 ${
+                  log.isHidden ? 'border-purple-500/50 bg-purple-950/25' : 'border-slate-800 bg-slate-950/75'
+                }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-slate-100 truncate">{log.title}</span>
+                  <span className="font-bold text-slate-100 truncate">
+                    {log.isHidden && (
+                      <span className="mr-1 rounded bg-purple-500/30 border border-purple-400/40 px-1 py-0.5 text-[9px] font-black text-purple-100">
+                        🔒 GM
+                      </span>
+                    )}
+                    {log.title}
+                  </span>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {log.undoSnapshot && !log.undoSnapshot.undone && (
                       <button
@@ -698,6 +766,7 @@ export const ActionPopover: React.FC = () => {
           <Send className="h-3.5 w-3.5" />
         </button>
       </form>
+      {showRequestRoll && <DmRequestRollModal onClose={() => setShowRequestRoll(false)} />}
     </div>
   );
 };

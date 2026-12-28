@@ -2035,6 +2035,228 @@ describe('v2.0.0 Complete Edition', () => {
   });
 });
 
+describe('v2.1.0 DM Request Roll, Strict Private Prompts & Live Alerts', () => {
+  it('strictly isolates pending prompts per player owner (hiding teammate rows and monsters)', async () => {
+    const { getVisiblePendingPrompts } = await import('../rules/permissions');
+    const { useAppStore } = await import('../store/useAppStore');
+
+    useAppStore.getState().switchScene('scene-dragon-lair');
+    const s = useAppStore.getState();
+    const prompt = {
+      id: 'p-priv-test',
+      title: 'Trap (DC 15 DEX Save)',
+      sourceName: 'Trap',
+      checkType: 'save' as const,
+      dc: 15,
+      ability: 'dex' as const,
+      targets: [
+        { tokenId: 'tok-aldric', tokenName: 'Aldric', ability: 'dex' as const, dc: 15 },
+        { tokenId: 'tok-lyra', tokenName: 'Lyra', ability: 'dex' as const, dc: 15 },
+        { tokenId: 'tok-dragon', tokenName: 'Red Dragon', ability: 'dex' as const, dc: 15 },
+      ],
+      createdAt: Date.now(),
+    };
+
+    const gmView = getVisiblePendingPrompts([prompt], s.tokens, s.actors, 'GM', 'GM');
+    expect(gmView).toHaveLength(1);
+    expect(gmView[0].targets).toHaveLength(3);
+
+    const aldricView = getVisiblePendingPrompts([prompt], s.tokens, s.actors, 'PLAYER', 'player-aldric');
+    expect(aldricView).toHaveLength(1);
+    expect(aldricView[0].targets.map((t) => t.tokenId)).toEqual(['tok-aldric']);
+
+    const lyraView = getVisiblePendingPrompts([prompt], s.tokens, s.actors, 'PLAYER', 'player-lyra');
+    expect(lyraView).toHaveLength(1);
+    expect(lyraView[0].targets.map((t) => t.tokenId)).toEqual(['tok-lyra']);
+
+    const bystanderView = getVisiblePendingPrompts([prompt], s.tokens, s.actors, 'PLAYER', 'player-stranger');
+    expect(bystanderView).toHaveLength(0);
+  });
+
+  it('strictly isolates pending reactions per player owner', async () => {
+    const { getVisiblePendingReactions } = await import('../rules/permissions');
+    const { useAppStore } = await import('../store/useAppStore');
+
+    useAppStore.getState().switchScene('scene-dragon-lair');
+    const s = useAppStore.getState();
+    const rxns = [
+      {
+        id: 'rxn-a',
+        kind: 'shield_spell' as const,
+        tokenId: 'tok-lyra',
+        actorId: 'actor-lyra',
+        actorName: 'Lyra',
+        title: 'Shield',
+        description: 'Block attack',
+        createdAt: Date.now(),
+      },
+      {
+        id: 'rxn-b',
+        kind: 'legendary_resistance' as const,
+        tokenId: 'tok-dragon',
+        actorId: 'actor-dragon',
+        actorName: 'Red Dragon',
+        title: 'LR',
+        description: 'Boss LR',
+        createdAt: Date.now(),
+      },
+    ];
+
+    expect(getVisiblePendingReactions(rxns, s.actors, 'GM', 'GM')).toHaveLength(2);
+    expect(getVisiblePendingReactions(rxns, s.actors, 'PLAYER', 'player-lyra').map((r) => r.id)).toEqual(['rxn-a']);
+    expect(getVisiblePendingReactions(rxns, s.actors, 'PLAYER', 'player-aldric')).toHaveLength(0);
+  });
+
+  it('masks DC in prompt titles for players when hideDc or blindRoll is true', async () => {
+    const { formatPromptTitleForRole } = await import('../rules/permissions');
+    const base = {
+      id: 'p-mask',
+      title: 'Trap (DC 17 DEX Save)',
+      sourceName: 'Poison Dart Trap',
+      checkType: 'save' as const,
+      dc: 17,
+      ability: 'dex' as const,
+      targets: [],
+      createdAt: Date.now(),
+    };
+
+    expect(formatPromptTitleForRole(base, 'PLAYER')).toBe('Trap (DC 17 DEX Save)');
+    expect(formatPromptTitleForRole({ ...base, hideDc: true }, 'GM')).toBe('Trap (DC 17 DEX Save)');
+    expect(formatPromptTitleForRole({ ...base, hideDc: true }, 'PLAYER')).toBe('Poison Dart Trap (DEX Save)');
+    expect(formatPromptTitleForRole({ ...base, blindRoll: true }, 'PLAYER')).toBe('Poison Dart Trap (DEX Save)');
+  });
+
+  it('enforces player roll permissions: blocks rolling teammates, monsters, rollAll, applyAll, and dismiss', async () => {
+    const { useAppStore } = await import('../store/useAppStore');
+    const store = useAppStore.getState();
+    store.switchScene('scene-dragon-lair');
+    store.setPerspective('GM');
+    useAppStore.setState({ pendingPrompts: [] });
+
+    store.createDmRollPrompt({
+      title: 'Permission Check',
+      checkType: 'ability_check',
+      ability: 'wis',
+      skill: 'perception',
+      dc: 14,
+      targetTokenIds: ['tok-aldric', 'tok-lyra'],
+    });
+    const promptId = useAppStore.getState().pendingPrompts[0].id;
+
+    // Switch to Aldric
+    useAppStore.getState().setPerspective('player-aldric');
+    // Cannot roll Lyra
+    useAppStore.getState().rollPromptTarget(promptId, 'tok-lyra');
+    expect(useAppStore.getState().pendingPrompts[0].targets.find((t) => t.tokenId === 'tok-lyra')?.rolled).toBeFalsy();
+    // Cannot rollAll / applyAll / dismiss
+    useAppStore.getState().rollAllPromptTargets(promptId);
+    expect(useAppStore.getState().pendingPrompts[0].targets.find((t) => t.tokenId === 'tok-lyra')?.rolled).toBeFalsy();
+    useAppStore.getState().dismissPrompt(promptId);
+    expect(useAppStore.getState().pendingPrompts[0].resolved).toBeFalsy();
+    useAppStore.getState().applyPromptResults(promptId);
+    expect(useAppStore.getState().pendingPrompts[0].resolved).toBeFalsy();
+
+    // Can roll own token
+    useAppStore.getState().rollPromptTarget(promptId, 'tok-aldric');
+    expect(useAppStore.getState().pendingPrompts[0].targets.find((t) => t.tokenId === 'tok-aldric')?.rolled).toBe(true);
+  });
+
+  it('auto-rolls NPC/monster saves when autoRollNpcSaves is enabled while PCs wait for player click', async () => {
+    const { useAppStore } = await import('../store/useAppStore');
+    const store = useAppStore.getState();
+    store.switchScene('scene-v13-arena');
+    store.setPerspective('GM');
+    store.updateSettings({ autoRollNpcSaves: true });
+    useAppStore.setState({ pendingPrompts: [], pendingReactions: [] });
+
+    store.createDmRollPrompt({
+      title: 'Fireball Hazard',
+      checkType: 'save',
+      ability: 'dex',
+      dc: 25,
+      damageDice: '2d6',
+      damageType: 'fire',
+      halfOnSuccess: true,
+      targetTokenIds: ['tok-dread-lich', 'tok-ser-aldric'],
+    });
+
+    const p = useAppStore.getState().pendingPrompts[0];
+    const lichTarget = p.targets.find((t) => t.tokenId === 'tok-dread-lich')!;
+    const aldricTarget = p.targets.find((t) => t.tokenId === 'tok-ser-aldric')!;
+    expect(lichTarget.rolled).toBe(true);
+    expect(aldricTarget.rolled).toBeFalsy();
+    // Alert banner should target PC owner, not all players
+    const banner = useAppStore.getState().alertBanner;
+    expect(banner?.targetPlayerIds).toContain('player-aldric');
+    expect(banner?.targetPlayerIds).not.toContain('player-lyra');
+  });
+
+  it('does NOT auto-roll NPC saves when autoRollNpcSaves is false', async () => {
+    const { useAppStore } = await import('../store/useAppStore');
+    const store = useAppStore.getState();
+    store.switchScene('scene-dragon-lair');
+    store.setPerspective('GM');
+    store.updateSettings({ autoRollNpcSaves: false });
+    useAppStore.setState({ pendingPrompts: [] });
+
+    store.createDmRollPrompt({
+      title: 'Manual NPC Save',
+      checkType: 'save',
+      ability: 'wis',
+      dc: 15,
+      targetTokenIds: ['tok-dragon', 'tok-aldric'],
+    });
+
+    const p = useAppStore.getState().pendingPrompts[0];
+    expect(p.targets.find((t) => t.tokenId === 'tok-dragon')?.rolled).toBeFalsy();
+    expect(p.targets.find((t) => t.tokenId === 'tok-aldric')?.rolled).toBeFalsy();
+
+    // Restore default
+    store.updateSettings({ autoRollNpcSaves: true });
+  });
+
+  it('supports DM Request Roll with hideDc, blindRoll (isHidden GM-only log), and trap hazard damage/condition', async () => {
+    const { useAppStore } = await import('../store/useAppStore');
+    const store = useAppStore.getState();
+    store.switchScene('scene-dragon-lair');
+    store.setPerspective('GM');
+    useAppStore.setState({ pendingPrompts: [], logs: [] });
+
+    // Create blind roll with trap hazard
+    store.createDmRollPrompt({
+      title: 'Secret Trap',
+      checkType: 'ability_check',
+      ability: 'dex',
+      skill: 'stealth',
+      dc: 16,
+      blindRoll: true,
+      hideDc: true,
+      damageDice: '2d6',
+      damageType: 'poison',
+      halfOnSuccess: true,
+      conditionOnFail: 'Poisoned',
+      targetTokenIds: ['tok-lyra'],
+    });
+
+    const prompt = useAppStore.getState().pendingPrompts[0];
+    expect(prompt.requestedByDm).toBe(true);
+    expect(prompt.blindRoll).toBe(true);
+    expect(prompt.hideDc).toBe(true);
+    expect(prompt.rolledDamage).toBeGreaterThanOrEqual(2);
+    expect(prompt.conditionOnFail).toBe('Poisoned');
+
+    // Player Lyra rolls it -> log MUST be marked isHidden: true
+    useAppStore.getState().setPerspective('player-lyra');
+    useAppStore.getState().rollPromptTarget(prompt.id, 'tok-lyra');
+    const blindLog = useAppStore.getState().logs.find((l) => l.title.includes('[GM Only]'));
+    expect(blindLog).toBeDefined();
+    expect(blindLog?.isHidden).toBe(true);
+
+    // Confirm alertBanner was emitted for Lyra only
+    expect(useAppStore.getState().alertBanner?.targetPlayerIds).toEqual(['player-lyra']);
+  });
+});
+
 
 
 

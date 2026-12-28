@@ -116,6 +116,33 @@ export async function updateActionBadge(text?: string, color = '#f59e0b'): Promi
   }
 }
 
+export async function notifyObrAlert(
+  message: string,
+  variant: 'DEFAULT' | 'INFO' | 'WARNING' | 'SUCCESS' | 'ERROR' = 'INFO'
+): Promise<void> {
+  if (!OBR.isAvailable) return;
+  try {
+    await OBR.notification.show(message, variant);
+  } catch {
+    // ignore outside live OBR
+  }
+}
+
+export async function syncActionBadgeFromState(
+  paused: boolean,
+  visibleAlertCount: number
+): Promise<void> {
+  if (paused) {
+    await updateActionBadge('⏸', '#f59e0b');
+    return;
+  }
+  if (visibleAlertCount > 0) {
+    await updateActionBadge(String(visibleAlertCount), '#ef4444');
+    return;
+  }
+  await updateActionBadge(undefined);
+}
+
 export async function syncPauseBannerModal(paused: boolean, role: 'GM' | 'PLAYER'): Promise<void> {
   if (!OBR.isAvailable) return;
   try {

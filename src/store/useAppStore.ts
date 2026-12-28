@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type {
+  AbilityKey,
   ActiveAoeTemplate,
   ActiveEffect,
   ActorSheet,
@@ -18,6 +19,7 @@ import type {
   RoomSettings,
   SavedEncounter,
   SceneTokenItem,
+  SkillKey,
   VirtualDiceRoll,
   CharacterVaultEntry,
   DamageType,
@@ -42,7 +44,7 @@ import {
   restoreTransformation,
   buildCharacterFromWizard,
 } from '../rules/characterBuilders';
-import { canEditActor } from '../rules/permissions';
+import { canEditActor, formatPromptTitleForRole } from '../rules/permissions';
 import {
   SRD_MONSTERS,
   SRD_SPELLS,
@@ -79,7 +81,7 @@ import { spellToActorEntry, grantSpellAsDm, getSpellSlotsForClassLevels } from '
 import { applyFeatToActor } from '../rules/featPrereqRules';
 import { applyOptionalFeatureToActor, removeOptionalFeatureFromActor } from '../rules/optionalFeatureRules';
 import { applyLevelUpToActor, type LevelUpInput } from '../rules/levelUpEngine';
-import { playTurnChime } from '../rules/turnChime';
+import { playAlertChime, playTurnChime } from '../rules/turnChime';
 import {
   DEFAULT_PX_PER_5FT,
   distanceFtBetweenTokens,
@@ -824,6 +826,94 @@ function computeStats(
   };
 }
 
+export interface DmRollPromptInput {
+  title?: string;
+  checkType: 'save' | 'ability_check';
+  ability: AbilityKey;
+  skill?: SkillKey;
+  dc: number;
+  hideDc?: boolean;
+  blindRoll?: boolean;
+  targetTokenIds: string[];
+  damageDice?: string;
+  damageType?: DamageType;
+  halfOnSuccess?: boolean;
+  conditionOnFail?: string;
+}
+
+export interface AlertBannerState {
+  id: string;
+  text: string;
+  kind: 'reaction' | 'prompt';
+  targetPlayerIds: string[]; // ownerPlayerId values who should see it (GM always sees)
+}
+
+function autoRollNpcTargetsInPrompt(
+  prompt: PendingCheckPrompt,
+  tokens: SceneTokenItem[],
+  actors: Record<string, ActorSheet>,
+  mapAuras: MapAuraOrZone[],
+  sceneGridDpi: number,
+  enabled: boolean
+): { prompt: PendingCheckPrompt; reactions: ReactionPrompt[] } {
+  if (!enabled) return { prompt, reactions: [] };
+  let curPrompt = prompt;
+  const reactions: ReactionPrompt[] = [];
+
+  for (const t of prompt.targets) {
+    if (t.rolled) continue;
+    const tok = tokens.find((tk) => tk.id === t.tokenId);
+    const actor = tok ? actors[tok.metadata.actorId as string] : undefined;
+    if (!actor || actor.kind !== 'npc') continue;
+
+    const auraBonus =
+      curPrompt.checkType === 'save'
+        ? getAuraSaveBonusForToken(t.tokenId, tokens, actors, mapAuras, sceneGridDpi)
+        : { bonus: 0, sources: [] };
+    curPrompt = rollTargetInPrompt(curPrompt, t.tokenId, actor, undefined, {
+      extraSaveBonus: auraBonus.bonus,
+      auraSources: auraBonus.sources,
+    });
+    const tRes = curPrompt.targets.find((rt) => rt.tokenId === t.tokenId);
+    const lrPool = (actor.resources || []).find(
+      (r) => r.id.toLowerCase().includes('legendary_resistance') && r.current > 0
+    );
+    if (curPrompt.checkType === 'save' && tRes && !tRes.passed && lrPool) {
+      reactions.push({
+        id: `rxn-lr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'legendary_resistance',
+        tokenId: t.tokenId,
+        actorId: actor.id,
+        actorName: actor.name,
+        title: `Legendary Resistance (${actor.name})`,
+        description: `${actor.name} ทอย ${curPrompt.sourceName} Save ไม่ผ่าน (${tRes.total} vs DC ${tRes.dc}) — ใช้ LR (${lrPool.current}/${lrPool.max}) เพื่อเปลี่ยนเป็น PASS?`,
+        resourceId: lrPool.id,
+        promptId: curPrompt.id,
+        promptTargetTokenId: t.tokenId,
+        createdAt: Date.now(),
+      });
+    }
+  }
+  return { prompt: curPrompt, reactions };
+}
+
+function getPromptOwnerIds(
+  prompts: PendingCheckPrompt[],
+  tokens: SceneTokenItem[],
+  actors: Record<string, ActorSheet>
+): string[] {
+  const ids = new Set<string>();
+  for (const p of prompts) {
+    for (const t of p.targets) {
+      if (t.rolled) continue;
+      const tok = tokens.find((tk) => tk.id === t.tokenId);
+      const actor = tok ? actors[tok.metadata.actorId as string] : undefined;
+      if (actor?.kind === 'pc' && actor.ownerPlayerId) ids.add(actor.ownerPlayerId);
+    }
+  }
+  return Array.from(ids);
+}
+
 interface AppState {
   initialized: boolean;
   liveObrMode: boolean;
@@ -834,6 +924,7 @@ interface AppState {
   pendingBindTokenId: string | null;
   pendingMapPlacement: PendingMapPlacement | null;
   savedEncounters: SavedEncounter[];
+  alertBanner: AlertBannerState | null;
   sceneReady: boolean;
   activeSceneId: SceneId;
   scenes: Record<SceneId, SceneSnapshot>;
@@ -874,6 +965,8 @@ interface AppState {
   applyLiveBroadcast: (ev: LiveBroadcastEvent) => void;
   setLiveOverlayStats: (shapeCount: number, changed: boolean) => void;
   setPendingBindTokenId: (id: string | null) => void;
+  pushAlertBanner: (text: string, kind: 'reaction' | 'prompt', targetPlayerIds: string[]) => void;
+  dismissAlertBanner: () => void;
   switchScene: (sceneId: SceneId) => void;
   bumpEntitiesVersion: () => void;
   setPerspective: (p: ActivePerspective) => void;
@@ -917,6 +1010,7 @@ interface AppState {
   startMapPlacement: (req: PendingMapPlacement) => void;
   confirmMapPlacement: (pos: { x: number; y: number }) => void;
   cancelMapPlacement: () => void;
+  createDmRollPrompt: (input: DmRollPromptInput) => PendingCheckPrompt | null;
   rollPromptTarget: (promptId: string, targetTokenId: string) => void;
   rollAllPromptTargets: (promptId: string) => void;
   applyPromptResults: (promptId: string) => void;
@@ -965,6 +1059,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   pendingBindTokenId: null,
   pendingMapPlacement: null,
   savedEncounters: [],
+  alertBanner: null,
   sceneReady: true,
   activeSceneId: 'scene-dragon-lair',
   scenes: initialScenes,
@@ -978,10 +1073,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     {
       id: 'log-welcome',
       timestamp: Date.now(),
-      actorName: 'Plutonium OBR v2.0',
+      actorName: 'Plutonium OBR v2.1',
       kind: 'system',
-      title: 'Pretend Room v2.0.0 — Complete Edition พร้อมใช้งาน!',
-      body: 'ครบชุด Live OBR Parity, Level-Up & Multiclass/Pact Magic, Custom Token Artwork, Encounter Builder, Hybrid AoE Tool, Summons, Cover +2/+5, 1-Click Undo และ Campaign Backup!',
+      title: 'Pretend Room v2.1.0 — DM Request Roll & Strict Private Prompts พร้อมใช้งาน!',
+      body: 'รองรับปุ่ม 📢 สั่งทอย (Skill/Ability/Save, Hide DC, Blind Roll), Auto-Roll NPC Saves, แยกสิทธิ์เห็น Prompt/Reaction รายบุคคล และแจ้งเตือน OBR Toast + Red Badge + เสียงเตือน!',
     },
   ],
   pendingPrompts: [],
@@ -1082,6 +1177,21 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setPendingBindTokenId: (pendingBindTokenId) => set({ pendingBindTokenId }),
+
+  pushAlertBanner: (text, kind, targetPlayerIds) => {
+    const id = `alert-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    set({ alertBanner: { id, text, kind, targetPlayerIds } });
+    if (get().settings.alertChimeEnabled !== false) {
+      playAlertChime(kind);
+    }
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        set((s) => (s.alertBanner?.id === id ? { alertBanner: null } : s));
+      }, 4500);
+    }
+  },
+
+  dismissAlertBanner: () => set({ alertBanner: null }),
 
   setLiveOverlayStats: (shapeCount, changed) => {
     set((s) => ({
@@ -1438,6 +1548,16 @@ export const useAppStore = create<AppState>((set, get) => ({
           liveBroadcastEvent({ type: 'prompt_add', prompt: { ...concentrationPrompt, targets: [{ ...concentrationPrompt.targets[0], tokenId }] } });
         }
         reactionPrompts.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
+      }
+      if (reactionPrompts.length > 0) {
+        const owners = Array.from(
+          new Set(
+            reactionPrompts
+              .map((r) => s.actors[r.actorId]?.ownerPlayerId)
+              .filter((id): id is string => Boolean(id))
+          )
+        );
+        get().pushAlertBanner(`⚡ Reaction: ${reactionPrompts[0].title}`, 'reaction', owners);
       }
       get().pushToast(tokenId, `-${calc.final} ${dmgType}${calc.reason ? ` (${calc.reason})` : ''}`, 'red');
       get().addLog({
@@ -2023,11 +2143,35 @@ export const useAppStore = create<AppState>((set, get) => ({
           };
         }
       }
+      let finalPrompt = res.pendingPrompt;
+      let autoNpcReactions: ReactionPrompt[] = [];
+      if (finalPrompt) {
+        const autoRes = autoRollNpcTargetsInPrompt(
+          finalPrompt,
+          s.tokens,
+          s.actors,
+          s.mapAuras,
+          s.sceneGridDpi,
+          s.settings.autoRollNpcSaves !== false
+        );
+        finalPrompt = autoRes.prompt;
+        autoNpcReactions = autoRes.reactions;
+      }
       set((st) => ({
         logs: [...res.logs, ...st.logs].slice(0, 80),
-        pendingPrompts: res.pendingPrompt ? [res.pendingPrompt, ...st.pendingPrompts] : st.pendingPrompts,
+        pendingPrompts: finalPrompt ? [finalPrompt, ...st.pendingPrompts] : st.pendingPrompts,
+        pendingReactions: autoNpcReactions.length ? [...autoNpcReactions, ...st.pendingReactions] : st.pendingReactions,
       }));
-      if (s.liveObrMode && res.pendingPrompt) liveBroadcastEvent({ type: 'prompt_add', prompt: res.pendingPrompt });
+      if (finalPrompt) {
+        if (s.liveObrMode) {
+          liveBroadcastEvent({ type: 'prompt_add', prompt: finalPrompt });
+          autoNpcReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
+        }
+        const owners = getPromptOwnerIds([finalPrompt], s.tokens, s.actors);
+        if (owners.length > 0 || autoNpcReactions.length > 0) {
+          get().pushAlertBanner(`🎲 คำสั่งทอย: ${formatPromptTitleForRole(finalPrompt, owners.length > 0 ? 'PLAYER' : 'GM')}`, autoNpcReactions.length > 0 ? 'reaction' : 'prompt', owners);
+        }
+      }
       return;
     }
 
@@ -2126,18 +2270,48 @@ export const useAppStore = create<AppState>((set, get) => ({
         }));
         get().pushToast(targetId, `💨 Push ${masteryEffects.pushTargetFt} ft!`, 'cyan');
       }
+      const processedPrompts: PendingCheckPrompt[] = [];
+      const autoNpcReactions: ReactionPrompt[] = [];
+      for (const ap of autoPrompts) {
+        const autoRes = autoRollNpcTargetsInPrompt(
+          ap,
+          s.tokens,
+          s.actors,
+          s.mapAuras,
+          s.sceneGridDpi,
+          s.settings.autoRollNpcSaves !== false
+        );
+        processedPrompts.push(autoRes.prompt);
+        autoNpcReactions.push(...autoRes.reactions);
+      }
+      const allNewReactions = [...autoNpcReactions, ...reactionPrompts];
       set((st) => ({
         latestRoll: log.roll || st.latestRoll,
         showDiceOverlay: Boolean(log.roll),
         logs: [log, ...st.logs].slice(0, 80),
-        pendingPrompts: autoPrompts.length ? [...autoPrompts, ...st.pendingPrompts] : st.pendingPrompts,
-        pendingReactions: reactionPrompts.length ? [...reactionPrompts, ...st.pendingReactions] : st.pendingReactions,
+        pendingPrompts: processedPrompts.length ? [...processedPrompts, ...st.pendingPrompts] : st.pendingPrompts,
+        pendingReactions: allNewReactions.length ? [...allNewReactions, ...st.pendingReactions] : st.pendingReactions,
       }));
       if (s.liveObrMode) {
         liveBroadcastEvent({ type: 'log', entry: log });
         if (log.roll) liveBroadcastEvent({ type: 'roll', roll: log.roll });
-        autoPrompts.forEach((p) => liveBroadcastEvent({ type: 'prompt_add', prompt: p }));
-        reactionPrompts.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
+        processedPrompts.forEach((p) => liveBroadcastEvent({ type: 'prompt_add', prompt: p }));
+        allNewReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
+      }
+      if (allNewReactions.length > 0) {
+        const rxnOwners = Array.from(
+          new Set(
+            allNewReactions
+              .map((r) => s.actors[r.actorId]?.ownerPlayerId)
+              .filter((id): id is string => Boolean(id))
+          )
+        );
+        get().pushAlertBanner(`⚡ Reaction: ${allNewReactions[0].title}`, 'reaction', rxnOwners);
+      } else if (processedPrompts.length > 0) {
+        const pOwners = getPromptOwnerIds(processedPrompts, s.tokens, s.actors);
+        if (pOwners.length > 0) {
+          get().pushAlertBanner(`🎲 คำสั่งทอย: ${formatPromptTitleForRole(processedPrompts[0], 'PLAYER')}`, 'prompt', pOwners);
+        }
       }
       get().pushToast(
         targetId,
@@ -2307,17 +2481,48 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
 
+    let finalPrompt = res.pendingPrompt;
+    let autoNpcReactions: ReactionPrompt[] = [];
+    if (finalPrompt) {
+      const autoRes = autoRollNpcTargetsInPrompt(
+        finalPrompt,
+        s.tokens,
+        s.actors,
+        s.mapAuras,
+        s.sceneGridDpi,
+        s.settings.autoRollNpcSaves !== false
+      );
+      finalPrompt = autoRes.prompt;
+      autoNpcReactions = autoRes.reactions;
+    }
+    const allReactions = [...autoNpcReactions, ...counterPrompts];
+
     set((st) => ({
       latestRoll: res.logs[0]?.roll || st.latestRoll,
       showDiceOverlay: Boolean(res.logs[0]?.roll),
       logs: [...res.logs, ...st.logs].slice(0, 80),
-      pendingPrompts: res.pendingPrompt ? [res.pendingPrompt, ...st.pendingPrompts] : st.pendingPrompts,
+      pendingPrompts: finalPrompt ? [finalPrompt, ...st.pendingPrompts] : st.pendingPrompts,
       pendingReactions:
-        counterPrompts.length > 0 ? [...counterPrompts, ...st.pendingReactions] : st.pendingReactions,
+        allReactions.length > 0 ? [...allReactions, ...st.pendingReactions] : st.pendingReactions,
     }));
     if (s.liveObrMode) {
-      if (res.pendingPrompt) liveBroadcastEvent({ type: 'prompt_add', prompt: res.pendingPrompt });
-      counterPrompts.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
+      if (finalPrompt) liveBroadcastEvent({ type: 'prompt_add', prompt: finalPrompt });
+      allReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
+    }
+    if (allReactions.length > 0) {
+      const rxnOwners = Array.from(
+        new Set(
+          allReactions
+            .map((r) => s.actors[r.actorId]?.ownerPlayerId)
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+      get().pushAlertBanner(`⚡ Reaction: ${allReactions[0].title}`, 'reaction', rxnOwners);
+    } else if (finalPrompt) {
+      const pOwners = getPromptOwnerIds([finalPrompt], s.tokens, s.actors);
+      if (pOwners.length > 0) {
+        get().pushAlertBanner(`🎲 คำสั่งทอย: ${formatPromptTitleForRole(finalPrompt, 'PLAYER')}`, 'prompt', pOwners);
+      }
     }
   },
 
@@ -2349,13 +2554,109 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
 
+  createDmRollPrompt: (input) => {
+    const s = get();
+    if (currentRoleAndPlayer(s).role !== 'GM') return null;
+    if (input.targetTokenIds.length === 0) return null;
+
+    const label = (input.skill || input.ability).toUpperCase();
+    const kindLabel = input.checkType === 'save' ? 'Save' : 'Check';
+    const baseName = input.title?.trim() || `DM Request: ${label} ${kindLabel}`;
+    const rolledDamage =
+      input.damageDice && input.damageDice.trim()
+        ? rollDiceExpression(input.damageDice.trim(), { label: baseName }).total
+        : undefined;
+
+    const targets = input.targetTokenIds
+      .map((tid) => {
+        const tok = s.tokens.find((tk) => tk.id === tid);
+        const actor = tok ? s.actors[tok.metadata.actorId as string] : undefined;
+        if (!tok || !actor) return null;
+        return {
+          tokenId: tok.id,
+          tokenName: actor.name,
+          ability: input.ability,
+          skill: input.checkType === 'ability_check' ? input.skill : undefined,
+          dc: input.dc,
+          damageType: input.damageType,
+          conditionToApply: input.conditionOnFail,
+        };
+      })
+      .filter(Boolean) as PendingCheckPrompt['targets'];
+
+    if (targets.length === 0) return null;
+
+    const rawPrompt: PendingCheckPrompt = {
+      id: `dm-prompt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: `${baseName} (DC ${input.dc} ${label} ${kindLabel})`,
+      sourceName: baseName,
+      checkType: input.checkType,
+      dc: input.dc,
+      ability: input.ability,
+      skill: input.checkType === 'ability_check' ? input.skill : undefined,
+      damageDice: input.damageDice?.trim() || undefined,
+      rolledDamage,
+      damageType: input.damageType,
+      halfOnSuccess: input.halfOnSuccess,
+      conditionOnFail: input.conditionOnFail,
+      hideDc: Boolean(input.hideDc),
+      blindRoll: Boolean(input.blindRoll),
+      requestedByDm: true,
+      targets,
+      createdAt: Date.now(),
+    };
+
+    const { prompt: finalPrompt, reactions: autoNpcReactions } = autoRollNpcTargetsInPrompt(
+      rawPrompt,
+      s.tokens,
+      s.actors,
+      s.mapAuras,
+      s.sceneGridDpi,
+      s.settings.autoRollNpcSaves !== false
+    );
+
+    set((st) => ({
+      pendingPrompts: [finalPrompt, ...st.pendingPrompts],
+      pendingReactions:
+        autoNpcReactions.length > 0 ? [...autoNpcReactions, ...st.pendingReactions] : st.pendingReactions,
+    }));
+
+    if (s.liveObrMode) {
+      liveBroadcastEvent({ type: 'prompt_add', prompt: finalPrompt });
+      autoNpcReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
+    }
+
+    const pOwners = getPromptOwnerIds([finalPrompt], s.tokens, s.actors);
+    get().pushAlertBanner(
+      `🎲 คำสั่งทอย: ${formatPromptTitleForRole(finalPrompt, 'PLAYER')}`,
+      'prompt',
+      pOwners
+    );
+
+    get().addLog({
+      id: `log-dmp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      timestamp: Date.now(),
+      actorName: 'GM Request',
+      kind: 'system',
+      title: `📢 ${finalPrompt.title}`,
+      body: `เป้าหมาย: ${targets.map((t) => t.tokenName).join(', ')}${finalPrompt.blindRoll ? ' • 🔒 Blind Roll' : finalPrompt.hideDc ? ' • ซ่อน DC' : ''}`,
+      isHidden: Boolean(finalPrompt.hideDc || finalPrompt.blindRoll),
+    });
+
+    return finalPrompt;
+  },
+
   rollPromptTarget: (promptId, targetTokenId) => {
-    const { pendingPrompts, tokens, actors, mapAuras, liveObrMode, sceneGridDpi } = get();
+    const s = get();
+    const { pendingPrompts, tokens, actors, mapAuras, liveObrMode, sceneGridDpi } = s;
+    const { role, playerId } = currentRoleAndPlayer(s);
     const prompt = pendingPrompts.find((p) => p.id === promptId);
     if (!prompt) return;
     const tok = tokens.find((t) => t.id === targetTokenId);
     const actor = tok ? actors[tok.metadata.actorId as string] : undefined;
     if (!actor) return;
+    if (!canEditActor(actor, role, playerId, s.settings.paused)) return;
+
     const auraBonus =
       prompt.checkType === 'save'
         ? getAuraSaveBonusForToken(targetTokenId, tokens, actors, mapAuras, sceneGridDpi)
@@ -2384,22 +2685,39 @@ export const useAppStore = create<AppState>((set, get) => ({
         createdAt: Date.now(),
       });
     }
-    set((s) => ({
-      pendingPrompts: s.pendingPrompts.map((p) => (p.id === promptId ? updated : p)),
+    set((st) => ({
+      pendingPrompts: st.pendingPrompts.map((p) => (p.id === promptId ? updated : p)),
       pendingReactions:
-        newReactions.length > 0 ? [...newReactions, ...s.pendingReactions] : s.pendingReactions,
+        newReactions.length > 0 ? [...newReactions, ...st.pendingReactions] : st.pendingReactions,
     }));
     if (liveObrMode) {
       liveBroadcastEvent({ type: 'prompt_update', prompt: updated });
       newReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
     }
     if (tRes) {
-      const auraTag = auraBonus.bonus > 0 ? ` (+${auraBonus.bonus} Aura)` : '';
-      get().pushToast(targetTokenId, `${tRes.passed ? 'PASS!' : 'FAIL!'}${auraTag}`, tRes.passed ? 'green' : 'red');
+      if (prompt.blindRoll) {
+        get().addLog({
+          id: `log-blind-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          timestamp: Date.now(),
+          actorName: actor.name,
+          actorTokenId: targetTokenId,
+          kind: prompt.checkType === 'save' ? 'save' : 'check',
+          title: `🔒 [GM Only] ${actor.name} — ${prompt.sourceName}`,
+          body: `ทอยได้ **${tRes.total}** vs DC ${tRes.dc} → ${tRes.passed ? 'PASS ✅' : 'FAIL ❌'}`,
+          isHidden: true,
+        });
+        get().pushToast(targetTokenId, '🔒 Blind Rolled', 'purple');
+      } else if (prompt.hideDc) {
+        get().pushToast(targetTokenId, `ทอยได้ ${tRes.total}`, 'cyan');
+      } else {
+        const auraTag = auraBonus.bonus > 0 ? ` (+${auraBonus.bonus} Aura)` : '';
+        get().pushToast(targetTokenId, `${tRes.passed ? 'PASS!' : 'FAIL!'}${auraTag}`, tRes.passed ? 'green' : 'red');
+      }
     }
   },
 
   rollAllPromptTargets: (promptId) => {
+    if (currentRoleAndPlayer(get()).role !== 'GM') return;
     const prompt = get().pendingPrompts.find((p) => p.id === promptId);
     if (!prompt) return;
     for (const t of prompt.targets) {
@@ -2408,6 +2726,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   applyPromptResults: (promptId) => {
+    if (currentRoleAndPlayer(get()).role !== 'GM') return;
     const prompt = get().pendingPrompts.find((p) => p.id === promptId);
     if (!prompt) return;
     for (const t of prompt.targets) {
@@ -2458,6 +2777,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   dismissPrompt: (promptId) => {
+    if (currentRoleAndPlayer(get()).role !== 'GM') return;
     set((s) => ({ pendingPrompts: s.pendingPrompts.filter((p) => p.id !== promptId) }));
     if (get().liveObrMode) liveBroadcastEvent({ type: 'prompt_dismiss', promptId });
   },
@@ -2709,10 +3029,27 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().updateActor(nextActor.id, () => resetActor);
     }
 
+    const processedTurnPrompts: PendingCheckPrompt[] = [];
+    const autoNpcReactions: ReactionPrompt[] = [];
+    for (const np of newPrompts) {
+      const autoRes = autoRollNpcTargetsInPrompt(
+        np,
+        s.tokens,
+        s.actors,
+        s.mapAuras,
+        s.sceneGridDpi,
+        s.settings.autoRollNpcSaves !== false
+      );
+      processedTurnPrompts.push(autoRes.prompt);
+      autoNpcReactions.push(...autoRes.reactions);
+    }
+
     const nextCombat = { ...s.combat, round: nextRound, turnIndex: nextIdx };
     set((st) => ({
       combat: nextCombat,
-      pendingPrompts: [...newPrompts, ...st.pendingPrompts],
+      pendingPrompts: [...processedTurnPrompts, ...st.pendingPrompts],
+      pendingReactions:
+        autoNpcReactions.length > 0 ? [...autoNpcReactions, ...st.pendingReactions] : st.pendingReactions,
       obrStats: computeStats(st.settings, nextCombat, st.tokens, st.actors, st.perspective, st.obrStats.batchWriteCount, st.settings.lockedBeforePause, true),
     }));
     if (s.settings.turnChimeEnabled) {
@@ -2720,7 +3057,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     if (s.liveObrMode) {
       livePersistSceneCombat({ combat: nextCombat, mapAuras: s.mapAuras, lockedBeforePause: s.settings.lockedBeforePause });
-      newPrompts.forEach((p) => liveBroadcastEvent({ type: 'prompt_add', prompt: p }));
+      processedTurnPrompts.forEach((p) => liveBroadcastEvent({ type: 'prompt_add', prompt: p }));
+      autoNpcReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
+    }
+    if (autoNpcReactions.length > 0) {
+      get().pushAlertBanner(`⚡ Reaction: ${autoNpcReactions[0].title}`, 'reaction', []);
+    } else if (processedTurnPrompts.length > 0) {
+      const pOwners = getPromptOwnerIds(processedTurnPrompts, s.tokens, s.actors);
+      if (pOwners.length > 0) {
+        get().pushAlertBanner(`🎲 คำสั่งทอย: ${formatPromptTitleForRole(processedTurnPrompts[0], 'PLAYER')}`, 'prompt', pOwners);
+      }
     }
     const isLair = Boolean(nextEntry?.isLairAction || nextEntry?.tokenId === 'lair-action');
     get().addLog({
@@ -2987,11 +3333,36 @@ export const useAppStore = create<AppState>((set, get) => ({
           };
         }
       }
+      let finalPrompt = res.pendingPrompt;
+      let autoNpcReactions: ReactionPrompt[] = [];
+      if (finalPrompt) {
+        const autoRes = autoRollNpcTargetsInPrompt(
+          finalPrompt,
+          s.tokens,
+          s.actors,
+          s.mapAuras,
+          s.sceneGridDpi,
+          s.settings.autoRollNpcSaves !== false
+        );
+        finalPrompt = autoRes.prompt;
+        autoNpcReactions = autoRes.reactions;
+      }
       set((st) => ({
         logs: [...res.logs, ...st.logs].slice(0, 80),
-        pendingPrompts: res.pendingPrompt ? [res.pendingPrompt, ...st.pendingPrompts] : st.pendingPrompts,
+        pendingPrompts: finalPrompt ? [finalPrompt, ...st.pendingPrompts] : st.pendingPrompts,
+        pendingReactions:
+          autoNpcReactions.length > 0 ? [...autoNpcReactions, ...st.pendingReactions] : st.pendingReactions,
       }));
-      if (s.liveObrMode && res.pendingPrompt) liveBroadcastEvent({ type: 'prompt_add', prompt: res.pendingPrompt });
+      if (finalPrompt) {
+        if (s.liveObrMode) {
+          liveBroadcastEvent({ type: 'prompt_add', prompt: finalPrompt });
+          autoNpcReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
+        }
+        const owners = getPromptOwnerIds([finalPrompt], s.tokens, s.actors);
+        if (owners.length > 0 || autoNpcReactions.length > 0) {
+          get().pushAlertBanner(`🎲 คำสั่งทอย: ${formatPromptTitleForRole(finalPrompt, owners.length > 0 ? 'PLAYER' : 'GM')}`, autoNpcReactions.length > 0 ? 'reaction' : 'prompt', owners);
+        }
+      }
       get().pushToast(tokenId, `${action.name}!`, 'amber');
       return;
     }

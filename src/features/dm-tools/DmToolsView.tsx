@@ -23,7 +23,7 @@ import {
 import { useAppStore } from '../../store/useAppStore';
 import { RichTagText } from '../../components/RichTagText';
 import { EncounterBuilderView } from './EncounterBuilderView';
-import { playTurnChime } from '../../rules/turnChime';
+import { playAlertChime, playTurnChime } from '../../rules/turnChime';
 import type { CampaignBackupFile, Table5e } from '../../types/dnd';
 
 type DmSubTab = 'encounters' | 'loot_journals' | 'backup_settings';
@@ -245,6 +245,38 @@ export const DmToolsView: React.FC = () => {
                     type="checkbox"
                     checked={Boolean(settings.turnChimeEnabled)}
                     onChange={(e) => updateSettings({ turnChimeEnabled: e.target.checked })}
+                  />
+                </div>
+              </label>
+              <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 p-3 cursor-pointer">
+                <div className="flex items-center gap-2 font-bold">
+                  <Dices className="h-4 w-4 text-amber-400" /> Auto-Roll NPC/Monster Saves
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.autoRollNpcSaves !== false}
+                  onChange={(e) => updateSettings({ autoRollNpcSaves: e.target.checked })}
+                />
+              </label>
+              <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 p-3 cursor-pointer">
+                <div className="flex items-center gap-2 font-bold">
+                  <Volume2 className="h-4 w-4 text-purple-400" /> Reaction &amp; Prompt Alert Sound
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      playAlertChime('reaction');
+                    }}
+                    className="px-2 py-0.5 rounded bg-slate-800 text-[10px] hover:bg-slate-700"
+                  >
+                    ทดสอบเสียง
+                  </button>
+                  <input
+                    type="checkbox"
+                    checked={settings.alertChimeEnabled !== false}
+                    onChange={(e) => updateSettings({ alertChimeEnabled: e.target.checked })}
                   />
                 </div>
               </label>

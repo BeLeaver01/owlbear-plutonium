@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { useAppStore, type ActivePerspective, type SceneId } from '../store/useAppStore';
 import { getHealthStatusLabel } from '../obr/metadata';
-import { canUseGmMenu } from '../rules/permissions';
+import { canUseGmMenu, getVisiblePendingPrompts, getVisiblePendingReactions } from '../rules/permissions';
 import { getAuraCenter } from '../rules/spatialEngine';
 import { ActionPopover } from '../features/combat/ActionPopover';
 import { ActorSheet } from '../features/sheet/ActorSheet';
@@ -35,6 +35,8 @@ export const PretendRoomApp: React.FC = () => {
   const sceneReady = useAppStore((s) => s.sceneReady);
   const sceneGridDpi = useAppStore((s) => s.sceneGridDpi);
   const pendingMapPlacement = useAppStore((s) => s.pendingMapPlacement);
+  const alertBanner = useAppStore((s) => s.alertBanner);
+  const dismissAlertBanner = useAppStore((s) => s.dismissAlertBanner);
   const obrStats = useAppStore((s) => s.obrStats);
   const switchScene = useAppStore((s) => s.switchScene);
   const settings = useAppStore((s) => s.settings);
@@ -94,10 +96,12 @@ export const PretendRoomApp: React.FC = () => {
   const isGm = canUseGmMenu(role);
   const myTargets = combat.targetsByPlayer[perspective] || [];
   const activeTurnTokenId = combat.order[combat.turnIndex]?.tokenId;
-  const unresolvedPrompts =
-    pendingPrompts.filter((p) => !p.resolved).length +
-    pendingReactions.filter((r) => !r.resolved).length;
+  const visiblePrompts = getVisiblePendingPrompts(pendingPrompts, tokens, actors, role, perspective);
+  const visibleReactions = getVisiblePendingReactions(pendingReactions, actors, role, perspective);
+  const unresolvedPrompts = visiblePrompts.length + visibleReactions.length;
   const actionBadgeText = settings.paused ? '⏸' : unresolvedPrompts > 0 ? String(unresolvedPrompts) : '';
+  const showAlertBanner =
+    alertBanner && (isGm || alertBanner.targetPlayerIds.includes(perspective));
 
   const handlePointerDown = (e: React.PointerEvent, tokenId: string) => {
     if (pendingMapPlacement) return;
@@ -151,7 +155,7 @@ export const PretendRoomApp: React.FC = () => {
           <div>
             <div className="font-bold leading-tight text-white">
               Owlbear Rodeo <span className="text-sky-400">Pretend Room</span>{' '}
-              <span className="rounded bg-emerald-500/20 px-1 py-0.5 font-mono text-[10px] text-emerald-300">v2.0.0</span>
+              <span className="rounded bg-emerald-500/20 px-1 py-0.5 font-mono text-[10px] text-emerald-300">v2.1.0</span>
             </div>
             <div className="text-[10px] text-slate-400">
               {settings.streamerMode ? 'SRD Companion' : 'Plutonium OBR'} • จำลอง Multi-Scene &amp; Multi-Iframe
@@ -597,6 +601,29 @@ export const PretendRoomApp: React.FC = () => {
                 ? 'คุณอยู่ในโหมด GM — ยังเคลื่อนย้าย/ทอย/แก้ Stat ได้ (ผู้เล่นถูก Freeze ชั่วคราว)'
                 : 'GM ได้หยุดเกมชั่วคราว — ล็อก Token และระงับการทอยเต๋าฝั่งผู้เล่น'}
             </div>
+          </div>
+        )}
+
+        {/* Simulated OBR Live Notification Toast (strictly filtered per perspective) */}
+        {showAlertBanner && alertBanner && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            role="status"
+            className={`fixed top-14 right-4 z-[70] flex max-w-sm items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-bold shadow-2xl backdrop-blur-md ${
+              alertBanner.kind === 'reaction'
+                ? 'border-amber-400/80 bg-gradient-to-r from-amber-950/95 to-purple-950/95 text-amber-100'
+                : 'border-sky-400/80 bg-slate-900/95 text-sky-100'
+            }`}
+          >
+            <span className="leading-snug">{alertBanner.text}</span>
+            <button
+              type="button"
+              onClick={dismissAlertBanner}
+              aria-label="ปิดการแจ้งเตือน"
+              className="ml-1 shrink-0 rounded p-0.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 

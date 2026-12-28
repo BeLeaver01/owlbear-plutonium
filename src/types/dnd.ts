@@ -880,6 +880,9 @@ export interface PendingCheckPrompt {
   targets: PendingCheckTarget[];
   createdAt: number;
   resolved?: boolean;
+  hideDc?: boolean;
+  blindRoll?: boolean;
+  requestedByDm?: boolean;
 }
 
 export interface DiceDieResult {
@@ -968,6 +971,8 @@ export interface RoomSettings {
   autoTargetOnSelect: boolean;
   autoRollMultiattack: boolean;
   turnChimeEnabled?: boolean;
+  autoRollNpcSaves?: boolean;
+  alertChimeEnabled?: boolean;
   paused: boolean;
   pausedBy?: string;
   pausedAt?: number;

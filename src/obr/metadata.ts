@@ -71,6 +71,8 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   autoTargetOnSelect: true,
   autoRollMultiattack: true,
   turnChimeEnabled: false,
+  autoRollNpcSaves: true,
+  alertChimeEnabled: true,
   paused: false,
   blocklist: EMPTY_BLOCKLIST,
 };

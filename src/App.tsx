@@ -9,12 +9,19 @@ import { PretendRoomApp } from './pretend-room/PretendRoomApp';
 import { useAppStore, type ModalTab } from './store/useAppStore';
 import { initLiveObrContextMenus, isInsideOwlbearRodeo, registerPlutoniumAoeTool } from './obr/liveAdapter';
 import {
+  notifyObrAlert,
   openDiceToastOverlay,
   startLiveObrBridge,
+  syncActionBadgeFromState,
   syncPauseBannerModal,
-  updateActionBadge,
 } from './obr/liveBridge';
 import { openPlutoniumModal, openPlutoniumSheet } from './obr/windowManager';
+import {
+  formatPromptTitleForRole,
+  getVisiblePendingPrompts,
+  getVisiblePendingReactions,
+} from './rules/permissions';
+import { playAlertChime } from './rules/turnChime';
 import type { VirtualDiceRoll } from './types/dnd';
 
 function useLiveObrBootstrap() {
@@ -22,6 +29,15 @@ function useLiveObrBootstrap() {
   const attachLiveState = useAppStore((s) => s.attachLiveState);
   const applyLiveBroadcast = useAppStore((s) => s.applyLiveBroadcast);
   const setLiveOverlayStats = useAppStore((s) => s.setLiveOverlayStats);
+
+  const liveObrMode = useAppStore((s) => s.liveObrMode);
+  const obrRole = useAppStore((s) => s.obrRole);
+  const obrPlayerId = useAppStore((s) => s.obrPlayerId);
+  const paused = useAppStore((s) => s.settings.paused);
+  const pendingPrompts = useAppStore((s) => s.pendingPrompts);
+  const pendingReactions = useAppStore((s) => s.pendingReactions);
+  const tokens = useAppStore((s) => s.tokens);
+  const actors = useAppStore((s) => s.actors);
 
   useEffect(() => {
     bootstrap();
@@ -37,19 +53,43 @@ function useLiveObrBootstrap() {
           const st = useAppStore.getState();
           attachLiveState({ settings });
           syncPauseBannerModal(settings.paused, st.obrRole);
-          updateActionBadge(settings.paused ? '⏸' : undefined, settings.paused ? '#f59e0b' : '#ef4444');
+          const visPrompts = getVisiblePendingPrompts(st.pendingPrompts, st.tokens, st.actors, st.obrRole, st.obrPlayerId);
+          const visRxns = getVisiblePendingReactions(st.pendingReactions, st.actors, st.obrRole, st.obrPlayerId);
+          syncActionBadgeFromState(settings.paused, visPrompts.length + visRxns.length);
         },
         onSceneReady: (sceneReady) => attachLiveState({ sceneReady }),
         onSceneData: (tokens, actors, combat, mapAuras) => attachLiveState({ tokens, actors, combat, mapAuras: mapAuras || [] }),
         onBroadcast: (ev) => {
           applyLiveBroadcast(ev);
-          if (ev.type === 'roll') openDiceToastOverlay(ev.roll);
+          const st = useAppStore.getState();
+          if (ev.type === 'roll') {
+            openDiceToastOverlay(ev.roll);
+          } else if (ev.type === 'reaction_add') {
+            const vis = getVisiblePendingReactions([ev.reaction], st.actors, st.obrRole, st.obrPlayerId);
+            if (vis.length > 0) {
+              notifyObrAlert(`⚡ Reaction: ${ev.reaction.title}`, 'WARNING');
+              if (st.settings.alertChimeEnabled !== false) playAlertChime('reaction');
+            }
+          } else if (ev.type === 'prompt_add') {
+            const vis = getVisiblePendingPrompts([ev.prompt], st.tokens, st.actors, st.obrRole, st.obrPlayerId);
+            if (vis.length > 0) {
+              notifyObrAlert(`🎲 คำสั่งทอย: ${formatPromptTitleForRole(vis[0], st.obrRole)}`, 'INFO');
+              if (st.settings.alertChimeEnabled !== false) playAlertChime('prompt');
+            }
+          }
         },
         onOverlayStats: (shapeCount, changed) => setLiveOverlayStats(shapeCount, changed),
       });
     });
     return () => cleanup?.();
   }, [applyLiveBroadcast, attachLiveState, bootstrap, setLiveOverlayStats]);
+
+  useEffect(() => {
+    if (!liveObrMode || !OBR.isAvailable) return;
+    const visPrompts = getVisiblePendingPrompts(pendingPrompts, tokens, actors, obrRole, obrPlayerId);
+    const visRxns = getVisiblePendingReactions(pendingReactions, actors, obrRole, obrPlayerId);
+    syncActionBadgeFromState(paused, visPrompts.length + visRxns.length);
+  }, [actors, liveObrMode, obrPlayerId, obrRole, paused, pendingPrompts, pendingReactions, tokens]);
 }
 
 function BackgroundController() {
