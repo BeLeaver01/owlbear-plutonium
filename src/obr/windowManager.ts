@@ -49,12 +49,13 @@ export async function closePlutoniumModal(
  */
 export async function openPlutoniumSheet(
   tokenId: string,
-  fallbackSet: (id: string | null) => void
+  fallbackSet: (id: string | null) => void,
+  options?: { polymorph?: boolean }
 ): Promise<void> {
   if (OBR.isAvailable) {
     await OBR.popover.open({
       id: SHEET_WINDOW_ID,
-      url: `${BASE}#/sheet?tokenId=${encodeURIComponent(tokenId)}`,
+      url: `${BASE}#/sheet?tokenId=${encodeURIComponent(tokenId)}${options?.polymorph ? '&polymorph=1' : ''}`,
       width: 540,
       height: 640,
     });

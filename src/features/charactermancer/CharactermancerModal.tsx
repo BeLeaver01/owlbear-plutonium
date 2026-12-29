@@ -31,6 +31,7 @@ import type {
   Race5e,
   Spell5e,
 } from '../../types/dnd';
+import { resolveLiveOwnerId } from '../../obr/liveSync';
 
 const STEPS = [
   '1. Class',
@@ -47,6 +48,9 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
   const saveActorToVault = useAppStore((s) => s.saveActorToVault);
   const spawnVaultCharacter = useAppStore((s) => s.spawnVaultCharacter);
   const perspective = useAppStore((s) => s.perspective);
+  const liveObrMode = useAppStore((s) => s.liveObrMode);
+  const obrRole = useAppStore((s) => s.obrRole);
+  const obrPlayerId = useAppStore((s) => s.obrPlayerId);
 
   const { items: rawClasses } = useCompendiumCategory<Class5e>('class');
   const { items: rawRaces } = useCompendiumCategory<Race5e>('race');
@@ -142,7 +146,9 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
       selectedFeatDefs: featsList.filter((f) => selectedFeatIds.includes(f.id)),
       selectedItemDefs: itemsList.filter((i) => selectedItemIds.includes(i.id)),
       startingGoldGp: bgDef.startingGoldGp + 50,
-      ownerPlayerId: perspective === 'GM' ? 'player-aldric' : perspective,
+      ownerPlayerId: liveObrMode
+        ? resolveLiveOwnerId(undefined, obrRole, obrPlayerId)
+        : perspective === 'GM' ? 'player-aldric' : perspective,
       edition: settings.ruleset === '2014' ? '2014' : '2024',
     });
     for (const opt of optsList.filter((o) => selectedOptIds.includes(o.id))) {

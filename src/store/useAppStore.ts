@@ -107,14 +107,17 @@ import {
   liveBroadcastEvent,
   liveClearAoeTemplates,
   livePersistActor,
+  livePersistActors,
   livePersistRoomSettings,
   livePersistSceneCombat,
   livePlaceAoeTemplate,
   liveSpawnTokens,
   liveUpdateTokenImage,
+  notifyObrAlert,
   updateActionBadge,
   type LiveBroadcastEvent,
 } from '../obr/liveBridge';
+import { mergeSessionSnapshot, resolveLiveOwnerId } from '../obr/liveSync';
 import { computeTokenOverlayPlan, countShapesForDescriptor } from '../obr/localOverlayRenderer';
 
 export type ActivePerspective = 'GM' | 'player-aldric' | 'player-lyra';
@@ -1049,6 +1052,27 @@ function currentRoleAndPlayer(s: AppState): { role: 'GM' | 'PLAYER'; playerId: s
   return { role: s.perspective === 'GM' ? 'GM' : 'PLAYER', playerId: s.perspective };
 }
 
+/** Sends this window's version of a prompt or log to every other window after changing it. */
+function shareLivePrompt(s: AppState, promptId: string): void {
+  const prompt = s.pendingPrompts.find((p) => p.id === promptId);
+  if (s.liveObrMode && prompt) liveBroadcastEvent({ type: 'prompt_update', prompt });
+}
+
+function persistLivePartyActors(s: AppState): void {
+  if (!s.liveObrMode) return;
+  livePersistActors(
+    s.tokens.flatMap((t) => {
+      const actor = s.actors[t.metadata.actorId as string];
+      return actor?.kind === 'pc' ? [{ itemId: t.id, actor }] : [];
+    })
+  );
+}
+
+function shareLiveLog(s: AppState, logId: string): void {
+  const entry = s.logs.find((l) => l.id === logId);
+  if (s.liveObrMode && entry) liveBroadcastEvent({ type: 'log_update', entry });
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   initialized: false,
   liveObrMode: false,
@@ -1145,6 +1169,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   applyLiveBroadcast: (ev) => {
     if (ev.type === 'log') {
       set((s) => ({ logs: [ev.entry, ...s.logs.filter((l) => l.id !== ev.entry.id)].slice(0, 80) }));
+    } else if (ev.type === 'log_update') {
+      set((s) => ({ logs: s.logs.map((l) => (l.id === ev.entry.id ? ev.entry : l)) }));
     } else if (ev.type === 'roll') {
       set({ latestRoll: ev.roll, showDiceOverlay: true });
     } else if (ev.type === 'prompt_add') {
@@ -1173,6 +1199,26 @@ export const useAppStore = create<AppState>((set, get) => ({
           targetsByPlayer: { ...s.combat.targetsByPlayer, [ev.playerId]: ev.targetIds },
         },
       }));
+    } else if (ev.type === 'placement_start') {
+      set({ pendingMapPlacement: ev.request });
+    } else if (ev.type === 'state_snapshot') {
+      set((s) => {
+        const merged = mergeSessionSnapshot(
+          {
+            prompts: s.pendingPrompts,
+            reactions: s.pendingReactions,
+            logs: s.logs,
+            targetsByPlayer: s.combat.targetsByPlayer,
+          },
+          ev.state
+        );
+        return {
+          pendingPrompts: merged.prompts,
+          pendingReactions: merged.reactions,
+          logs: merged.logs,
+          combat: { ...s.combat, targetsByPlayer: merged.targetsByPlayer },
+        };
+      });
     }
   },
 
@@ -1288,7 +1334,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (s.liveObrMode) {
       livePersistRoomSettings(res.settings);
       livePersistSceneCombat({ combat: s.combat, mapAuras: s.mapAuras, lockedBeforePause: res.settings.lockedBeforePause });
-      liveApplyPauseLocks(res.settings.paused, s.tokens, s.settings.lockedBeforePause || {});
+      liveApplyPauseLocks(res.settings.paused);
       updateActionBadge(res.settings.paused ? '⏸' : undefined, '#f59e0b');
     }
     get().addLog({
@@ -1627,6 +1673,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       obrStats: computeStats(s.settings, s.combat, s.tokens, nextActors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
     });
     if (s.liveObrMode) livePersistActor(snap.tokenId, restored);
+    shareLiveLog(get(), logId);
     get().pushToast(snap.tokenId, `↩ คืนค่า ${snap.prevHp} HP`, 'cyan');
   },
 
@@ -1763,6 +1810,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const boundSheet: ActorSheet = {
       ...entry.sheet,
       id: `${entry.sheet.id}-bound-${Date.now()}`,
+      ownerPlayerId: s.liveObrMode
+        ? resolveLiveOwnerId(entry.sheet.ownerPlayerId, s.obrRole, s.obrPlayerId)
+        : entry.sheet.ownerPlayerId,
       tokenUrl: entry.sheet.tokenUrl || (tok.imageUrl.startsWith('http') ? tok.imageUrl : undefined),
       updatedAt: Date.now(),
     };
@@ -1802,7 +1852,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!s.sceneReady && !isLive) {
       return { ok: false, error: 'กรุณาเปิดแมพ (Scene) ก่อนเสก Token' };
     }
-    const sheetCopy: ActorSheet = { ...entry.sheet, id: `${entry.sheet.id}-${Date.now()}`, updatedAt: Date.now() };
+    const sheetCopy: ActorSheet = {
+      ...entry.sheet,
+      id: `${entry.sheet.id}-${Date.now()}`,
+      ownerPlayerId: s.liveObrMode
+        ? resolveLiveOwnerId(entry.sheet.ownerPlayerId, s.obrRole, s.obrPlayerId)
+        : entry.sheet.ownerPlayerId,
+      updatedAt: Date.now(),
+    };
     const hostedUrl = getHostedTokenUrl('pc', true);
     if (isLive) {
       const res = await liveSpawnTokens([{ actor: sheetCopy, imageUrl: sheetCopy.tokenUrl || hostedUrl }]);
@@ -2339,6 +2396,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         l.id === logId && l.attackSummary ? { ...l, attackSummary: { ...l.attackSummary, applied: true } } : l
       ),
     }));
+    shareLiveLog(get(), logId);
   },
 
   castTokenSpell: (casterTokenId, spell, slotLevel, options) => {
@@ -2506,6 +2564,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         allReactions.length > 0 ? [...allReactions, ...st.pendingReactions] : st.pendingReactions,
     }));
     if (s.liveObrMode) {
+      res.logs.forEach((entry) => liveBroadcastEvent({ type: 'log', entry }));
+      if (res.logs[0]?.roll) liveBroadcastEvent({ type: 'roll', roll: res.logs[0].roll });
       if (finalPrompt) liveBroadcastEvent({ type: 'prompt_add', prompt: finalPrompt });
       allReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
     }
@@ -2527,6 +2587,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   startMapPlacement: (req) => {
+    if (get().liveObrMode) {
+      // Map clicks reach only the background window, and this window may close before the click.
+      liveBroadcastEvent({ type: 'placement_start', request: req }, 'LOCAL');
+      return;
+    }
     set({ pendingMapPlacement: req });
   },
 
@@ -2774,6 +2839,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         p.id === promptId ? { ...p, resolved: true, targets: p.targets.map((t) => ({ ...t, applied: true })) } : p
       ),
     }));
+    shareLivePrompt(get(), promptId);
   },
 
   dismissPrompt: (promptId) => {
@@ -2800,7 +2866,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       targetTokenIds: affected,
     };
     set((st) => ({ aoeTemplates: [...st.aoeTemplates.slice(-1), tpl] }));
-    if (s.liveObrMode) livePlaceAoeTemplate(tpl);
+    if (s.liveObrMode) {
+      livePlaceAoeTemplate(tpl).catch((err) =>
+        notifyObrAlert(`วาง AoE บนแมพไม่สำเร็จ: ${err instanceof Error ? err.message : 'ไม่มีสิทธิ์วาดบนแมพ'}`, 'ERROR')
+      );
+    }
     return affected;
   },
 
@@ -3088,6 +3158,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   shortRestAll: () => {
+    if (currentRoleAndPlayer(get()).role !== 'GM') return;
     set((s) => {
       const nextActors: Record<string, ActorSheet> = {};
       for (const [id, a] of Object.entries(s.actors)) {
@@ -3106,10 +3177,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       return { actors: nextActors };
     });
+    persistLivePartyActors(get());
     get().addLog({ id: `log-sr-${Date.now()}`, timestamp: Date.now(), actorName: 'Party', kind: 'heal', title: 'Short Rest เสร็จสิ้น', body: 'ฟื้นฟู HP เบื้องต้น, รีเซ็ต Resource แบบ Short Rest และ Pact Magic ของ Warlock (คง Standard Slots เดิม)' });
   },
 
   longRestAll: () => {
+    if (currentRoleAndPlayer(get()).role !== 'GM') return;
     set((s) => {
       const nextActors: Record<string, ActorSheet> = {};
       for (const [id, a] of Object.entries(s.actors)) {
@@ -3128,6 +3201,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       return { actors: nextActors };
     });
+    persistLivePartyActors(get());
     get().addLog({ id: `log-lr-${Date.now()}`, timestamp: Date.now(), actorName: 'Party', kind: 'heal', title: 'Long Rest เสร็จสิ้น', body: 'ฟื้นฟู HP เต็ม, ล้าง Temp HP, รีเซ็ต Spell Slots, Resources & Charges ทั้งหมด' });
   },
 
@@ -3531,6 +3605,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               : l
           ),
         }));
+        shareLiveLog(get(), rxn.attackLogId);
       }
       get().pushToast(rxn.tokenId, '🛡️ Shield! +5 AC (MISS)', 'cyan');
       get().addLog({
@@ -3713,6 +3788,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             };
           }),
         }));
+        shareLivePrompt(get(), rxn.promptId);
       }
       get().pushToast(rxn.tokenId, '👑 Legendary Resistance! PASS', 'purple');
       get().addLog({

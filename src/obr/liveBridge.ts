@@ -7,6 +7,7 @@ import type {
   MapAuraOrZone,
   PartyPlayerInfo,
   PendingCheckPrompt,
+  PendingMapPlacement,
   ReactionPrompt,
   RoomSettings,
   SceneTokenItem,
@@ -30,25 +31,33 @@ import {
   syncAuraOverlaysToObr,
   syncLocalOverlaysToObr,
 } from './localOverlayRenderer';
+import { findDuplicateActorIds, withActorId, type LiveSessionState } from './liveSync';
+import { AOE_TOOL_ID } from './liveAdapter';
 import { getHostedTokenUrl, inferImageMime, sizeToGridCells } from './svgTokenGenerator';
 
 const BASE = import.meta.env.BASE_URL.endsWith('/')
   ? import.meta.env.BASE_URL
   : `${import.meta.env.BASE_URL}/`;
 
+/** Holds a token's own `locked` flag while the game is paused. */
+export const PAUSE_LOCK_META_KEY = 'com.plutonium.obr/locked-before-pause';
 export const AOE_META_KEY = 'com.plutonium.obr/aoe';
 export const PAUSE_MODAL_ID = 'com.plutonium.obr/pause-banner';
 export const DICE_POPOVER_ID = 'com.plutonium.obr/dice-toast';
 
 export type LiveBroadcastEvent =
   | { type: 'log'; entry: CombatLogEntry }
+  | { type: 'log_update'; entry: CombatLogEntry }
   | { type: 'roll'; roll: VirtualDiceRoll }
   | { type: 'prompt_add'; prompt: PendingCheckPrompt }
   | { type: 'prompt_update'; prompt: PendingCheckPrompt }
   | { type: 'prompt_dismiss'; promptId: string }
   | { type: 'reaction_add'; reaction: ReactionPrompt }
   | { type: 'reaction_resolve'; promptId: string; accept: boolean }
-  | { type: 'target_sync'; playerId: string; targetIds: string[] };
+  | { type: 'target_sync'; playerId: string; targetIds: string[] }
+  | { type: 'placement_start'; request: PendingMapPlacement }
+  | { type: 'state_request'; requestId: string; requesterRole: 'GM' | 'PLAYER'; scope: 'LOCAL' | 'REMOTE' }
+  | { type: 'state_snapshot'; requestId: string; state: Partial<LiveSessionState> };
 
 export interface LiveBridgeCallbacks {
   onIdentity: (role: 'GM' | 'PLAYER', playerId: string) => void;
@@ -216,6 +225,18 @@ export async function livePersistActor(itemId: string, actor: ActorSheet): Promi
   await OBR.scene.items.updateItems([itemId], (items) => {
     for (const item of items) {
       item.metadata[ACTOR_META_KEY] = payload;
+    }
+  });
+}
+
+/** Saves several actors in one write. */
+export async function livePersistActors(entries: { itemId: string; actor: ActorSheet }[]): Promise<void> {
+  if (!OBR.isAvailable || entries.length === 0) return;
+  if (!(await OBR.scene.isReady())) return;
+  const payloads = new Map(entries.map((e) => [e.itemId, encodeActorMetadata(e.actor).payload]));
+  await OBR.scene.items.updateItems([...payloads.keys()], (items) => {
+    for (const item of items) {
+      item.metadata[ACTOR_META_KEY] = payloads.get(item.id);
     }
   });
 }
@@ -449,21 +470,39 @@ export async function liveSpawnToken(
   return res.ok ? res.ids[0] ?? null : null;
 }
 
-export async function liveApplyPauseLocks(
-  paused: boolean,
-  tokens: SceneTokenItem[],
-  lockedBeforePause: Record<string, boolean>
-): Promise<void> {
+let pauseLockQueue: Promise<void> = Promise.resolve();
+
+/**
+ * Locks player tokens while paused and gives each its own lock state back afterwards.
+ * The previous state is kept on the token itself, so any window can restore it.
+ * Safe to call repeatedly; calls run one at a time so a quick pause/resume cannot overlap.
+ */
+export function liveApplyPauseLocks(paused: boolean): Promise<void> {
+  const run = pauseLockQueue.then(() => applyPauseLocks(paused));
+  pauseLockQueue = run.catch(() => {});
+  return run;
+}
+
+async function applyPauseLocks(paused: boolean): Promise<void> {
   if (!OBR.isAvailable) return;
   if (!(await OBR.scene.isReady())) return;
-  const ids = paused
-    ? tokens.filter((t) => Boolean(t.metadata?.ownerPlayerId || t.metadata?.kind === 'pc')).map((t) => t.id)
-    : Object.keys(lockedBeforePause);
-  if (ids.length === 0) return;
+  const items = await OBR.scene.items.getItems((it) => {
+    const saved = PAUSE_LOCK_META_KEY in it.metadata;
+    if (!paused) return saved;
+    const isToken = it.layer === 'CHARACTER' || it.layer === 'MOUNT';
+    return isToken && !saved && Boolean(it.metadata.ownerPlayerId || it.metadata.kind === 'pc');
+  });
+  if (items.length === 0) return;
 
-  await OBR.scene.items.updateItems(ids, (items) => {
-    for (const item of items) {
-      item.locked = paused ? true : Boolean(lockedBeforePause[item.id]);
+  await OBR.scene.items.updateItems(items.map((it) => it.id), (drafts) => {
+    for (const item of drafts) {
+      if (paused) {
+        item.metadata[PAUSE_LOCK_META_KEY] = item.locked;
+        item.locked = true;
+      } else {
+        item.locked = Boolean(item.metadata[PAUSE_LOCK_META_KEY]);
+        delete item.metadata[PAUSE_LOCK_META_KEY];
+      }
     }
   });
 }
@@ -498,12 +537,48 @@ export async function liveClearAoeTemplates(): Promise<void> {
   if (items.length > 0) await OBR.scene.items.deleteItems(items.map((i) => i.id));
 }
 
-export async function liveBroadcastEvent(event: LiveBroadcastEvent): Promise<void> {
+export async function liveBroadcastEvent(
+  event: LiveBroadcastEvent,
+  destination: 'ALL' | 'LOCAL' | 'REMOTE' = 'ALL'
+): Promise<void> {
   if (!OBR.isAvailable) return;
-  await OBR.broadcast.sendMessage(BROADCAST_CHANNEL, event, { destination: 'ALL' });
+  await OBR.broadcast.sendMessage(BROADCAST_CHANNEL, event, { destination });
 }
 
-export async function startLiveObrBridge(cb: LiveBridgeCallbacks): Promise<() => void> {
+let toolBeforePlacement: string | undefined;
+
+/** Switches to the AoE tool so the next map click places the pending template. */
+export async function liveActivateAoeTool(): Promise<void> {
+  if (!OBR.isAvailable) return;
+  const active = await OBR.tool.getActiveTool().catch(() => undefined);
+  if (active !== AOE_TOOL_ID) toolBeforePlacement = active;
+  await OBR.tool.activateTool(AOE_TOOL_ID);
+}
+
+/** Returns to the tool that was active before the placement started. */
+export async function liveRestoreToolAfterPlacement(): Promise<void> {
+  if (!OBR.isAvailable || !toolBeforePlacement) return;
+  const previous = toolBeforePlacement;
+  toolBeforePlacement = undefined;
+  await OBR.tool.activateTool(previous);
+}
+
+/** Rewrites only the ID inside each copied token's sheet, keeping any newer changes to it. */
+async function persistNewActorIds(newActorIds: Map<string, string>): Promise<void> {
+  await OBR.scene.items.updateItems([...newActorIds.keys()], (items) => {
+    for (const item of items) {
+      const sheet = decodeActorMetadata(item.metadata[ACTOR_META_KEY]);
+      if (sheet) {
+        item.metadata[ACTOR_META_KEY] = encodeActorMetadata(withActorId(sheet, newActorIds.get(item.id))).payload;
+      }
+    }
+  });
+}
+
+export async function startLiveObrBridge(
+  cb: LiveBridgeCallbacks,
+  options: { isBackground: boolean }
+): Promise<() => void> {
   if (!OBR.isAvailable) return () => {};
 
   const unsubs: (() => void)[] = [];
@@ -590,8 +665,18 @@ export async function startLiveObrBridge(cb: LiveBridgeCallbacks): Promise<() =>
     }
     const nextActors: Record<string, ActorSheet> = {};
     const nextTokens: SceneTokenItem[] = [];
+    const sheets = new Map<string, ActorSheet>();
     for (const it of items) {
-      const decoded = decodeActorMetadata(it.metadata[ACTOR_META_KEY]);
+      const sheet = decodeActorMetadata(it.metadata[ACTOR_META_KEY]);
+      if (sheet) sheets.set(it.id, sheet);
+    }
+    const newActorIds = findDuplicateActorIds(
+      [...sheets].map(([itemId, sheet]) => ({ itemId, actorId: sheet.id })),
+      new Map(cachedTokens.map((t) => [t.id, String(t.metadata.actorId ?? '')]))
+    );
+    for (const it of items) {
+      const sheet = sheets.get(it.id);
+      const decoded = sheet && withActorId(sheet, newActorIds.get(it.id));
       const tok = obrItemToSceneToken(it);
       if (decoded) {
         nextActors[decoded.id] = decoded;
@@ -605,6 +690,11 @@ export async function startLiveObrBridge(cb: LiveBridgeCallbacks): Promise<() =>
     cachedTokens = nextTokens;
     cachedActors = nextActors;
     cb.onSceneData(nextTokens, nextActors, cachedCombat, cachedMapAuras);
+    if (newActorIds.size > 0 && options.isBackground && cachedRole === 'GM') {
+      await persistNewActorIds(newActorIds).catch((err) =>
+        console.error('[Plutonium OBR] could not separate copied tokens:', err)
+      );
+    }
     await refreshSceneOverlays(cb);
     await syncAuraOverlaysToObr(cachedMapAuras, cachedTokens, gridDpi || 150).catch(() => {});
   };

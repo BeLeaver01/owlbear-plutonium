@@ -603,22 +603,24 @@ export const ActionPopover: React.FC = () => {
             )}
 
             {/* Rest buttons */}
-            <div className="flex gap-1.5 pt-1 border-t border-slate-800">
-              <button
-                onClick={shortRestAll}
-                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-slate-800 py-1.5 text-[11px] hover:bg-slate-700 cursor-pointer"
-              >
-                <Coffee className="h-3.5 w-3.5 text-amber-300" />
-                Short Rest
-              </button>
-              <button
-                onClick={longRestAll}
-                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-slate-800 py-1.5 text-[11px] hover:bg-slate-700 cursor-pointer"
-              >
-                <Moon className="h-3.5 w-3.5 text-indigo-300" />
-                Long Rest
-              </button>
-            </div>
+            {isGm && (
+              <div className="flex gap-1.5 pt-1 border-t border-slate-800">
+                <button
+                  onClick={shortRestAll}
+                  className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-slate-800 py-1.5 text-[11px] hover:bg-slate-700 cursor-pointer"
+                >
+                  <Coffee className="h-3.5 w-3.5 text-amber-300" />
+                  Short Rest
+                </button>
+                <button
+                  onClick={longRestAll}
+                  className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-slate-800 py-1.5 text-[11px] hover:bg-slate-700 cursor-pointer"
+                >
+                  <Moon className="h-3.5 w-3.5 text-indigo-300" />
+                  Long Rest
+                </button>
+              </div>
+            )}
           </>
         )}
 
@@ -734,7 +736,7 @@ export const ActionPopover: React.FC = () => {
                   key={ex.cmd}
                   onClick={() => {
                     setDiceCmd(ex.cmd);
-                    const myTok = tokens.find((t) => t.metadata.ownerPlayerId === perspective) || tokens[0];
+                    const myTok = tokens.find((t) => t.metadata.ownerPlayerId === activePlayerId) || tokens[0];
                     rollAvrae(ex.cmd, myTok?.id);
                   }}
                   className="flex w-full items-center justify-between rounded-md border border-slate-800 bg-slate-950/70 px-2 py-1.5 text-left hover:border-sky-500/50 cursor-pointer"

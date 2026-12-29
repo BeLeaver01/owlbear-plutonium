@@ -4,17 +4,23 @@ import { Pause } from 'lucide-react';
 import { ActionPopover } from './features/combat/ActionPopover';
 import { ActorSheet } from './features/sheet/ActorSheet';
 import { MainModalShell } from './components/MainModalShell';
+import { PolymorphModal } from './features/polymorph/PolymorphModal';
 import { VirtualDiceOverlay } from './features/dice/VirtualDiceOverlay';
 import { PretendRoomApp } from './pretend-room/PretendRoomApp';
 import { useAppStore, type ModalTab } from './store/useAppStore';
 import { initLiveObrContextMenus, isInsideOwlbearRodeo, registerPlutoniumAoeTool } from './obr/liveAdapter';
 import {
+  liveActivateAoeTool,
+  liveApplyPauseLocks,
+  liveBroadcastEvent,
+  liveRestoreToolAfterPlacement,
   notifyObrAlert,
   openDiceToastOverlay,
   startLiveObrBridge,
   syncActionBadgeFromState,
   syncPauseBannerModal,
 } from './obr/liveBridge';
+import { buildSessionSnapshots } from './obr/liveSync';
 import { openPlutoniumModal, openPlutoniumSheet } from './obr/windowManager';
 import {
   formatPromptTitleForRole,
@@ -24,7 +30,13 @@ import {
 import { playAlertChime } from './rules/turnChime';
 import type { VirtualDiceRoll } from './types/dnd';
 
-function useLiveObrBootstrap() {
+const STATE_REQUEST_DELAYS_MS = [0, 800, 2500];
+
+/**
+ * Connects this window to the live room. The background window lives as long as the room does,
+ * so it alone keeps the badge, answers windows that open later and repairs shared scene state.
+ */
+function useLiveObrBootstrap(isBackground = false) {
   const bootstrap = useAppStore((s) => s.bootstrap);
   const attachLiveState = useAppStore((s) => s.attachLiveState);
   const applyLiveBroadcast = useAppStore((s) => s.applyLiveBroadcast);
@@ -43,6 +55,10 @@ function useLiveObrBootstrap() {
     bootstrap();
     if (!OBR.isAvailable) return;
     let cleanup: (() => void) | undefined;
+    let sceneWasReady = false;
+    let gotSnapshot = false;
+    const requestId = crypto.randomUUID();
+    const requestTimers: number[] = [];
     OBR.onReady(async () => {
       cleanup = await startLiveObrBridge({
         onIdentity: (role, playerId) =>
@@ -55,14 +71,56 @@ function useLiveObrBootstrap() {
           syncPauseBannerModal(settings.paused, st.obrRole);
           const visPrompts = getVisiblePendingPrompts(st.pendingPrompts, st.tokens, st.actors, st.obrRole, st.obrPlayerId);
           const visRxns = getVisiblePendingReactions(st.pendingReactions, st.actors, st.obrRole, st.obrPlayerId);
-          syncActionBadgeFromState(settings.paused, visPrompts.length + visRxns.length);
+          if (isBackground) syncActionBadgeFromState(settings.paused, visPrompts.length + visRxns.length);
         },
-        onSceneReady: (sceneReady) => attachLiveState({ sceneReady }),
-        onSceneData: (tokens, actors, combat, mapAuras) => attachLiveState({ tokens, actors, combat, mapAuras: mapAuras || [] }),
+        onSceneReady: (sceneReady) => {
+          attachLiveState({ sceneReady });
+          const st = useAppStore.getState();
+          if (isBackground && sceneReady && !sceneWasReady && st.obrRole === 'GM') {
+            // The game may have been paused or resumed while another scene was open.
+            liveApplyPauseLocks(st.settings.paused).catch(() => {});
+          }
+          sceneWasReady = sceneReady;
+        },
+        onSceneData: (tokens, actors, combat, mapAuras) => {
+          // Targets are announced by broadcast, so the copy saved with the scene may be older.
+          const tokenIds = new Set(tokens.map((t) => t.id));
+          const targetsByPlayer = Object.fromEntries(
+            Object.entries({
+              ...combat.targetsByPlayer,
+              ...useAppStore.getState().combat.targetsByPlayer,
+            }).map(([playerId, ids]) => [playerId, ids.filter((id) => tokenIds.has(id))])
+          );
+          attachLiveState({ tokens, actors, combat: { ...combat, targetsByPlayer }, mapAuras: mapAuras || [] });
+        },
         onBroadcast: (ev) => {
+          if (ev.type === 'state_request') {
+            const st = useAppStore.getState();
+            const canAnswer = ev.scope === 'LOCAL' || st.obrRole === 'GM' || ev.requesterRole === 'GM';
+            if (!isBackground || !canAnswer) return;
+            buildSessionSnapshots(
+              {
+                prompts: st.pendingPrompts,
+                reactions: st.pendingReactions,
+                logs: st.logs,
+                targetsByPlayer: st.combat.targetsByPlayer,
+              },
+              { includeHiddenLogs: ev.scope === 'LOCAL' || ev.requesterRole === 'GM' }
+            ).forEach((state) =>
+              liveBroadcastEvent({ type: 'state_snapshot', requestId: ev.requestId, state }, ev.scope)
+            );
+            return;
+          }
+          if (ev.type === 'state_snapshot') {
+            if (ev.requestId !== requestId) return;
+            gotSnapshot = true;
+          }
           applyLiveBroadcast(ev);
           const st = useAppStore.getState();
-          if (ev.type === 'roll') {
+          if (ev.type === 'placement_start' && isBackground) {
+            liveActivateAoeTool().catch(() => {});
+            notifyObrAlert(`📍 คลิกบนแมพเพื่อวาง ${ev.request.label} (${ev.request.sizeFt} ft)`, 'INFO');
+          } else if (ev.type === 'roll') {
             openDiceToastOverlay(ev.roll);
           } else if (ev.type === 'reaction_add') {
             const vis = getVisiblePendingReactions([ev.reaction], st.actors, st.obrRole, st.obrPlayerId);
@@ -79,29 +137,44 @@ function useLiveObrBootstrap() {
           }
         },
         onOverlayStats: (shapeCount, changed) => setLiveOverlayStats(shapeCount, changed),
-      });
+      }, { isBackground });
+
+      // Prompts, reactions, logs and targets are only broadcast. Ask for the ones sent before this window opened:
+      // other windows ask this user's background, and the background asks the other people in the room.
+      const scope = isBackground ? 'REMOTE' : 'LOCAL';
+      for (const delay of STATE_REQUEST_DELAYS_MS) {
+        requestTimers.push(
+          window.setTimeout(() => {
+            if (gotSnapshot) return;
+            const requesterRole = useAppStore.getState().obrRole;
+            liveBroadcastEvent({ type: 'state_request', requestId, requesterRole, scope }, scope).catch(() => {});
+          }, delay)
+        );
+      }
     });
-    return () => cleanup?.();
-  }, [applyLiveBroadcast, attachLiveState, bootstrap, setLiveOverlayStats]);
+    return () => {
+      requestTimers.forEach((id) => window.clearTimeout(id));
+      cleanup?.();
+    };
+  }, [applyLiveBroadcast, attachLiveState, bootstrap, isBackground, setLiveOverlayStats]);
 
   useEffect(() => {
-    if (!liveObrMode || !OBR.isAvailable) return;
+    if (!isBackground || !liveObrMode || !OBR.isAvailable) return;
     const visPrompts = getVisiblePendingPrompts(pendingPrompts, tokens, actors, obrRole, obrPlayerId);
     const visRxns = getVisiblePendingReactions(pendingReactions, actors, obrRole, obrPlayerId);
     syncActionBadgeFromState(paused, visPrompts.length + visRxns.length);
-  }, [actors, liveObrMode, obrPlayerId, obrRole, paused, pendingPrompts, pendingReactions, tokens]);
+  }, [actors, isBackground, liveObrMode, obrPlayerId, obrRole, paused, pendingPrompts, pendingReactions, tokens]);
 }
 
 function BackgroundController() {
   const toggleTokenTarget = useAppStore((s) => s.toggleTokenTarget);
   const setActiveSheetTokenId = useAppStore((s) => s.setActiveSheetTokenId);
   const setActiveModalTab = useAppStore((s) => s.setActiveModalTab);
-  const setPolymorphTokenId = useAppStore((s) => s.setPolymorphTokenId);
   const setPendingBindTokenId = useAppStore((s) => s.setPendingBindTokenId);
   const addTokenToInitiative = useAppStore((s) => s.addTokenToInitiative);
   const confirmMapPlacement = useAppStore((s) => s.confirmMapPlacement);
 
-  useLiveObrBootstrap();
+  useLiveObrBootstrap(true);
 
   useEffect(() => {
     if (!OBR.isAvailable) return;
@@ -121,12 +194,13 @@ function BackgroundController() {
         },
         onAddToInitiative: (id) => addTokenToInitiative(id),
         onOpenPolymorph: (id) => {
-          setPolymorphTokenId(id);
-          openPlutoniumSheet(id, setActiveSheetTokenId);
+          openPlutoniumSheet(id, setActiveSheetTokenId, { polymorph: true });
         },
       });
       registerPlutoniumAoeTool((pos) => {
+        if (!useAppStore.getState().pendingMapPlacement) return;
         confirmMapPlacement(pos);
+        liveRestoreToolAfterPlacement().catch(() => {});
       });
     });
   }, [
@@ -135,7 +209,6 @@ function BackgroundController() {
     setActiveModalTab,
     setActiveSheetTokenId,
     setPendingBindTokenId,
-    setPolymorphTokenId,
     toggleTokenTarget,
   ]);
 
@@ -203,6 +276,7 @@ export const App: React.FC = () => {
   const setActiveSheetTokenId = useAppStore((s) => s.setActiveSheetTokenId);
   const setActiveModalTab = useAppStore((s) => s.setActiveModalTab);
   const setPendingBindTokenId = useAppStore((s) => s.setPendingBindTokenId);
+  const setPolymorphTokenId = useAppStore((s) => s.setPolymorphTokenId);
   const tokens = useAppStore((s) => s.tokens);
 
   useEffect(() => {
@@ -227,6 +301,14 @@ export const App: React.FC = () => {
       setActiveModalTab(tab);
     }
   }, [bootstrap, hash, search, setActiveModalTab, setActiveSheetTokenId, setPendingBindTokenId, tokens]);
+
+  // Separate from the effect above, which re-runs on token changes and would reopen a closed window.
+  useEffect(() => {
+    const params = new URLSearchParams(search);
+    if (hash.startsWith('#/sheet') && params.get('polymorph') === '1') {
+      setPolymorphTokenId(params.get('tokenId'));
+    }
+  }, [hash, search, setPolymorphTokenId]);
 
   if (hash.startsWith('#/background')) {
     return <BackgroundController />;
@@ -290,6 +372,7 @@ function LiveSheetRoute() {
   return (
     <div className="h-screen w-screen bg-slate-950">
       <ActorSheet fullPage />
+      <PolymorphModal />
       <VirtualDiceOverlay />
     </div>
   );
