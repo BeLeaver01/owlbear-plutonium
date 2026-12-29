@@ -6,6 +6,7 @@ import {
   Swords,
   Sparkles,
   Award,
+  BookOpen,
   Backpack,
   Shield,
   Wand2,
@@ -30,6 +31,7 @@ import {
   getEffectiveAbilities,
   getSaveModifier,
   getSkillModifier,
+  getSkillTraining,
   getSpellSaveDc,
   SKILL_TO_ABILITY,
 } from '../../rules/actorMath';
@@ -57,6 +59,12 @@ import { RichTagText } from '../../components/RichTagText';
 import { canEditActor, getSheetAccessLevel } from '../../rules/permissions';
 import { closePlutoniumSheet } from '../../obr/windowManager';
 import { LevelUpModal } from './LevelUpModal';
+import { compileFeatures, featureActions, unarmedStrike } from '../../engine/compileFeatures';
+import { effectButtons } from '../../engine/spellEffects';
+import { needsSync } from '../../engine/syncFeatures';
+import { openChoices } from '../../rules/classFeatures';
+import { FeatureButton } from '../features/FeatureButton';
+import { FeaturesTab } from '../features/FeaturesTab';
 import type {
   ActorSpellEntry,
   AbilityKey,
@@ -134,7 +142,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
   const { items: compendiumItems } = useCompendiumCategory<Item5e>('item');
   const { items: compendiumConditions } = useCompendiumCategory<Condition5e>('condition');
 
-  const [tab, setTab] = useState<'main' | 'actions' | 'spells' | 'feats' | 'inventory' | 'effects'>('actions');
+  const [tab, setTab] = useState<'main' | 'actions' | 'features' | 'spells' | 'feats' | 'inventory' | 'effects'>('actions');
   const [hpInput, setHpInput] = useState('');
   const [castLevels, setCastLevels] = useState<Record<string, number>>({});
   const [showSpellBrowser, setShowSpellBrowser] = useState(false);
@@ -204,8 +212,13 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
   const isFrozenForUser = !canEditActor(actor, role, playerId, settings.paused);
   const effAbilities = getEffectiveAbilities(actor);
   const weaponActions = buildWeaponActionsFromInventory(actor);
+  const choicesLeft = openChoices(actor).length;
+  const ruleButtons = [...featureActions(actor), ...effectButtons(actor)];
+  const featurePools = new Set(compileFeatures(actor).pools.map((p) => p.it.id));
+  const training = getSkillTraining(actor);
   const allActions = [
     ...actor.actions,
+    ...(actor.classes.length > 0 && !actor.polymorph && !actor.actions.some((a) => /unarmed strike/i.test(a.name)) ? [unarmedStrike(actor, effAbilities)] : []),
     ...weaponActions.filter((wa) => !actor.actions.some((a) => a.name.toLowerCase() === wa.name.toLowerCase())),
   ];
   const spellEvalList = evaluateSpellsForActor(actor, compendiumSpells, {
@@ -593,6 +606,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
         {[
           { id: 'main', label: 'Stats & Skills', icon: Shield },
           { id: 'actions', label: 'Actions', icon: Swords },
+          ...(actor.classes.length > 0 ? [{ id: 'features', label: `Features${choicesLeft > 0 ? ` (${choicesLeft} to choose)` : ''}`, icon: BookOpen }] : []),
           { id: 'spells', label: `Spells (${actor.spells.length})`, icon: Sparkles },
           { id: 'feats', label: `Feats & Opts (${actor.feats.length + (actor.optionalFeatures?.length || 0)})`, icon: Award },
           { id: 'inventory', label: `Inventory (${actor.inventory.length})`, icon: Backpack },
@@ -626,7 +640,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                     <div className="text-[10px] font-bold text-slate-400">{ABILITY_LABELS[ab]}</div>
                     <button
                       disabled={isFrozenForUser}
-                      onClick={() => rollAvrae(`!r 1d20${formatSigned(mod)}`, tok.id)}
+                      onClick={() => rollAvrae(`!c ${ab}`, tok.id)}
                       className="block w-full rounded bg-slate-900 py-0.5 text-base font-black text-sky-300 hover:bg-slate-800 cursor-pointer"
                       title={`Roll ${ABILITY_LABELS[ab]} Check`}
                     >
@@ -635,7 +649,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                     <div className="text-[11px] font-mono text-slate-300">{score}</div>
                     <button
                       disabled={isFrozenForUser}
-                      onClick={() => rollAvrae(`!r 1d20${formatSigned(saveMod)}`, tok.id)}
+                      onClick={() => rollAvrae(`!s ${ab}`, tok.id)}
                       className="w-full rounded border border-slate-700 py-0.5 text-[10px] text-amber-300 hover:bg-slate-800 cursor-pointer"
                     >
                       Save {formatSigned(saveMod)}
@@ -650,8 +664,8 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
               <div className="grid grid-cols-2 gap-1.5">
                 {(Object.keys(SKILL_TO_ABILITY) as SkillKey[]).map((sk) => {
                   const mod = getSkillModifier(actor, sk);
-                  const isProf = actor.skillProficiencies.includes(sk);
-                  const isExp = actor.skillExpertise.includes(sk);
+                  const isProf = training.proficient.has(sk);
+                  const isExp = training.expert.has(sk);
                   return (
                     <button
                       key={sk}
@@ -825,7 +839,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                       >
                         +
                       </button>
-                      <button
+                      {!featurePools.has(res.id) && <button
                         disabled={isFrozenForUser}
                         onClick={() => removeActorResource(actor.id, res.id)}
                         className="ml-0.5 text-slate-500 hover:text-rose-400 cursor-pointer disabled:opacity-30"
@@ -833,7 +847,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         aria-label={`Remove ${res.name}`}
                       >
                         ×
-                      </button>
+                      </button>}
                     </div>
                   ))}
                 </div>
@@ -956,7 +970,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                           </span>
                         )}
                       </button>
-                      <button
+                      {tog.kind !== 'feature' && <button
                         disabled={isFrozenForUser}
                         onClick={() => removeCombatToggle(actor.id, tog.id)}
                         className="px-1 text-slate-500 hover:text-rose-400 cursor-pointer disabled:opacity-30"
@@ -964,7 +978,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         aria-label={`Remove ${tog.label}`}
                       >
                         ×
-                      </button>
+                      </button>}
                     </div>
                   ))}
                 </div>
@@ -972,6 +986,23 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                 <div className="text-[10px] text-slate-500">No Toggles yet — press + Dice Toggle to add bonus damage dice (e.g. Sneak Attack, Divine Smite)</div>
               )}
             </div>
+
+            {needsSync(actor) && (
+              <button
+                onClick={() => setTab('features')}
+                className="block w-full rounded-lg border border-sky-500/40 bg-sky-500/10 p-2 text-left text-[11px] text-sky-200 cursor-pointer"
+              >
+                This character was made with an older version. Open the Features tab and press Refresh features.
+              </button>
+            )}
+            {ruleButtons.length > 0 && (
+              <div className="rounded-xl border border-amber-500/30 bg-slate-950/75 p-3 space-y-2">
+                <div className="font-bold text-slate-200">Feature &amp; spell buttons</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {ruleButtons.map((a, i) => <FeatureButton key={`${a.id}-${i}`} tokenId={tok.id} actor={actor} action={a} disabled={isFrozenForUser} />)}
+                </div>
+              </div>
+            )}
 
             {allActions.map((act) => {
               const linkedRes = act.resourceId
@@ -1050,6 +1081,9 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
             })}
           </div>
         )}
+
+        {/* === CLASS FEATURES === */}
+        {tab === 'features' && <FeaturesTab tokenId={tok.id} actor={actor} disabled={isFrozenForUser} notify={notify} />}
 
         {/* === SPELLS (Strict Class Filter + DM Grant + Mass Prepare) === */}
         {tab === 'spells' && (
@@ -1734,7 +1768,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                     durationRounds: 600,
                     modifiers: [{ target: 'damage_bonus' as const, value: '+1d6' }],
                   },
-                ].map((preset) => (
+                ].filter((preset) => !preset.label.startsWith('Rage') || !ruleButtons.some((b) => b.id === 'f-rage')).map((preset) => (
                   <button
                     key={preset.label}
                     disabled={isFrozenForUser}

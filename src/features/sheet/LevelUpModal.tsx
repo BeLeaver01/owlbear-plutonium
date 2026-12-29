@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { X, ArrowUpCircle, Sparkles, Dices } from 'lucide-react';
-import type { AbilityKey, ActorSheet, Class5e, Feat5e } from '../../types/dnd';
+import type { ActorSheet, AbilityKey, Class5e, Feat5e, Spell5e } from '../../types/dnd';
 import { SRD_CLASSES, SRD_FEATS } from '../../data/srd';
 import { useCompendiumCategory } from '../../data/compendiumHooks';
 import { missingMulticlassRequirements } from '../../rules/multiclassRules';
@@ -9,21 +9,17 @@ import {
   applyLevelUpToActor,
   isAsiLevel,
   needsSubclassChoice,
+  type LevelUpInput,
 } from '../../rules/levelUpEngine';
 import { abilityMod } from '../../rules/actorMath';
+import { compileFeatures } from '../../engine/compileFeatures';
+import { openChoices } from '../../rules/classFeatures';
+import { FeatureChoiceList } from '../features/FeatureChoices';
 
 interface Props {
   actor: ActorSheet;
   onClose: () => void;
-  onConfirm: (input: {
-    classDef: Class5e;
-    subclassName?: string;
-    hpMode: 'average' | 'roll';
-    rolledHitDie?: number;
-    asiChoice?:
-      | { type: 'asi'; increases: Partial<Record<AbilityKey, number>> }
-      | { type: 'feat'; feat: Feat5e };
-  }) => void;
+  onConfirm: (input: LevelUpInput) => void;
 }
 
 const ABILITIES: AbilityKey[] = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
@@ -40,7 +36,10 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
   const [asiSplit, setAsiSplit] = useState<'plus2' | 'plus1x2'>('plus2');
   const [selectedFeatId, setSelectedFeatId] = useState<string>(SRD_FEATS[0]?.id || '');
 
+  const [featureChoices, setFeatureChoices] = useState<Record<string, string[]>>({});
+
   const { items: allClasses } = useCompendiumCategory<Class5e>('class');
+  const { items: spells } = useCompendiumCategory<Spell5e>('spell', { ignoreBlocklist: true });
   // One entry per class, from the character's own edition where there is one.
   const classes = useMemo(() => {
     const byName = new Map<string, Class5e>();
@@ -98,8 +97,19 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
       hpMode,
       rolledHitDie,
       asiChoice,
+      featureChoices,
+      library: { classes: allClasses, spells },
     });
-  }, [actor, classDef, showSubclass, effectiveSubclass, existingClassEntry?.subclass, hpMode, rolledHitDie, showAsi, asiMode, asiSplit, asiA, asiB, eligibleFeats, selectedFeatId]);
+  }, [featureChoices, allClasses, spells, actor, classDef, showSubclass, effectiveSubclass, existingClassEntry?.subclass, hpMode, rolledHitDie, showAsi, asiMode, asiSplit, asiA, asiB, eligibleFeats, selectedFeatId]);
+
+  const before = new Set(compileFeatures(actor).features.map((f) => `${f.className}|${f.rule.id}`));
+  const gained = compileFeatures(preview.actor).features.filter((f) => !before.has(`${f.className}|${f.rule.id}`));
+  // What this level asks for: a feature with more choices than are made, or one chosen here just now.
+  const open = openChoices(preview.actor);
+  const toChoose = compileFeatures(preview.actor).features.filter(
+    (f) => !f.rule.choiceOf && f.toPick > 0 && (open.includes(f) || featureChoices[f.rule.id] !== undefined)
+  );
+  const choicesLeft = open.length;
 
   const handleRollHp = () => {
     const r = Math.floor(Math.random() * classDef.hitDie) + 1;
@@ -131,6 +141,8 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
       hpMode,
       rolledHitDie,
       asiChoice,
+      featureChoices,
+      library: { classes: allClasses, spells },
     });
     onClose();
   };
@@ -167,6 +179,7 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
               onChange={(e) => {
                 setSelectedClassName(e.target.value);
                 setSubclassName('');
+                setFeatureChoices({});
               }}
               className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-100"
             >
@@ -201,7 +214,10 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
               </label>
               <select
                 value={effectiveSubclass || ''}
-                onChange={(e) => setSubclassName(e.target.value)}
+                onChange={(e) => {
+                  setSubclassName(e.target.value);
+                  setFeatureChoices({});
+                }}
                 className="w-full rounded-lg bg-slate-950 border border-cyan-600/50 px-3 py-2 text-xs text-slate-100"
               >
                 {classDef.subclasses.map((sc) => (
@@ -333,10 +349,20 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
             </div>
           )}
 
+          <FeatureChoiceList
+            actor={preview.actor}
+            features={toChoose}
+            onPick={(id, picks) => setFeatureChoices((c) => ({ ...c, [id]: picks }))}
+          />
+
           {/* Live Preview */}
           <div className="rounded-xl border border-slate-700 bg-slate-950/80 p-3 space-y-1.5 text-[11px]">
             <div className="font-semibold text-cyan-300">After Level Up:</div>
             <div className="text-slate-200">{preview.summary}</div>
+            {gained.length > 0 && <div className="text-emerald-200">New features: {gained.map((f) => f.rule.name).join(', ')}</div>}
+            {choicesLeft > 0 && (
+              <div className="text-amber-300">⚠️ {choicesLeft} feature {choicesLeft === 1 ? 'choice' : 'choices'} left. You can also choose later on the Features tab.</div>
+            )}
             <div className="flex flex-wrap gap-1.5 pt-1">
               {preview.actor.spellSlots.map((p) => (
                 <span

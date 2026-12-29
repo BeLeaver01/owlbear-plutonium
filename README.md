@@ -32,3 +32,7 @@ npm run build      # Build for real use in Owlbear Rodeo (dist/manifest.json)
 2. Add the URL `https://<username>.github.io/<repo>/manifest.json` in Owlbear Rodeo → **Extensions → Add Extension**
 
 > Note: This extension is 100% frontend only — it keeps the database cache and Character Vault in `IndexedDB`, and compresses each Actor Snapshot with LZ-String to stay safely under Owlbear Rodeo's 16KB limit per item
+
+## Rules content credit
+
+Class and subclass features include material from the System Reference Document 5.1 ("SRD 5.1") and the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. Both are licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode. The features were rewritten as short descriptions and as data for the feature engine.

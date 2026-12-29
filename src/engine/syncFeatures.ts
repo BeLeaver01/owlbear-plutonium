@@ -99,6 +99,19 @@ export const missingPreparedSpells = (actor: ActorSheet): string[] => {
   return [...new Set(compileFeatures(actor).prepared.map((p) => p.spell))].filter((n) => !known.has(n.toLowerCase()));
 };
 
+/** Whether the stored parts of class features do not match the class levels, as on a character from an older version. */
+export function needsSync(actor: ActorSheet): boolean {
+  const compiled = compileFeatures(actor);
+  if (compiled.features.length === 0) return false;
+  const pools = new Set((actor.resources || []).map((r) => r.id));
+  const switches = new Set((actor.combatToggles || []).map((t) => t.id));
+  return (
+    compiled.pools.some((p) => !pools.has(p.it.id)) ||
+    armedRules(actor).some((t) => !switches.has(t.id)) ||
+    [...switches].some((id) => isReplacedToggle(actor, id))
+  );
+}
+
 /**
  * Brings the stored parts of class features (uses, switches, always-prepared spells, extra HP, AC) in line with the
  * character's class levels. Replaces only what the extension made itself; spent uses stay spent.

@@ -92,6 +92,17 @@ export interface CompressedMetaPayload {
   lz: string;
 }
 
+/** Shortens only the texts of imported features. Their rules stay whole. */
+const withFeatureText = (rules: ActorSheet['importedRules'], length: number): ActorSheet['importedRules'] =>
+  rules?.map((r) => ({
+    ...r,
+    features: r.features.map((f) => ({
+      ...f,
+      text: f.text.slice(0, length),
+      ...(f.choice?.options ? { choice: { ...f.choice, options: f.choice.options.map((o) => ({ ...o, text: o.text.slice(0, length) })) } } : {}),
+    })),
+  }));
+
 /**
  * Compresses an ActorSheet using LZ-String Base64 and strips bulky narrative descriptions
  * when payload exceeds 10KB, while preserving 100% of mechanical automation fields
@@ -117,6 +128,7 @@ export function encodeActorMetadata(actor: ActorSheet): {
       feats: actor.feats.map((f) => ({ ...f, description: f.description.slice(0, 60) })),
       optionalFeatures: actor.optionalFeatures?.map((o) => ({ ...o, description: o.description.slice(0, 60) })),
       inventory: actor.inventory.map((i) => ({ ...i, description: i.description?.slice(0, 60) })),
+      importedRules: withFeatureText(actor.importedRules, 60),
     };
     compressed = LZString.compressToBase64(JSON.stringify(candidate));
     byteSize = compressed.length;
@@ -132,6 +144,7 @@ export function encodeActorMetadata(actor: ActorSheet): {
       feats: candidate.feats.map((f) => ({ ...f, description: '' })),
       optionalFeatures: candidate.optionalFeatures?.map((o) => ({ ...o, description: '' })),
       inventory: candidate.inventory.map((i) => ({ ...i, description: undefined })),
+      importedRules: withFeatureText(candidate.importedRules, 0),
     };
     compressed = LZString.compressToBase64(JSON.stringify(candidate));
     byteSize = compressed.length;

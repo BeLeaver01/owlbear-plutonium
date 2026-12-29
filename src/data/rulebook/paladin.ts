@@ -161,6 +161,7 @@ export const paladin2014: ClassRules = {
   subclasses: [{
     names: ['Oath of Devotion', 'Devotion'],
     features: [
+      manual('tenets-of-devotion', 'Tenets of Devotion', 3, 'Honesty, courage, compassion, honor and duty guide your oath.', 'The oath guides how you play. It has no game rules.'),
       ask('channel-divinity', 'Channel Divinity', 3, 'One use each short or long rest. Sacred Weapon: CHA modifier (at least +1) to attacks with your weapon for 1 minute. Turn the Unholy: fiends and undead within 30 ft save or are turned.', {
         pools: [{ id: CHANNEL, name: CHANNEL_NAME, max: 1, reset: 'short_rest' }],
         buttons: [

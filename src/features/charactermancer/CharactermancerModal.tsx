@@ -19,6 +19,10 @@ import { abilityMod, formatSigned, ABILITY_LABELS } from '../../rules/actorMath'
 import { evaluateSpellsForActor } from '../../rules/spellClassRules';
 import { evaluateFeatPrerequisites } from '../../rules/featPrereqRules';
 import { applyOptionalFeatureToActor } from '../../rules/optionalFeatureRules';
+import { compileFeatures } from '../../engine/compileFeatures';
+import { openChoices } from '../../rules/classFeatures';
+import { needsSubclassChoice } from '../../rules/levelUpEngine';
+import { FeatureChoiceList } from '../features/FeatureChoices';
 import { useAppStore } from '../../store/useAppStore';
 import type {
   AbilityKey,
@@ -126,6 +130,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
   const [level, setLevel] = useState(3);
   const [classId, setClassId] = useState(SRD_CLASSES[11].id); // Wizard default
   const [subclassName, setSubclassName] = useState(SRD_CLASSES[11].subclasses[0].name);
+  const [featureChoices, setFeatureChoices] = useState<Record<string, string[]>>({});
   const [raceId, setRaceId] = useState(SRD_RACES[1].id); // Elf
   const [speciesAncestry, setSpeciesAncestry] = useState<string | undefined>(
     SRD_RACES[1].ancestryChoices?.[0]?.id
@@ -147,6 +152,9 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
   const classDef = classesList.find((c) => c.id === classId) || classesList[0];
   const raceDef = racesList.find((r) => r.id === raceId) || racesList[0];
   const bgDef = bgsList.find((b) => b.id === bgId) || bgsList[0];
+  const edition = settings.ruleset === '2014' ? '2014' : '2024';
+  const hasSubclass = needsSubclassChoice(classDef.className, level, undefined, edition);
+  const library = { classes: rawClasses, spells: rawSpells };
   const givenSkills = [...bgDef.skills, ...(raceDef.skills || [])];
   const classSkills = validPicks(pickedClassSkills, classDef.skillChoices, givenSkills);
   const bgSkills = validPicks(pickedBgSkills, bgDef.skillChoices, [...givenSkills, ...classSkills]);
@@ -162,19 +170,24 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
         name,
         level,
         classDef,
-        subclassName,
+        subclassName: hasSubclass ? subclassName : undefined,
         raceDef,
         speciesAncestry,
         bgDef,
         abilities,
-        selectedSpellDefs: [],
+        selectedSpellDefs: spellsList.filter((s) => selectedSpellIds.includes(s.id)),
         selectedFeatDefs: [],
         selectedItemDefs: itemsList.filter((i) => selectedItemIds.includes(i.id)),
         startingGoldGp: bgDef.startingGoldGp,
-        edition: settings.ruleset === '2014' ? '2014' : '2024',
+        chosenSkills: [...pickedClassSkills, ...pickedBgSkills],
+        edition,
+        featureChoices,
+        library: { classes: rawClasses, spells: rawSpells },
       }),
-    [name, level, classDef, subclassName, raceDef, speciesAncestry, bgDef, abilities, itemsList, selectedItemIds, settings.ruleset]
+    [hasSubclass, edition, featureChoices, rawClasses, rawSpells, pickedClassSkills, pickedBgSkills, spellsList, selectedSpellIds, name, level, classDef, subclassName, raceDef, speciesAncestry, bgDef, abilities, itemsList, selectedItemIds]
   );
+  const choosable = compileFeatures(previewActor).features.filter((f) => !f.rule.choiceOf && f.toPick > 0);
+  const choicesLeft = openChoices(previewActor).length;
 
   const spellResults = useMemo(
     () =>
@@ -199,7 +212,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
       name,
       level,
       classDef,
-      subclassName,
+      subclassName: hasSubclass ? subclassName : undefined,
       raceDef,
       speciesAncestry,
       bgDef,
@@ -212,7 +225,9 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
       ownerPlayerId: liveObrMode
         ? resolveLiveOwnerId(undefined, obrRole, obrPlayerId)
         : perspective === 'GM' ? 'player-aldric' : perspective,
-      edition: settings.ruleset === '2014' ? '2014' : '2024',
+      edition,
+      featureChoices,
+      library,
     });
     for (const opt of optsList.filter((o) => selectedOptIds.includes(o.id))) {
       finalActor = applyOptionalFeatureToActor(finalActor, opt);
@@ -284,6 +299,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
                   onClick={() => {
                     setClassId(c.id);
                     setSubclassName(c.subclasses[0]?.name || '');
+                    setFeatureChoices({});
                   }}
                   className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
                     classId === c.id ? 'border-sky-400 bg-sky-500/15' : 'border-slate-800 bg-slate-950 hover:border-slate-700'
@@ -295,10 +311,14 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
               ))}
             </div>
             <label className="block space-y-1">
-              <span className="text-slate-400 font-semibold">Subclass</span>
+              <span className="text-slate-400 font-semibold">Subclass{!hasSubclass && ' (chosen at a later level)'}</span>
               <select
                 value={subclassName}
-                onChange={(e) => setSubclassName(e.target.value)}
+                disabled={!hasSubclass}
+                onChange={(e) => {
+                  setSubclassName(e.target.value);
+                  setFeatureChoices({});
+                }}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2"
               >
                 {classDef.subclasses.map((sc) => (
@@ -312,6 +332,11 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
               picked={classSkills}
               taken={[...givenSkills, ...bgSkills]}
               onChange={setPickedClassSkills}
+            />
+            <FeatureChoiceList
+              actor={previewActor}
+              features={choosable}
+              onPick={(id, picks) => setFeatureChoices((c) => ({ ...c, [id]: picks }))}
             />
           </div>
         )}
@@ -624,6 +649,11 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
               {skillsLeft > 0 && (
                 <span className="text-[11px] font-bold text-amber-300">
                   ⚠️ {skillsLeft} skill {skillsLeft === 1 ? 'choice' : 'choices'} left (steps 1 and 4)
+                </span>
+              )}
+              {choicesLeft > 0 && (
+                <span className="text-[11px] font-bold text-amber-300">
+                  ⚠️ {choicesLeft} feature {choicesLeft === 1 ? 'choice' : 'choices'} left (step 1)
                 </span>
               )}
               <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
