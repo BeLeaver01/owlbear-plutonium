@@ -1223,7 +1223,9 @@ describe('v1.4.0 Official 5e.tools Source Registry & Master Automation Engine', 
   it('auto-parses 5e.tools class/subclass features, Flame Tongue, Arcane Grimoire, Harengon, and reparses DB', async () => {
     const { parseFull5eToolsDataset } = await import('../data/deepParser5e');
     const { getSpellSaveDc, getInitiativeModifier } = await import('../rules/actorMath');
-    const { applyClassAndSubclassToActor } = await import('../rules/characterBuilders');
+    const { applyClassFeatures } = await import('../rules/classFeatures');
+    const { compileFeatures } = await import('../engine/compileFeatures');
+    const { getCritThreshold } = await import('../rules/actorMath');
     const { db, reparseInstalledBooks } = await import('../data/db');
 
     const bundle = {
@@ -1286,11 +1288,20 @@ describe('v1.4.0 Official 5e.tools Source Registry & Master Automation Engine', 
 
     if (cls.category === 'class') {
       expect(cls.edition).toBe('2024');
-      expect(cls.resources?.some((r) => r.name === 'Second Wind')).toBe(true);
-      expect(cls.resources?.some((r) => r.name === 'Tactical Mind' && r.scaleWithPb)).toBe(true);
-      expect(cls.subclasses[0].modifiers?.some((m) => m.target === 'crit_threshold' && m.value === 19)).toBe(true);
-      const built = applyClassAndSubclassToActor(makeFighterLv1(), cls, 'Champion');
-      expect(built.activeEffects.some((e) => e.modifiers.some((m) => m.target === 'crit_threshold'))).toBe(true);
+      const at = (level: number, className = 'Fighter', subclass = 'Champion') =>
+        applyClassFeatures(
+          { ...makeFighterLv1(), level, classes: [{ className: className as 'Fighter', level, hitDie: 10, subclass }] },
+          { classes: [{ ...cls, className: className as 'Fighter', subclasses: [{ ...cls.subclasses[0], name: subclass }] }], spells: [] }
+        );
+      expect(at(1).resources?.some((r) => r.name === 'Second Wind')).toBe(true);
+      expect(getCritThreshold(at(3), new Set(['weapon-or-unarmed']))).toBe(19);
+      expect(getCritThreshold(at(2), new Set(['weapon-or-unarmed'])), 'nothing arrives early').toBe(20);
+      // The same text for a class and a subclass the rulebook does not have is read from the book.
+      const imported = at(5, 'Warden', 'Crow');
+      expect(getCritThreshold(imported)).toBe(19);
+      expect(getCritThreshold(at(2, 'Warden', 'Crow'))).toBe(20);
+      expect(imported.resources?.find((r) => r.name === 'Tactical Mind')).toMatchObject({ max: imported.proficiencyBonus, reset: 'long_rest' });
+      expect(compileFeatures(at(1, 'Warden', 'Crow')).pools).toHaveLength(0);
     }
     if (flame.category === 'item') {
       expect(flame.weapon?.extraDamageDice).toBe('2d6');

@@ -22,7 +22,6 @@ export interface MirrorMeta {
 }
 
 import {
-  enrichClassAutomation,
   enrichFeatAutomation,
   enrichMagicItemAutomation,
   enrichOptionalFeatureAutomation,
@@ -180,7 +179,6 @@ export async function reparseInstalledBooks(): Promise<{ scanned: number; upgrad
         e.category === 'feat' ||
         e.category === 'item' ||
         e.category === 'spell' ||
-        e.category === 'class' ||
         e.category === 'optionalfeature'
     )
     .toArray();
@@ -197,8 +195,6 @@ export async function reparseInstalledBooks(): Promise<{ scanned: number; upgrad
       next = enrichMagicItemAutomation(row);
     } else if (row.category === 'spell') {
       next = enrichSpellAutomation(row);
-    } else if (row.category === 'class') {
-      next = enrichClassAutomation(row);
     } else if (row.category === 'optionalfeature') {
       next = enrichOptionalFeatureAutomation(row);
     }

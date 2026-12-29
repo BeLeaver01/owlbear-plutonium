@@ -1,5 +1,4 @@
 import {
-  enrichClassAutomation,
   enrichFeatAutomation,
   enrichMagicItemAutomation,
   enrichOptionalFeatureAutomation,
@@ -1078,11 +1077,14 @@ function parseSubclass(
     .sort((a, b) => a.level - b.level);
   const expandedSpells: Record<number, string[]> = {};
   const extra = asRecord(asList(sc.additionalSpells)[0]);
+  const preparedSpells: Record<number, string[]> = {};
   for (const group of ['prepared', 'expanded', 'known']) {
     for (const [k, list] of Object.entries(asRecord(extra[group]))) {
       const lv = parseInt(k.replace(/^s/, ''), 10);
       const names = asList(list).filter((s): s is string => typeof s === 'string').map((s) => titleCase(codeOf(s).replace(/#.*$/, '')));
       if (lv && names.length > 0) expandedSpells[lv] = [...(expandedSpells[lv] || []), ...names];
+      // "s1" is a spell level; only class levels say when a spell is prepared.
+      if (group === 'prepared' && names.length > 0 && /^\d+$/.test(k)) preparedSpells[lv] = [...(preparedSpells[lv] || []), ...names];
     }
   }
   return {
@@ -1093,6 +1095,7 @@ function parseSubclass(
     description: flatten5eEntries(sc.entries) || own[0]?.description.split('\n')[0] || '',
     features: own,
     expandedSpells: Object.keys(expandedSpells).length > 0 ? expandedSpells : undefined,
+    preparedSpells: Object.keys(preparedSpells).length > 0 ? preparedSpells : undefined,
   };
 }
 
@@ -1149,7 +1152,7 @@ function parseClass(
     .map((e) => plain5eText(flatten5eEntries(e)))
     .filter(Boolean);
 
-  return enrichClassAutomation({
+  return {
     id: slugifyId('cls', source, name),
     name,
     className: name as ClassName,
@@ -1170,7 +1173,7 @@ function parseClass(
     features,
     subclasses,
     startingEquipment: equipmentLines.length > 0 ? [{ label: 'Starting equipment', items: equipmentLines }] : [],
-  });
+  };
 }
 
 /** Reads "01–50", "7", "00" or a { roll } cell as a die range. */

@@ -639,14 +639,6 @@ export interface Item5e extends BaseEntity5e {
   modifiers?: ActiveEffectModifier[];
 }
 
-export interface BuffPreset {
-  id: string;
-  name: string;
-  durationRounds?: number;
-  resourceId?: string;
-  modifiers: ActiveEffectModifier[];
-}
-
 export interface Subclass5e {
   name: string;
   source: string;
@@ -654,12 +646,9 @@ export interface Subclass5e {
   level: number;
   description: string;
   expandedSpells?: Record<number, string[]>;
+  /** Spells that are always prepared, by class level. */
+  preparedSpells?: Record<number, string[]>;
   features: { level: number; name: string; description: string }[];
-  modifiers?: ActiveEffectModifier[];
-  resources?: Omit<ResourcePool, 'current'>[];
-  toggles?: Omit<CombatToggleOption, 'enabled'>[];
-  grantsActions?: MonsterAction[];
-  buffPresets?: BuffPreset[];
 }
 
 export interface Class5e extends BaseEntity5e {
@@ -679,11 +668,6 @@ export interface Class5e extends BaseEntity5e {
   features: { level: number; name: string; description: string }[];
   subclasses: Subclass5e[];
   startingEquipment: { label: string; items: string[]; goldGp?: number }[];
-  modifiers?: ActiveEffectModifier[];
-  resources?: Omit<ResourcePool, 'current'>[];
-  toggles?: Omit<CombatToggleOption, 'enabled'>[];
-  grantsActions?: MonsterAction[];
-  buffPresets?: BuffPreset[];
 }
 
 export interface SpeciesSpellGrant {

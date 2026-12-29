@@ -260,6 +260,7 @@ export const SRD_CLASSES: Class5e[] = [
       { level: 5, name: 'Uncanny Dodge', description: 'Use your Reaction to halve an attack\'s damage' },
     ],
     subclasses: [
+      { name: 'Thief', source: 'XPHB', edition: '2024', level: 3, description: 'Fast hands, easy climbing and a knack for magic items', features: [{ level: 3, name: 'Fast Hands', description: 'Sleight of Hand or using an object as a Bonus Action' }] },
       { name: 'Assassin', source: 'XPHB', edition: '2024', level: 3, description: 'Gain Advantage in the first round against targets that have not taken a turn', features: [{ level: 3, name: 'Assassinate', description: 'Bonus damage in the first round' }] },
       { name: 'Arcane Trickster', source: 'XPHB', edition: '2024', level: 3, description: 'A rogue who can cast Wizard spells', features: [{ level: 3, name: 'Spellcasting', description: 'Can cast Wizard spells' }] },
     ],

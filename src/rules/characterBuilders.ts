@@ -17,11 +17,11 @@ import {
   crValue,
   proficiencyBonusForLevel,
 } from '../rules/actorMath';
-import { cantripDiceAtLevel, getSpellSlotsForClassLevels, spellToActorEntry } from '../rules/spellClassRules';
+import { getSpellSlotsForClassLevels, spellToActorEntry } from '../rules/spellClassRules';
 import { applyFeatToActor } from '../rules/featPrereqRules';
 import { item5eToInventory, recalculateActorAc } from '../rules/inventoryEngine';
 import { SRD_SPELLS } from '../data/srd/spells';
-import { enrichClassAutomation } from '../data/automationParsers';
+import { applyClassFeatures, withCantripDice, type FeatureLibrary } from './classFeatures';
 
 export const STANDARD_ARRAY = [15, 14, 13, 12, 10, 8];
 
@@ -394,120 +394,11 @@ export interface BuildCharacterInput {
   chosenSkills?: SkillKey[];
   ownerPlayerId?: string;
   edition: '2014' | '2024';
+  /** Choices for class features, by feature id. */
+  featureChoices?: Record<string, string[]>;
+  /** Installed books, for imported subclasses and always-prepared spells. */
+  library?: FeatureLibrary;
 }
-
-/** Uses of a class feature at a class level: 0 before it is gained, undefined when it does not grow by level. */
-function classResourceMax(
-  id: string,
-  className: string,
-  level: number,
-  rules2024: boolean,
-  chaMod: number
-): number | undefined {
-  const byLevel = (...steps: [number, number][]) => steps.reduce((max, [from, uses]) => (level >= from ? uses : max), 0);
-  switch (id) {
-    case 'res-rage':
-      return byLevel([1, 2], [3, 3], [6, 4], [12, 5], [17, 6]);
-    case 'res-ki-points':
-    case 'res-sorcery-points':
-      return level >= 2 ? level : 0;
-    case 'res-lay-on-hands':
-      return level * 5;
-    case 'res-channel-divinity':
-      if (className === 'paladin') return rules2024 ? byLevel([3, 2], [11, 3]) : byLevel([3, 1]);
-      return rules2024 ? byLevel([2, 2], [6, 3], [18, 4]) : byLevel([2, 1], [6, 2], [18, 3]);
-    case 'res-wild-shape':
-      return rules2024 ? byLevel([2, 2], [6, 3], [17, 4]) : byLevel([2, 2]);
-    case 'res-action-surge':
-      return byLevel([2, 1], [17, 2]);
-    case 'res-superiority-dice':
-      return byLevel([3, 4], [7, 5], [15, 6]);
-    case 'res-bardic-insp':
-      return Math.max(1, chaMod);
-    default:
-      return undefined;
-  }
-}
-
-export function applyClassAndSubclassToActor(
-  actor: ActorSheet,
-  classDef: Class5e,
-  subclassName?: string
-): ActorSheet {
-  const enriched = enrichClassAutomation(classDef);
-  const clsLower = enriched.className.toLowerCase();
-  const chosenSub = subclassName
-    ? enriched.subclasses.find((sc) => sc.name.toLowerCase() === subclassName.toLowerCase())
-    : undefined;
-
-  // Class features grow with the level in that class, not with the character's total level.
-  const classLevel = actor.classes.find((c) => c.className === enriched.className)?.level ?? actor.level;
-  const rules2024 = actor.edition === '2024';
-
-  const nextResources: ResourcePool[] = [...(actor.resources || [])];
-  const rawResources = [...(enriched.resources || []), ...(chosenSub?.resources || [])];
-  for (const r of rawResources) {
-    const scaled = classResourceMax(r.id, clsLower, classLevel, rules2024, abilityMod(actor.abilities.cha));
-    if (scaled === 0) continue;
-    const max = scaled ?? (r.scaleWithPb ? Math.max(1, actor.proficiencyBonus) : r.max);
-    const at = nextResources.findIndex((x) => x.id === r.id);
-    if (at < 0) nextResources.push({ ...r, max, current: max });
-    else if (max > nextResources[at].max) {
-      // What was already spent stays spent
-      const had = nextResources[at];
-      nextResources[at] = { ...had, max, current: had.current + (max - had.max) };
-    }
-  }
-
-  const nextToggles: CombatToggleOption[] = [...(actor.combatToggles || [])];
-  const rawToggles = [...(enriched.toggles || []), ...(chosenSub?.toggles || [])];
-  for (const tg of rawToggles) {
-    let { label, damageDice } = tg;
-    if (tg.kind === 'sneak_attack') {
-      damageDice = `${Math.ceil(classLevel / 2)}d6`;
-      label = `Sneak Attack (+${damageDice})`;
-    }
-    const at = nextToggles.findIndex((x) => x.id === tg.id);
-    if (at < 0) nextToggles.push({ ...tg, label, damageDice, enabled: false });
-    else if (tg.kind === 'sneak_attack') nextToggles[at] = { ...nextToggles[at], label, damageDice };
-  }
-
-  const nextActions: MonsterAction[] = [...actor.actions];
-  const rawActions = [...(enriched.grantsActions || []), ...(chosenSub?.grantsActions || [])];
-  for (const act of rawActions) {
-    const healDice = act.id === 'cls-second-wind' ? `1d10+${classLevel}` : act.healDice;
-    const at = nextActions.findIndex((a) => a.id === act.id);
-    if (at < 0) nextActions.push({ ...act, healDice });
-    else if (act.id === 'cls-second-wind') nextActions[at] = { ...nextActions[at], healDice };
-  }
-
-  const classMods = [...(enriched.modifiers || []), ...(chosenSub?.modifiers || [])];
-  // The first class keeps the plain id; a multiclass adds its own effect next to it.
-  const isFirstClass = !actor.classes[0] || actor.classes[0].className === enriched.className;
-  const traitsId = isFirstClass ? 'eff-class-traits' : `eff-class-traits-${clsLower}`;
-  const nextActiveEffects: ActiveEffect[] = actor.activeEffects.filter((e) => e.id !== traitsId);
-  if (classMods.length > 0) {
-    nextActiveEffects.push({
-      id: traitsId,
-      name: `Class: ${enriched.className}${chosenSub ? ` (${chosenSub.name})` : ''}`,
-      source: enriched.source,
-      enabled: true,
-      modifiers: classMods,
-    });
-  }
-
-  return {
-    ...actor,
-    resources: nextResources,
-    combatToggles: nextToggles,
-    actions: nextActions,
-    activeEffects: nextActiveEffects,
-    updatedAt: Date.now(),
-  };
-}
-
-const withCantripDice = (spell: ActorSpellEntry, level: number): ActorSpellEntry =>
-  spell.level === 0 && spell.damageDice ? { ...spell, damageDice: cantripDiceAtLevel(spell, level) } : spell;
 
 export function buildCharacterFromWizard(input: BuildCharacterInput): ActorSheet {
   const pb = proficiencyBonusForLevel(input.level);
@@ -557,14 +448,7 @@ export function buildCharacterFromWizard(input: BuildCharacterInput): ActorSheet
     conditionImmune: [],
     hitDice: { die: input.classDef.hitDie, max: input.level, current: input.level },
     deathSaves: { successes: 0, failures: 0 },
-    actions: input.classDef.features
-      .filter((f) => f.level <= input.level)
-      .map((f, idx) => ({
-        id: `feat-act-${idx}`,
-        name: f.name,
-        category: 'trait' as const,
-        description: f.description,
-      })),
+    actions: [],
     spells: input.selectedSpellDefs.map((s) => spellToActorEntry(s, { prepared: true })),
     spellcastingAbility: input.classDef.spellcastingAbility,
     spellSlots,
@@ -587,15 +471,11 @@ export function buildCharacterFromWizard(input: BuildCharacterInput): ActorSheet
   };
 
   actor = applySpeciesToActor(actor, input.raceDef, input.speciesAncestry);
-  actor = applyClassAndSubclassToActor(actor, input.classDef, input.subclassName);
-
   for (const f of input.selectedFeatDefs) {
     actor = applyFeatToActor(actor, f);
   }
 
-  return {
-    ...actor,
-    spells: actor.spells.map((s) => withCantripDice(s, input.level)),
-    ac: recalculateActorAc(actor),
-  };
+  actor = { ...actor, spells: actor.spells.map((s) => withCantripDice(s, input.level)) };
+  actor = applyClassFeatures(actor, input.library ?? { classes: [input.classDef], spells: [] }, input.featureChoices);
+  return { ...actor, ac: recalculateActorAc(actor) };
 }

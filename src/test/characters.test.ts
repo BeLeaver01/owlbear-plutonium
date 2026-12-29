@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { SRD_BACKGROUNDS, SRD_CLASSES, SRD_FEATS, SRD_RACES, SRD_SPELLS } from '../data/srd';
+import { compileFeatures, resolveDice } from '../engine/compileFeatures';
 import { resolveSpellCast } from '../features/combat/combatEngine';
 import { buildCharacterFromWizard, type BuildCharacterInput } from '../rules/characterBuilders';
 import { applyLevelUpToActor } from '../rules/levelUpEngine';
@@ -18,7 +19,7 @@ const build = (className: ClassName, level: number, extra: Partial<BuildCharacte
 const levelUp = (a: ActorSheet, className: ClassName, asiChoice?: Parameters<typeof applyLevelUpToActor>[1]['asiChoice']) =>
   applyLevelUpToActor(a, { classDef: cls(className), hpMode: 'average', asiChoice });
 const uses = (a: ActorSheet, id: string) => a.resources?.find((r) => r.id === id);
-const sneak = (a: ActorSheet) => a.combatToggles?.find((t) => t.kind === 'sneak_attack')?.damageDice;
+const sneak = (a: ActorSheet) => compileFeatures(a).hits.filter((h) => h.it.id === 'sneak-attack').map((h) => resolveDice(h.it.dice!, h))[0];
 
 describe('D1: skill choices', () => {
   it('D1: adds chosen class skills to those of the background, once each', () => {

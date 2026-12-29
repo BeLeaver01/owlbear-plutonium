@@ -6,7 +6,7 @@ import type {
   Feat5e,
 } from '../types/dnd';
 import { abilityMod } from './actorMath';
-import { applyClassAndSubclassToActor } from './characterBuilders';
+import { applyClassFeatures, type FeatureLibrary } from './classFeatures';
 import { applyFeatToActor, withAbilities } from './featPrereqRules';
 import { recalculateActorAc } from './inventoryEngine';
 import { cantripDiceAtLevel, getSpellSlotsForClassLevels } from './spellClassRules';
@@ -21,6 +21,10 @@ export interface LevelUpInput {
   asiChoice?:
     | { type: 'asi'; increases: Partial<Record<AbilityKey, number>> }
     | { type: 'feat'; feat: Feat5e };
+  /** Choices for class features, by feature id. */
+  featureChoices?: Record<string, string[]>;
+  /** Installed books, for imported subclasses and always-prepared spells. */
+  library?: FeatureLibrary;
 }
 
 export function isAsiLevel(className: ClassName, newClassLevel: number): boolean {
@@ -38,7 +42,7 @@ export function needsSubclassChoice(
 ): boolean {
   if (existingSubclass) return false;
   if (edition === '2024') {
-    return newClassLevel === 3;
+    return newClassLevel >= 3;
   }
   if (className === 'Cleric' || className === 'Sorcerer' || className === 'Warlock') {
     return newClassLevel >= 1;
@@ -151,8 +155,7 @@ export function applyLevelUpToActor(
     asiSummary = ` • Feat: ${asiChoice.feat.name}`;
   }
 
-  // Re-apply class/subclass resource & toggle scaling
-  updated = applyClassAndSubclassToActor(updated, classDef, finalSubclass);
+  updated = applyClassFeatures(updated, input.library ?? { classes: [classDef], spells: [] }, input.featureChoices);
   updated = { ...updated, ac: recalculateActorAc(updated) };
 
   // Includes the HP that a higher CON adds for the levels gained before.

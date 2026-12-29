@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { readFeatures } from '../data/featureReader';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AnyEntity5e, Background5e, Class5e, Item5e, Monster5e, Race5e, Spell5e, Table5e } from '../types/dnd';
 import { db } from '../data/db';
@@ -299,7 +300,11 @@ describe('B7: classes, backgrounds and species', () => {
       class: [{ name: 'Monk', source: 'PHB', hd: { faces: 8 }, proficiency: ['str', 'dex'] }],
       classFeature: [{ name: 'Battle Fury', className: 'Monk', classSource: 'PHB', level: 1, entries: ['While raging, you have resistance to bludgeoning damage.'] }],
     }).entities[0] as Class5e;
-    expect(cls.modifiers).toBeUndefined();
+    const [fury] = readFeatures('Monk', cls.features);
+    expect(fury.mods).toEqual([{ target: 'resist_add', value: 'bludgeoning', when: ['effect:Rage'] }]);
+    const [other] = readFeatures('Monk', [{ ...cls.features[0], description: 'While your fury lasts, you have resistance to bludgeoning damage.' }]);
+    expect(other).toMatchObject({ status: 'manual', reason: expect.any(String) });
+    expect(other.mods).toBeUndefined();
   });
 });
 

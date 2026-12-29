@@ -1,7 +1,6 @@
 import { unzipSync, strFromU8 } from 'fflate';
 import type { AnyEntity5e, Class5e, InstalledBookRecord } from '../types/dnd';
 import { computeCountsByCategory, db, saveInstalledBook, toStoredEntity } from './db';
-import { enrichClassAutomation } from './automationParsers';
 import { copyKey } from './copyResolver';
 import {
   detectEdition,
@@ -127,7 +126,7 @@ async function attachSubclasses(orphans: OrphanSubclass[]): Promise<{ attached: 
     const others = stored.subclasses.filter(
       (sc) => copyKey(sc.name, sc.source) !== copyKey(o.subclass.name, o.subclass.source)
     );
-    await db.entities.put(toStoredEntity(enrichClassAutomation({ ...stored, subclasses: [...others, o.subclass] })));
+    await db.entities.put(toStoredEntity({ ...stored, subclasses: [...others, o.subclass] }));
     attached++;
   }
   const warnings = Array.from(lost.entries()).map(
