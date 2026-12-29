@@ -37,7 +37,7 @@ import {
 } from '../../rules/actorMath';
 import { restoreTransformation } from '../../rules/characterBuilders';
 import { recalculateActorAc } from '../../rules/inventoryEngine';
-import { scaleCantripDiceForLevel } from '../../rules/levelUpEngine';
+import { cantripDiceAtLevel } from '../../rules/spellClassRules';
 import { canReact } from '../../rules/turnRules';
 import { rollDiceExpression } from '../dice/avraeParser';
 
@@ -914,15 +914,6 @@ function multiplyDice(expr: string, times: number): string {
     );
 }
 
-/** Cantrip damage at the caster's level (5, 11 and 17), from the printed steps or by adding dice. */
-export function cantripDamageDice(spell: ActorSpellEntry, caster: ActorSheet): string | undefined {
-  if (!spell.damageDice) return undefined;
-  const level = caster.level;
-  const steps = Object.keys(spell.cantripDice || {}).map(Number).filter((l) => l <= level);
-  if (steps.length > 0) return spell.cantripDice![Math.max(...steps)];
-  return scaleCantripDiceForLevel(spell.damageDice, level);
-}
-
 export function resolveSpellCast(
   caster: ActorSheet,
   spell: ActorSpellEntry,
@@ -949,7 +940,7 @@ export function resolveSpellCast(
   const upcastSteps = Math.floor(Math.max(0, castLevel - spell.level) / (spell.upcastEvery || 1));
   const upcast = (dice: string | undefined) =>
     dice && spell.upcastDice && upcastSteps > 0 ? `${dice}+${multiplyDice(spell.upcastDice, upcastSteps)}` : dice;
-  const scaledDmgDice = spell.level === 0 ? cantripDamageDice(spell, caster) : upcast(spell.damageDice);
+  const scaledDmgDice = spell.level === 0 ? cantripDiceAtLevel(spell, caster.level) : upcast(spell.damageDice);
 
   // Healing spell
   if (spell.healDice) {

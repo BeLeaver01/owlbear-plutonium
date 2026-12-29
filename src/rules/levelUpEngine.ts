@@ -7,9 +7,11 @@ import type {
 } from '../types/dnd';
 import { abilityMod } from './actorMath';
 import { applyClassAndSubclassToActor } from './characterBuilders';
-import { applyFeatToActor } from './featPrereqRules';
+import { applyFeatToActor, withAbilities } from './featPrereqRules';
 import { recalculateActorAc } from './inventoryEngine';
-import { getSpellSlotsForClassLevels } from './spellClassRules';
+import { cantripDiceAtLevel, getSpellSlotsForClassLevels } from './spellClassRules';
+
+export { scaleCantripDiceForLevel } from './spellClassRules';
 
 export interface LevelUpInput {
   classDef: Class5e;
@@ -45,13 +47,6 @@ export function needsSubclassChoice(
     return newClassLevel >= 2;
   }
   return newClassLevel >= 3;
-}
-
-export function scaleCantripDiceForLevel(diceExpr: string, totalLevel: number): string {
-  const m = diceExpr.trim().match(/^(\d+)d(\d+)(.*)$/i);
-  if (!m) return diceExpr;
-  const multiplier = totalLevel >= 17 ? 4 : totalLevel >= 11 ? 3 : totalLevel >= 5 ? 2 : 1;
-  return `${multiplier}d${m[2]}${m[3] || ''}`;
 }
 
 export function applyLevelUpToActor(
@@ -94,12 +89,15 @@ export function applyLevelUpToActor(
       ? Math.max(1, Math.min(classDef.hitDie, Math.round(rolledHitDie)))
       : Math.floor(classDef.hitDie / 2) + 1;
   const conMod = abilityMod(actor.abilities.con);
-  const hasTough = actor.feats.some((f) => f.name.toLowerCase().includes('tough'));
-  const isHillDwarf =
-    (actor.race || '').toLowerCase().includes('dwarf') &&
-    (actor.edition === '2024' || (actor.speciesAncestry || '').toLowerCase().includes('hill'));
-  const bonusPerLevel = (hasTough ? 2 : 0) + (isHillDwarf ? 1 : 0);
-  const hpGained = Math.max(1, dieVal + conMod) + bonusPerLevel;
+  // Tough, Hill Dwarf and the like add HP for each level.
+  const perLevel = [
+    ...actor.feats.map((f) => f.modifiers),
+    ...actor.activeEffects.filter((e) => e.enabled).map((e) => e.modifiers),
+  ]
+    .flatMap((mods) => mods || [])
+    .filter((m) => m.target === 'hp_max_per_level')
+    .reduce((sum, m) => sum + Number(m.value), 0);
+  const dieGain = Math.max(1, dieVal + conMod) + perLevel;
 
   // Preserve spent slots per pool (matching level + isPact)
   const freshPools = getSpellSlotsForClassLevels(nextClasses);
@@ -115,19 +113,19 @@ export function applyLevelUpToActor(
   // Scale cantrip damage dice to new total level
   const nextSpells = actor.spells.map((sp) =>
     sp.level === 0 && sp.damageDice
-      ? { ...sp, damageDice: scaleCantripDiceForLevel(sp.damageDice, nextLevel) }
+      ? { ...sp, damageDice: cantripDiceAtLevel(sp, nextLevel) }
       : sp
   );
 
-  let nextAbilities = { ...actor.abilities };
+  const nextAbilities = { ...actor.abilities };
   let asiSummary = '';
   let updated: ActorSheet = {
     ...actor,
     level: nextLevel,
     classes: nextClasses,
     proficiencyBonus: nextPb,
-    maxHp: actor.maxHp + hpGained,
-    hp: actor.hp + hpGained,
+    maxHp: actor.maxHp + dieGain,
+    hp: actor.hp + dieGain,
     hitDice: {
       ...actor.hitDice,
       max: nextLevel,
@@ -146,7 +144,7 @@ export function applyLevelUpToActor(
       nextAbilities[k] = Math.min(20, nextAbilities[k] + delta);
       parts.push(`${k.toUpperCase()} +${delta}`);
     }
-    updated = { ...updated, abilities: nextAbilities };
+    updated = withAbilities(updated, nextAbilities);
     if (parts.length > 0) asiSummary = ` • ASI (${parts.join(', ')})`;
   } else if (asiChoice?.type === 'feat') {
     updated = applyFeatToActor(updated, asiChoice.feat);
@@ -157,6 +155,8 @@ export function applyLevelUpToActor(
   updated = applyClassAndSubclassToActor(updated, classDef, finalSubclass);
   updated = { ...updated, ac: recalculateActorAc(updated) };
 
+  // Includes the HP that a higher CON adds for the levels gained before.
+  const hpGained = updated.maxHp - actor.maxHp;
   const summary = `${actor.name} ${isMulticlassNew ? `Multiclass → ${classDef.className} 1` : `Level Up → ${classDef.className} ${newClassLevel}`} (total Lv ${nextLevel}, +${hpGained} HP, PB +${nextPb}${asiSummary})`;
 
   return { actor: updated, summary, hpGained };

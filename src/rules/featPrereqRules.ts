@@ -1,7 +1,7 @@
-import type { ActorFeatEntry, ActorSheet, AbilityKey, Feat5e } from '../types/dnd';
+import type { AbilityKey, AbilityScores, ActorFeatEntry, ActorSheet, Feat5e } from '../types/dnd';
 import { SRD_CLASSES } from '../data/srd/classesRacesBackgrounds';
 import { SRD_SPELLS } from '../data/srd/spells';
-import { ABILITY_LABELS, getEffectiveAbilities } from './actorMath';
+import { ABILITY_LABELS, abilityMod, getEffectiveAbilities } from './actorMath';
 import { spellToActorEntry } from './spellClassRules';
 
 export interface FeatEvaluationResult {
@@ -88,6 +88,12 @@ export function evaluateFeatPrerequisites(actor: ActorSheet, feat: Feat5e): Feat
   };
 }
 
+/** Sets new ability scores. A higher CON modifier adds HP for every level the character already has. */
+export function withAbilities(actor: ActorSheet, abilities: AbilityScores): ActorSheet {
+  const extraHp = (abilityMod(abilities.con) - abilityMod(actor.abilities.con)) * actor.level;
+  return { ...actor, abilities, maxHp: actor.maxHp + extraHp, hp: actor.hp + extraHp };
+}
+
 /**
  * Adds a feat to an actor, applying ASI, HP/level bonus (Tough), and granted spells.
  * If grantedByDm=true, bypasses prerequisite checks and flags the feat as DM-granted.
@@ -117,8 +123,7 @@ export function applyFeatToActor(
     }
   }
 
-  let nextMaxHp = actor.maxHp;
-  let nextHp = actor.hp;
+  let { maxHp: nextMaxHp, hp: nextHp } = withAbilities(actor, nextAbilities);
   const hpPerLevel = feat.modifiers?.find((m) => m.target === 'hp_max_per_level');
   if (hpPerLevel && typeof hpPerLevel.value === 'number') {
     const bonus = hpPerLevel.value * actor.level;

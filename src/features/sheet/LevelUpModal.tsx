@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { X, ArrowUpCircle, Sparkles, Dices } from 'lucide-react';
 import type { AbilityKey, ActorSheet, Class5e, Feat5e } from '../../types/dnd';
 import { SRD_CLASSES, SRD_FEATS } from '../../data/srd';
+import { useCompendiumCategory } from '../../data/compendiumHooks';
+import { missingMulticlassRequirements } from '../../rules/multiclassRules';
 import { evaluateFeatPrerequisites } from '../../rules/featPrereqRules';
 import {
   applyLevelUpToActor,
@@ -38,10 +40,19 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
   const [asiSplit, setAsiSplit] = useState<'plus2' | 'plus1x2'>('plus2');
   const [selectedFeatId, setSelectedFeatId] = useState<string>(SRD_FEATS[0]?.id || '');
 
-  const classDef = useMemo(
-    () => SRD_CLASSES.find((c) => c.className === selectedClassName) || SRD_CLASSES[0],
-    [selectedClassName]
-  );
+  const { items: allClasses } = useCompendiumCategory<Class5e>('class');
+  // One entry per class, from the character's own edition where there is one.
+  const classes = useMemo(() => {
+    const byName = new Map<string, Class5e>();
+    const ranked = [...allClasses, ...SRD_CLASSES].sort(
+      (a, b) => Number(b.edition === actor.edition) - Number(a.edition === actor.edition)
+    );
+    for (const c of ranked) if (!byName.has(c.className)) byName.set(c.className, c);
+    return [...byName.values()].sort((a, b) => a.className.localeCompare(b.className));
+  }, [actor.edition, allClasses]);
+  const classDef = classes.find((c) => c.className === selectedClassName) || classes[0];
+  const missing = missingMulticlassRequirements(actor, classDef, classes);
+  const isAllowed = actor.allowedMulticlass?.includes(classDef.className);
 
   const existingClassEntry = actor.classes.find((c) => c.className === classDef.className);
   const newClassLevel = existingClassEntry ? existingClassEntry.level + 1 : 1;
@@ -159,7 +170,7 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
               }}
               className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-100"
             >
-              {SRD_CLASSES.map((c) => {
+              {classes.map((c) => {
                 const ex = actor.classes.find((ac) => ac.className === c.className);
                 return (
                   <option key={c.className} value={c.className}>
@@ -168,6 +179,11 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
                 );
               })}
             </select>
+            {missing.length > 0 && (
+              <p className={`text-[11px] mt-1 ${isAllowed ? 'text-emerald-300' : 'text-rose-300'}`}>
+                {isAllowed ? '✅ The GM allowed this class' : `⛔ ${missing.join(' • ')}. Players need the GM to allow it.`}
+              </p>
+            )}
             {isMulticlass && (
               <p className="text-[10px] text-purple-300 mt-1">
                 {classDef.className === 'Warlock'

@@ -214,3 +214,27 @@ export function grantSpellAsDm(
     updatedAt: Date.now(),
   };
 }
+
+export function scaleCantripDiceForLevel(diceExpr: string, totalLevel: number): string {
+  const m = diceExpr.trim().match(/^(\d+)d(\d+)(.*)$/i);
+  if (!m) return diceExpr;
+  const multiplier = totalLevel >= 17 ? 4 : totalLevel >= 11 ? 3 : totalLevel >= 5 ? 2 : 1;
+  return `${multiplier}d${m[2]}${m[3] || ''}`;
+}
+
+/** Damage dice of a cantrip at a character level, from its own table when it has one. */
+export function cantripDiceAtLevel(
+  spell: Pick<ActorSpellEntry, 'damageDice' | 'cantripDice'>,
+  totalLevel: number
+): string | undefined {
+  if (!spell.damageDice) return undefined;
+  const steps = Object.keys(spell.cantripDice || {}).map(Number).filter((l) => l <= totalLevel);
+  return steps.length > 0 ? spell.cantripDice![Math.max(...steps)] : scaleCantripDiceForLevel(spell.damageDice, totalLevel);
+}
+
+/** Spell text with a cantrip's damage dice as they are at this character level. */
+export function describeSpell(spell: ActorSpellEntry, totalLevel: number): string {
+  const dice = spell.level === 0 ? cantripDiceAtLevel(spell, totalLevel) : undefined;
+  const die = dice?.match(/^\d+(d\d+)/)?.[1];
+  return dice && die ? spell.description.replace(new RegExp(`\\b\\d+${die}\\b`), dice) : spell.description;
+}

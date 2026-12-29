@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { describeSpell } from '../../rules/spellClassRules';
 import { knownSlotLevels, usableSlotLevels } from '../../rules/turnRules';
 import {
   X,
@@ -1276,7 +1277,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                       </button>
                     </div>
                   </div>
-                  <div className="text-[11px] text-slate-300"><RichTagText text={sp.description} /></div>
+                  <div className="text-[11px] text-slate-300"><RichTagText text={describeSpell(sp, actor.level)} /></div>
                 </div>
               ))}
             </div>

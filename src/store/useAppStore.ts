@@ -86,6 +86,7 @@ import { buildWeaponActionsFromInventory, item5eToInventory, recalculateActorAc,
 import { spellToActorEntry, grantSpellAsDm, getSpellSlotsForClassLevels } from '../rules/spellClassRules';
 import { applyFeatToActor } from '../rules/featPrereqRules';
 import { applyOptionalFeatureToActor, removeOptionalFeatureFromActor } from '../rules/optionalFeatureRules';
+import { missingMulticlassRequirements } from '../rules/multiclassRules';
 import { applyLevelUpToActor, type LevelUpInput } from '../rules/levelUpEngine';
 import {
   areLimitsEnforced,
@@ -1470,6 +1471,26 @@ export const useAppStore = create<AppState>((set, get) => {
     }
   };
 
+  /** Tells a player what stops them, and asks the GM once whether to allow it anyway. */
+  const askGmToAllow = (actor: ActorSheet, reasons: string[], label: string, intent: OverrideRequest['intent']) => {
+    const s = get();
+    const hasGm = !s.liveObrMode || s.partyPlayers.some((p) => p.role === 'GM');
+    tellUser(s, `⛔ ${reasons.join(' • ')}${hasGm ? ' — the GM was asked to allow it' : ''}`);
+    if (!hasGm || s.overrideRequests.some((o) => o.actorId === actor.id && o.label === label)) return;
+    const request: OverrideRequest = {
+      id: newId('override'),
+      playerId: currentRoleAndPlayer(s).playerId,
+      actorId: actor.id,
+      actorName: actor.name,
+      label,
+      reasons,
+      intent,
+      createdAt: Date.now(),
+    };
+    set((st) => ({ overrideRequests: [request, ...st.overrideRequests] }));
+    if (s.liveObrMode) liveBroadcastEvent({ type: 'override_add', request });
+  };
+
   /**
    * Spends the action, uses or reaction for something a creature does. Players are stopped when a limit is
    * broken and the GM is asked; the GM is only warned. Returns whether it may go ahead.
@@ -1488,7 +1509,7 @@ export const useAppStore = create<AppState>((set, get) => {
     }
   ): boolean => {
     const s = get();
-    const { role, playerId } = currentRoleAndPlayer(s);
+    const { role } = currentRoleAndPlayer(s);
     const tracked = isTrackedInCombat(s.combat, tokenId) && !options.asReaction;
     const spent = spendTurnCost(actor, what.cost, {
       attacks: what.attacks,
@@ -1508,25 +1529,8 @@ export const useAppStore = create<AppState>((set, get) => {
 
     if (problems.length > 0 && !options.override) {
       if (areLimitsEnforced(s.settings, role)) {
-        const hasGm = !s.liveObrMode || s.partyPlayers.some((p) => p.role === 'GM');
-        tellUser(s, `⛔ ${problems.join(' • ')}${hasGm ? ' — the GM was asked to allow it' : ''}`);
         get().pushToast(tokenId, problems[0], 'amber');
-        const request: OverrideRequest = {
-          id: newId('override'),
-          playerId,
-          actorId: actor.id,
-          actorName: actor.name,
-          label: what.label,
-          reasons: problems,
-          intent: what.intent,
-          createdAt: Date.now(),
-        };
-        // Pressing the button again renews the request instead of adding another.
-        const same = (o: OverrideRequest) => o.actorId === actor.id && o.label === what.label;
-        if (hasGm && !s.overrideRequests.some(same)) {
-          set((st) => ({ overrideRequests: [request, ...st.overrideRequests] }));
-          if (s.liveObrMode) liveBroadcastEvent({ type: 'override_add', request });
-        }
+        askGmToAllow(actor, problems, what.label, what.intent);
         return false;
       }
       tellUser(s, `⚠️ ${problems.join(' • ')}`);
@@ -2344,6 +2348,17 @@ export const useAppStore = create<AppState>((set, get) => {
     if (!actor || actor.level >= 20) return { ok: false };
     const { role, playerId } = currentRoleAndPlayer(s);
     if (!canEditActor(actor, role, playerId, s.settings.paused)) return { ok: false };
+    const missing = missingMulticlassRequirements(actor, input.classDef);
+    if (missing.length > 0 && !actor.allowedMulticlass?.includes(input.classDef.className)) {
+      if (areLimitsEnforced(s.settings, role)) {
+        askGmToAllow(actor, missing, `Multiclass into ${input.classDef.className}`, {
+          kind: 'multiclass',
+          className: input.classDef.className,
+        });
+        return { ok: false, summary: missing.join(' • ') };
+      }
+      tellUser(s, `⚠️ ${missing.join(' • ')}`);
+    }
     const res = applyLevelUpToActor(actor, input);
     get().updateActor(actorId, () => res.actor);
     get().addLog({

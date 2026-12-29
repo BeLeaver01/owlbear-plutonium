@@ -29,6 +29,7 @@ import type {
   Item5e,
   OptionalFeature5e,
   Race5e,
+  SkillKey,
   Spell5e,
 } from '../../types/dnd';
 import { resolveLiveOwnerId } from '../../obr/liveSync';
@@ -42,6 +43,58 @@ const STEPS = [
   '6. Spells',
   '7. Feats & Save',
 ];
+
+type SkillChoice = Class5e['skillChoices'] | undefined;
+
+/** Picks that still fit after the class, background or species changed. */
+const validPicks = (picks: SkillKey[], choice: SkillChoice, taken: SkillKey[]): SkillKey[] =>
+  choice ? picks.filter((s) => choice.from.includes(s) && !taken.includes(s)).slice(0, choice.count) : [];
+
+const openPicks = (choice: SkillChoice, picked: SkillKey[], taken: SkillKey[]): number =>
+  choice ? Math.min(choice.count, choice.from.filter((s) => !taken.includes(s)).length) - picked.length : 0;
+
+const SkillPicker: React.FC<{
+  title: string;
+  choice: SkillChoice;
+  picked: SkillKey[];
+  /** Skills the character already has from elsewhere */
+  taken: SkillKey[];
+  onChange: (skills: SkillKey[]) => void;
+}> = ({ title, choice, picked, taken, onChange }) => {
+  if (!choice || choice.count === 0) return null;
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-950 p-3 space-y-2">
+      <div className="font-semibold text-slate-300">
+        {title}: choose {choice.count}{' '}
+        <span className={picked.length < choice.count ? 'text-amber-300' : 'text-emerald-300'}>
+          ({picked.length}/{choice.count})
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {choice.from.map((skill) => {
+          const isPicked = picked.includes(skill);
+          const isTaken = !isPicked && taken.includes(skill);
+          return (
+            <button
+              key={skill}
+              type="button"
+              aria-pressed={isPicked}
+              disabled={isTaken || (!isPicked && picked.length >= choice.count)}
+              title={isTaken ? 'Already proficient' : undefined}
+              onClick={() => onChange(isPicked ? picked.filter((s) => s !== skill) : [...picked, skill])}
+              className={`rounded-lg border px-2 py-1 capitalize cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 ${
+                isPicked ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200' : 'border-slate-700 bg-slate-900 text-slate-300'
+              }`}
+            >
+              {skill}
+              {isTaken && ' ✓'}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
 
 export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone }) => {
   const settings = useAppStore((s) => s.settings);
@@ -78,6 +131,8 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
     SRD_RACES[1].ancestryChoices?.[0]?.id
   );
   const [bgId, setBgId] = useState(SRD_BACKGROUNDS[3].id); // Sage
+  const [pickedClassSkills, setPickedClassSkills] = useState<SkillKey[]>([]);
+  const [pickedBgSkills, setPickedBgSkills] = useState<SkillKey[]>([]);
   const [abilityMode, setAbilityMode] = useState<'point_buy' | 'standard' | 'roll'>('point_buy');
   const [abilities, setAbilities] = useState<AbilityScores>({ str: 8, dex: 14, con: 14, int: 15, wis: 12, cha: 10 });
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>(['item-quarterstaff', 'item-potion-healing']);
@@ -92,6 +147,13 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
   const classDef = classesList.find((c) => c.id === classId) || classesList[0];
   const raceDef = racesList.find((r) => r.id === raceId) || racesList[0];
   const bgDef = bgsList.find((b) => b.id === bgId) || bgsList[0];
+  const givenSkills = [...bgDef.skills, ...(raceDef.skills || [])];
+  const classSkills = validPicks(pickedClassSkills, classDef.skillChoices, givenSkills);
+  const bgSkills = validPicks(pickedBgSkills, bgDef.skillChoices, [...givenSkills, ...classSkills]);
+  const chosenSkills = [...classSkills, ...bgSkills];
+  const skillsLeft =
+    openPicks(classDef.skillChoices, classSkills, givenSkills) +
+    openPicks(bgDef.skillChoices, bgSkills, [...givenSkills, ...classSkills]);
   const pointBuySpent = calculatePointBuySpent(abilities);
 
   const previewActor = useMemo(
@@ -146,6 +208,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
       selectedFeatDefs: featsList.filter((f) => selectedFeatIds.includes(f.id)),
       selectedItemDefs: itemsList.filter((i) => selectedItemIds.includes(i.id)),
       startingGoldGp: bgDef.startingGoldGp + 50,
+      chosenSkills,
       ownerPlayerId: liveObrMode
         ? resolveLiveOwnerId(undefined, obrRole, obrPlayerId)
         : perspective === 'GM' ? 'player-aldric' : perspective,
@@ -243,6 +306,13 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
                 ))}
               </select>
             </label>
+            <SkillPicker
+              title={`${classDef.className} skills`}
+              choice={classDef.skillChoices}
+              picked={classSkills}
+              taken={[...givenSkills, ...bgSkills]}
+              onChange={setPickedClassSkills}
+            />
           </div>
         )}
 
@@ -354,6 +424,15 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
           </div>
         )}
 
+        {step === 3 && bgDef.skillChoices && (
+          <SkillPicker
+            title={`${bgDef.name} skills`}
+            choice={bgDef.skillChoices}
+            picked={bgSkills}
+            taken={[...givenSkills, ...classSkills]}
+            onChange={setPickedBgSkills}
+          />
+        )}
         {step === 3 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {bgsList.map((b) => (
@@ -542,6 +621,11 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
                 <div className="font-black text-sm text-white">{name} — {raceDef.name} {classDef.className} Lv {level}</div>
                 <div className="text-[11px] text-slate-300">Max HP ~{previewActor.maxHp} • AC {previewActor.ac} • Spells {selectedSpellIds.length} • Feats {selectedFeatIds.length} • Opts {selectedOptIds.length}</div>
               </div>
+              {skillsLeft > 0 && (
+                <span className="text-[11px] font-bold text-amber-300">
+                  ⚠️ {skillsLeft} skill {skillsLeft === 1 ? 'choice' : 'choices'} left (steps 1 and 4)
+                </span>
+              )}
               <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
                 <input type="checkbox" checked={spawnImmediately} onChange={(e) => setSpawnImmediately(e.target.checked)} />
                 Place on map now
