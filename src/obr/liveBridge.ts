@@ -58,7 +58,8 @@ export type LiveBroadcastEvent =
   | { type: 'reaction_add'; reaction: ReactionPrompt }
   | { type: 'reaction_resolve'; promptId: string; accept: boolean }
   | { type: 'target_sync'; playerId: string; targetIds: string[] }
-  | { type: 'gm_command'; command: GmCommand; fromPlayer: boolean }
+  /** `after`: the sender's last saved sheet, which the GM's side must have before it changes anything. */
+  | { type: 'gm_command'; command: GmCommand; fromPlayer: boolean; after?: SavedSheet }
   | { type: 'override_add'; request: OverrideRequest }
   | { type: 'override_resolve'; requestId: string; playerId: string; label: string; allowed: boolean }
   | { type: 'placement_start'; request: PendingMapPlacement }
@@ -259,6 +260,12 @@ export async function livePersistSceneCombat(meta: SceneCombatMetadata): Promise
 type SheetChange = (current: ActorSheet) => ActorSheet;
 const waitingSheets = new Map<string, { fallback: ActorSheet; changes: SheetChange[] }>();
 let sheetWriter: Promise<void> | undefined;
+/** The last sheet this window saved. */
+export interface SavedSheet {
+  itemId: string;
+  updatedAt: number;
+}
+let lastSaved: SavedSheet | undefined;
 
 /**
  * Changes one saved sheet. Changes are applied in order to the newest saved copy, one write at a time,
@@ -275,6 +282,18 @@ export function livePatchActor(itemId: string, fallback: ActorSheet, change: She
     sheetWriter = undefined;
   });
   return sheetWriter;
+}
+
+/**
+ * Asks the GM's side to change a creature, once this window's own changes are saved.
+ * Both sides save whole sheets, so a request sent earlier could undo a use that was just spent.
+ */
+export async function liveSendGmCommand(command: GmCommand, fromPlayer: boolean): Promise<void> {
+  await Promise.resolve();
+  if (sheetWriter) {
+    await Promise.race([sheetWriter.catch(() => undefined), new Promise((done) => setTimeout(done, 2000))]);
+  }
+  liveBroadcastEvent({ type: 'gm_command', command, fromPlayer, after: lastSaved });
 }
 
 async function writeWaitingSheets(): Promise<void> {
@@ -295,6 +314,7 @@ async function writeWaitingSheets(): Promise<void> {
             ? withActorId(changes.reduce((sheet, change) => change(sheet), withActorId(saved, fallback.id)), fallback.id)
             : fallback;
           item.metadata[ACTOR_META_KEY] = encodeActorMetadata(next).payload;
+          lastSaved = { itemId: item.id, updatedAt: next.updatedAt };
         }
       })
     );

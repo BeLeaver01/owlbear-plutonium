@@ -72,6 +72,18 @@ export function applyClassFeatures(actor: ActorSheet, library: FeatureLibrary, c
   );
 }
 
+/** Open class choices that the character already answered on the Feats & Opts tab, such as a Fighting Style. */
+function choicesFromOptions(actor: ActorSheet): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const f of openChoices(actor)) {
+    const owned = (f.rule.choice?.options || [])
+      .filter((o) => !f.picked.includes(o.id) && (actor.optionalFeatures || []).some((x) => same(x.name, o.name)))
+      .map((o) => o.id);
+    if (owned.length > 0) out[f.rule.id] = [...f.picked, ...owned].slice(0, f.toPick);
+  }
+  return out;
+}
+
 /** Brings a character made with an older version up to date: features from the books, and the saved copies of its spells. */
 export function refreshFeatures(actor: ActorSheet, library: FeatureLibrary): ActorSheet {
   const spells = actor.spells.map((spell) => {
@@ -83,7 +95,9 @@ export function refreshFeatures(actor: ActorSheet, library: FeatureLibrary): Act
       actor.level
     );
   });
-  return applyClassFeatures({ ...actor, spells }, library);
+  const current = applyClassFeatures({ ...actor, spells }, library);
+  const taken = choicesFromOptions(current);
+  return Object.keys(taken).length > 0 ? applyClassFeatures(current, library, taken) : current;
 }
 
 /** Features that still need a choice from the player. */

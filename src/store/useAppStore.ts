@@ -91,6 +91,7 @@ import { buildWeaponActionsFromInventory, item5eToInventory, recalculateActorAc,
 import { spellToActorEntry, grantSpellAsDm, getSpellSlotsForClassLevels } from '../rules/spellClassRules';
 import { applyFeatToActor } from '../rules/featPrereqRules';
 import { applyOptionalFeatureToActor, removeOptionalFeatureFromActor } from '../rules/optionalFeatureRules';
+import { applyClassFeatures } from '../rules/classFeatures';
 import { missingMulticlassRequirements } from '../rules/multiclassRules';
 import { applyLevelUpToActor, type LevelUpInput } from '../rules/levelUpEngine';
 import {
@@ -152,6 +153,7 @@ import {
   liveMoveToken,
   livePatchActor,
   livePersistActor,
+  liveSendGmCommand,
   livePersistActors,
   livePersistRoomSettings,
   livePersistSceneCombat,
@@ -388,7 +390,9 @@ function makeBaseParty() {
 }
 
 export function createInitialScenes(): Record<SceneId, SceneSnapshot> {
-  const { aldric, lyra, vex } = makeBaseParty();
+  const party = makeBaseParty();
+  const library = { classes: SRD_CLASSES, spells: SRD_SPELLS };
+  const [aldric, lyra, vex] = [party.aldric, party.lyra, party.vex].map((hero) => applyClassFeatures(hero, library));
 
   const goblin = monsterToActorSheet(SRD_MONSTERS.find((m) => m.name === 'Goblin Boss')!);
   goblin.id = 'actor-goblin-boss';
@@ -1789,6 +1793,7 @@ export const useAppStore = create<AppState>((set, get) => {
       reasons.push(`No target has one of these conditions: ${rule.endConditions.join(', ')}`);
     }
     if (rule.oncePerTurn && stamp && actor.turnUsage?.ruleTurns?.[rule.id] === stamp) reasons.push(`${label} was already used this turn`);
+    if (rule.blocked) reasons.push(rule.blocked);
     if (rule.maxTargets && targets.length > rule.maxTargets) reasons.push(`${label} affects at most ${rule.maxTargets} creatures`);
     const reach = rule.rangeFt ?? (rule.attacks || rule.strikeEach === 'melee' ? 5 : undefined);
     if (reach !== undefined && !action.aoe) {
@@ -2384,7 +2389,22 @@ export const useAppStore = create<AppState>((set, get) => {
       }));
     } else if (ev.type === 'gm_command') {
       if (!isAuthority(get()) || (ev.fromPlayer && get().settings.paused)) return;
-      asGm(() => get().executeGmCommand(ev.command));
+      const run = () => asGm(() => get().executeGmCommand(ev.command));
+      const hasSheet = () => {
+        const sheet = ev.after && actorOfToken(get(), ev.after.itemId);
+        return !sheet || sheet.updatedAt >= ev.after!.updatedAt;
+      };
+      if (hasSheet()) run();
+      else {
+        // The sender's own change is still on its way here. Changing the older sheet would erase it.
+        const finish = () => {
+          stop();
+          clearTimeout(timer);
+          run();
+        };
+        const stop = useAppStore.subscribe(() => hasSheet() && finish());
+        const timer = setTimeout(finish, 1000);
+      }
     } else if (ev.type === 'override_add') {
       set((s) =>
         s.overrideRequests.some((o) => o.id === ev.request.id) ? s : { overrideRequests: [ev.request, ...s.overrideRequests] }
@@ -2699,7 +2719,7 @@ export const useAppStore = create<AppState>((set, get) => {
     }
     const isGm = s.obrRole === 'GM';
     if (isGm || s.partyPlayers.some((p) => p.role === 'GM')) {
-      liveBroadcastEvent({ type: 'gm_command', command, fromPlayer: !isGm });
+      void liveSendGmCommand(command, !isGm);
       return true;
     }
     const own = 'tokenId' in command ? actorOfToken(s, command.tokenId) : undefined;

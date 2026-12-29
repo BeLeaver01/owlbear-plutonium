@@ -238,6 +238,10 @@ export function slotDiceAt(slotDice: NonNullable<HitRule['slotDice']>, level: nu
 
 const cache = new WeakMap<ActorSheet, CompiledFeatures>();
 
+/** Whether a class feature already gives this style, metamagic or invocation, so an older copy of it must not count too. */
+export const isChosenOption = (features: OwnedFeature[], name: string): boolean =>
+  features.some((f) => f.rule.choice?.options?.some((o) => same(o.name, name) && f.picked.includes(o.id)));
+
 /** What the character's class features do right now. Worked out from class levels, so it can never be out of date. */
 export function compileFeatures(actor: ActorSheet): CompiledFeatures {
   const lent = actor.activeEffects.flatMap((e) => (e.enabled ? e.reactions || [] : []));
@@ -254,7 +258,7 @@ export function compileFeatures(actor: ActorSheet): CompiledFeatures {
     ...actor.activeEffects.filter((e) => e.enabled).flatMap((e) => e.modifiers),
     ...actor.inventory.filter((i) => i.equipped && i.modifiers && (!i.reqAttune || i.attuned)).flatMap((i) => i.modifiers!),
     ...actor.feats.flatMap((f) => f.modifiers || []),
-    ...(actor.optionalFeatures || []).flatMap((o) => o.modifiers || []),
+    ...(actor.optionalFeatures || []).filter((o) => !isChosenOption(features, o.name)).flatMap((o) => o.modifiers || []),
   ];
   const scores = withAbilityMods(withAbilityMods(actor.abilities, baseMods), featureAbilityMods(actor));
 
@@ -400,6 +404,13 @@ function healingText(dice: string, maxed: boolean): string {
 
 const buttonCache = new WeakMap<ActorSheet, MonsterAction[]>();
 
+/** Conditions a player can change, and how a button that needs one explains itself. */
+const ARMOR_REASON: Record<string, string> = {
+  'no-heavy-armor': 'Not possible in Heavy armor',
+  'no-armor': 'Not possible in armor',
+  'no-shield': 'Not possible with a shield',
+};
+
 /** The buttons a character's features give, in the same form as every other action. */
 export function featureActions(actor: ActorSheet): MonsterAction[] {
   if (actor.classes.length === 0) return [];
@@ -409,7 +420,9 @@ export function featureActions(actor: ActorSheet): MonsterAction[] {
   const scores = withAbilityMods(actor.abilities, featureAbilityMods(actor));
   const out: MonsterAction[] = [];
   for (const { it: b, vars, chosen } of compiled.buttons) {
-    if (b.when && !b.when.every((w) => meets(actor, w))) continue;
+    // Something the player can change is shown with its reason. Anything else just is not offered.
+    const unmet = (b.when || []).filter((w) => !meets(actor, w));
+    if (unmet.some((w) => !ARMOR_REASON[w])) continue;
     const effect = b.effect && buildEffect(b.effect, { actor, vars, chosen, name: b.name });
     const strikes = b.unarmedStrikes ? amountOf(b.unarmedStrikes, vars) : 0;
     const poolCost = b.pool ? amountOf(b.poolCost ?? 1, vars) : undefined;
@@ -437,6 +450,7 @@ export function featureActions(actor: ActorSheet): MonsterAction[] {
         anySlot: b.anySlot,
         target: b.target ?? (b.save || b.strikeEach ? 'many' : 'self'),
         maxTargets: b.maxTargets ? Math.max(1, amountOf(b.maxTargets, vars)) : undefined,
+        blocked: unmet[0] && ARMOR_REASON[unmet[0]],
         rangeFt: b.rangeFt,
         askAmount: b.askAmount,
         share: b.share,

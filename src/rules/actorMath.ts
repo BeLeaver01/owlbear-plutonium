@@ -7,7 +7,7 @@ import type {
   SkillKey,
   TurnLimit,
 } from '../types/dnd';
-import { compileFeatures, featureAbilityMods, withAbilityMods } from '../engine/compileFeatures';
+import { compileFeatures, featureAbilityMods, isChosenOption, withAbilityMods } from '../engine/compileFeatures';
 
 export const ABILITY_LABELS: Record<AbilityKey, string> = {
   str: 'STR',
@@ -73,7 +73,7 @@ function collectWornModifiers(actor: ActorSheet): ActiveEffectModifier[] {
     if (feat.modifiers) mods.push(...feat.modifiers);
   }
   for (const opt of actor.optionalFeatures || []) {
-    if (opt.modifiers) mods.push(...opt.modifiers);
+    if (opt.modifiers && !isChosenOption(compileFeatures(actor).features, opt.name)) mods.push(...opt.modifiers);
   }
   return mods;
 }

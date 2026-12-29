@@ -59,7 +59,7 @@ import { RichTagText } from '../../components/RichTagText';
 import { canEditActor, getSheetAccessLevel } from '../../rules/permissions';
 import { closePlutoniumSheet } from '../../obr/windowManager';
 import { LevelUpModal } from './LevelUpModal';
-import { compileFeatures, featureActions, unarmedStrike } from '../../engine/compileFeatures';
+import { compileFeatures, featureActions, isChosenOption, unarmedStrike } from '../../engine/compileFeatures';
 import { effectButtons } from '../../engine/spellEffects';
 import { needsSync } from '../../engine/syncFeatures';
 import { openChoices } from '../../rules/classFeatures';
@@ -213,6 +213,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
   const effAbilities = getEffectiveAbilities(actor);
   const weaponActions = buildWeaponActionsFromInventory(actor);
   const choicesLeft = openChoices(actor).length;
+  const classFeatures = compileFeatures(actor).features;
   const ruleButtons = [...featureActions(actor), ...effectButtons(actor)];
   const featurePools = new Set(compileFeatures(actor).pools.map((p) => p.it.id));
   const training = getSkillTraining(actor);
@@ -1427,6 +1428,9 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                           <span className="text-[9px] text-slate-400 font-normal">{opt.source}</span>
                         </div>
                         <div className="mt-0.5 text-[10px] text-slate-300">{opt.description}</div>
+                        {isChosenOption(classFeatures, opt.name) && (
+                          <div className="mt-0.5 text-[10px] text-sky-300">Chosen on the Features tab, so it counts there and not twice.</div>
+                        )}
                       </div>
                       <button
                         disabled={isFrozenForUser}
@@ -1484,7 +1488,11 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                             </div>
                             <div className="text-[10px] text-slate-400 truncate">{opt.description}</div>
                           </div>
-                          {owned ? (
+                          {!owned && classFeatures.some((f) => f.rule.choice?.options?.some((o) => o.name.toLowerCase() === opt.name.toLowerCase())) ? (
+                            <button onClick={() => setTab('features')} className="shrink-0 cursor-pointer text-[10px] font-bold text-sky-300 hover:underline">
+                              On Features tab
+                            </button>
+                          ) : owned ? (
                             <span className="text-[10px] font-bold text-emerald-400 shrink-0">Known</span>
                           ) : (
                             <button

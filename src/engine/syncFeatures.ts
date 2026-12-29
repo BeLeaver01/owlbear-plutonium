@@ -2,7 +2,7 @@ import { recalculateActorAc } from '../rules/inventoryEngine';
 import type { ActorSheet, ActorSpellEntry, ResourcePool } from '../types/dnd';
 import { RULEBOOK } from '../data/rulebook';
 import { armedRules } from './attackRules';
-import { compileFeatures, resolveAmount, type PreparedSpell } from './compileFeatures';
+import { compileFeatures, isChosenOption, resolveAmount, type PreparedSpell } from './compileFeatures';
 import type { RuleParts } from './featureTypes';
 
 /** Switches made by older versions for things the feature engine now does. */
@@ -14,6 +14,8 @@ export function isReplacedToggle(actor: ActorSheet, toggleId: string): boolean {
   const { features, missingSubclasses } = compileFeatures(actor);
   if (features.length === 0) return false;
   if (OLD_CLASS_TOGGLE.test(toggleId)) return true;
+  const label = (actor.combatToggles || []).find((t) => t.id === toggleId)?.label || '';
+  if (toggleId.startsWith('tog-opt-')) return isChosenOption(features, label.replace(/\s*\(.*$/, ''));
   // The switches of a subclass without rules are all it has, so they stay.
   return /^tog-(sc-|maneuver$)/.test(toggleId) && missingSubclasses.length === 0;
 }

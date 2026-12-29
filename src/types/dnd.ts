@@ -197,6 +197,8 @@ export interface FeatureButtonRule {
   /** End only the first of these conditions instead of all of them. */
   endOne?: boolean;
   endEffect?: string;
+  /** Why it cannot be used at the moment, such as Rage in Heavy armor. */
+  blocked?: string;
   regain?: { poolId: string; amount: number };
   regainSlot?: number;
   overMax?: boolean;

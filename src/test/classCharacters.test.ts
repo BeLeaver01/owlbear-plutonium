@@ -8,6 +8,9 @@ import { readFeatures } from '../data/featureReader';
 import { decodeActorMetadata, encodeActorMetadata, SAFE_METADATA_BYTES } from '../obr/metadata';
 import { buildCharacterFromWizard } from '../rules/characterBuilders';
 import { applyClassFeatures, openChoices, refreshFeatures } from '../rules/classFeatures';
+import { collectActiveModifiers } from '../rules/actorMath';
+import { applyOptionalFeatureToActor } from '../rules/optionalFeatureRules';
+import { SRD_OPTIONAL_FEATURES } from '../data/srd/optionalFeatures';
 import { applyLevelUpToActor } from '../rules/levelUpEngine';
 import { spellToActorEntry } from '../rules/spellClassRules';
 import { useAppStore } from '../store/useAppStore';
@@ -94,6 +97,18 @@ describe('Refresh features on a character from an older version', () => {
     expect(a.spells.some((s) => s.name === 'My Own Spell')).toBe(true);
   });
 
+  it('a style taken on the Feats & Opts tab becomes the class choice and counts once', () => {
+    const opt = (id: string) => SRD_OPTIONAL_FEATURES.find((o) => o.id === id)!;
+    const plain = character('f', [{ className: 'Fighter', level: 5 }], { edition: '2014' });
+    for (const [id, target, choice] of [['opt-phb-fs-dueling', 'damage_bonus', 'dueling'], ['opt-phb-fs-archery', 'attack_bonus', 'archery']] as const) {
+      const a = refreshFeatures(applyOptionalFeatureToActor(plain, opt(id)), library);
+      expect(a.featureChoices?.['fighting-style']).toEqual([choice]);
+      expect(collectActiveModifiers(a).filter((m) => m.target === target)).toHaveLength(1);
+      expect(a.combatToggles!.some((t) => t.id === 'tog-opt-archery')).toBe(false);
+      expect(a.optionalFeatures, 'the entry itself is not deleted').toHaveLength(1);
+    }
+  });
+
   it('a second refresh changes nothing', () => {
     const once = refreshFeatures(old(), library);
     const twice = refreshFeatures(once, library);
@@ -154,5 +169,16 @@ describe('token size', () => {
     const saved = decodeActorMetadata(payload)!;
     const rules = (x: ActorSheet) => x.importedRules!.map((r) => r.features.map(({ text: _text, ...rule }) => rule));
     expect(rules(saved), 'only texts get shorter').toEqual(rules(a));
+  });
+});
+
+describe('Rage in Heavy armor', () => {
+  it('stays visible with the reason, and does not start', () => {
+    const plate = { instanceId: 'plate', itemId: 'plate', name: 'Plate Armor', type: 'HA', quantity: 1, weight: 65, equipped: true, attuned: false, armor: { baseAc: 18, dexCap: 0, kind: 'heavy' } };
+    room([character('pc', [{ className: 'Barbarian', level: 3 }], { inventory: [plate as unknown as ActorSheet['inventory'][number]] }), monster('wolf')]);
+    expect(featureActions(actor('pc')).find((a) => a.name === 'Rage')?.rule?.blocked).toBe('Not possible in Heavy armor');
+    useAppStore.setState({ perspective: 'player-aldric' });
+    press('pc', 'Rage');
+    expect(actor('pc').activeEffects).toHaveLength(0);
   });
 });

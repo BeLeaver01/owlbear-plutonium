@@ -17,7 +17,7 @@ export const FeatureButton: React.FC<{ tokenId: string; actor: ActorSheet; actio
     <div className="flex flex-wrap items-center gap-1.5">
       <button
         type="button"
-        disabled={disabled || isEmpty}
+        disabled={disabled || isEmpty || Boolean(action.rule?.blocked)}
         title={isEmpty ? `Not enough ${pool!.name}` : action.description || undefined}
         onClick={() => {
           use(tokenId, action, {
@@ -32,6 +32,7 @@ export const FeatureButton: React.FC<{ tokenId: string; actor: ActorSheet; actio
         {costText ? ` • ${costText}` : ''}
         {pool ? ` [${pool.current}/${pool.max}]` : ''}
       </button>
+      {action.rule?.blocked && <span className="text-[11px] text-amber-300">{action.rule.blocked}</span>}
       {action.rule?.askAmount && (
         <input
           type="number"
