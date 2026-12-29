@@ -1,5 +1,6 @@
 import type {
   ActorSheet,
+  DamageType,
   MapAuraOrZone,
   PendingCheckPrompt,
   SceneTokenItem,
@@ -124,13 +125,16 @@ export function evaluateAurasForTurn(
 ): {
   prompts: PendingCheckPrompt[];
   tempHpGrants: { tokenId: string; amount: number; source: string }[];
+  /** Damage that needs no save. */
+  damage: { amount: number; damageType: DamageType; sourceTokenId: string; source: string }[];
 } {
   const tok = tokens.find((t) => t.id === tokenId);
   const actor = tok ? actors[tok.metadata.actorId as string] : undefined;
-  if (!tok || !actor || mapAuras.length === 0) return { prompts: [], tempHpGrants: [] };
+  if (!tok || !actor || mapAuras.length === 0) return { prompts: [], tempHpGrants: [], damage: [] };
 
   const prompts: PendingCheckPrompt[] = [];
   const tempHpGrants: { tokenId: string; amount: number; source: string }[] = [];
+  const damage: { amount: number; damageType: DamageType; sourceTokenId: string; source: string }[] = [];
 
   for (const aura of mapAuras) {
     const trig = aura.turnTrigger;
@@ -169,10 +173,13 @@ export function evaluateAurasForTurn(
     } else if (trig.tempHpDice) {
       const amount = rollDiceExpression(trig.tempHpDice, { label: aura.name, rng }).total;
       tempHpGrants.push({ tokenId: tok.id, amount, source: aura.name });
+    } else if (trig.damageDice && !trig.saveAbility) {
+      const amount = rollDiceExpression(trig.damageDice, { label: aura.name, rng }).total;
+      damage.push({ amount, damageType: trig.damageType || 'force', sourceTokenId: aura.ownerTokenId, source: aura.name });
     }
   }
 
-  return { prompts, tempHpGrants };
+  return { prompts, tempHpGrants, damage };
 }
 
 /**

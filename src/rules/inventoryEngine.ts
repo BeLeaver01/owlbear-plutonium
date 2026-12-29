@@ -5,9 +5,13 @@ import type {
   Item5e,
   MonsterAction,
 } from '../types/dnd';
+import { evalFormula } from '../engine/formula';
 import { abilityMod, collectActiveModifiers, getEffectiveAbilities, getFlatModifierBonus } from './actorMath';
 
 export const MAX_ATTUNEMENT_SLOTS = 3;
+
+export const attunementSlots = (actor: ActorSheet): number =>
+  Math.max(MAX_ATTUNEMENT_SLOTS, ...collectActiveModifiers(actor).flatMap((m) => (m.target === 'attunement_slots' ? [Number(m.value)] : [])));
 
 export function item5eToInventory(
   item: Item5e,
@@ -78,17 +82,16 @@ export function recalculateActorAc(actor: ActorSheet): number {
       typeof a.dexCap === 'number' ? (a.dexCap === 0 ? 0 : Math.min(dexMod, a.dexCap)) : dexMod;
     ac = a.baseAc + cappedDex + (a.magicBonus ?? 0);
   } else {
-    // Check Barbarian / Monk Unarmored Defense
-    const isBarb = actor.classes.some((c) => c.className === 'Barbarian');
-    const isMonk = actor.classes.some((c) => c.className === 'Monk');
-    if (isBarb) ac = Math.max(ac, 10 + dexMod + abilityMod(eff.con));
-    if (isMonk) ac = Math.max(ac, 10 + dexMod + abilityMod(eff.wis));
-
-    // Apply unarmored ac_set formulas like Mage Armor ("13+dex") or Natural Armor (numeric)
+    // Unarmored Defense, Mage Armor ("13+dex") and Natural Armor (a number)
+    const mods = Object.fromEntries(Object.entries(eff).map(([k, score]) => [k, abilityMod(score)]));
     for (const m of activeMods) {
       if (m.target !== 'ac_set') continue;
-      if (typeof m.value === 'string' && m.value.toLowerCase().replace(/\s+/g, '') === '13+dex') {
-        ac = Math.max(ac, 13 + dexMod);
+      if (typeof m.value === 'string') {
+        try {
+          ac = Math.max(ac, evalFormula(m.value.toLowerCase(), mods));
+        } catch {
+          // Text the app cannot work out changes nothing.
+        }
       } else if (typeof m.value === 'number' && Number.isFinite(m.value)) {
         ac = Math.max(ac, m.value);
       }
@@ -153,10 +156,11 @@ export function toggleAttuneItem(
 ): { actor: ActorSheet; error?: string } {
   const target = actor.inventory.find((i) => i.instanceId === instanceId);
   if (!target) return { actor };
-  if (!target.attuned && getAttunedCount(actor) >= MAX_ATTUNEMENT_SLOTS) {
+  const slots = attunementSlots(actor);
+  if (!target.attuned && getAttunedCount(actor) >= slots) {
     return {
       actor,
-      error: `Attunement is full (${MAX_ATTUNEMENT_SLOTS}/${MAX_ATTUNEMENT_SLOTS}) — please Unattune another item first`,
+      error: `Attunement is full (${slots}/${slots}) — please Unattune another item first`,
     };
   }
   const inventory = actor.inventory.map((item) =>
@@ -257,12 +261,32 @@ export function weaponReach(w: NonNullable<Item5e['weapon']>): string {
   return thrown ? `${melee} ft or ${printed || '20/60'} ft` : `${melee} ft`;
 }
 
+const isMonkWeaponFor = (
+  edition: ActorSheet['edition'],
+  name: string,
+  w: NonNullable<Item5e['weapon']>,
+  has: { isHeavy: boolean; isLight: boolean; isTwoHanded: boolean }
+): boolean => {
+  if (w.range !== 'melee') return false;
+  const isSimple = w.kind === 'simple';
+  if (edition === '2014') return /short ?sword/i.test(name) || (isSimple && !has.isHeavy && !has.isTwoHanded);
+  return isSimple || has.isLight;
+};
+
+const averageOf = (dice: string) => {
+  const [, count, sides] = dice.match(/^(\d+)d(\d+)/) || [];
+  return count ? (Number(count) * (Number(sides) + 1)) / 2 : Number(dice) || 0;
+};
+const betterDie = (weapon: string, monk: string) => (averageOf(monk) > averageOf(weapon) ? monk : weapon);
+
 export function buildWeaponActionsFromInventory(actor: ActorSheet): MonsterAction[] {
   const eff = getEffectiveAbilities(actor);
   const strMod = abilityMod(eff.str);
   const dexMod = abilityMod(eff.dex);
   const atkExtra = getFlatModifierBonus(actor, 'attack_bonus');
   const dmgExtra = getFlatModifierBonus(actor, 'damage_bonus');
+  const monkDie = collectActiveModifiers(actor).find((m) => m.target === 'monk_die')?.value as string | undefined;
+  const weaponsHeld = actor.inventory.filter((i) => i.equipped && i.weapon).length;
 
   return actor.inventory
     .filter((i) => i.equipped && i.weapon)
@@ -270,12 +294,18 @@ export function buildWeaponActionsFromInventory(actor: ActorSheet): MonsterActio
       const w = item.weapon!;
       const isFinesse = w.properties.some((p) => p.toLowerCase().includes('finesse'));
       const isHeavy = w.properties.some((p) => p.toLowerCase().includes('heavy'));
-      const mod = w.range === 'ranged' ? dexMod : isFinesse ? Math.max(strMod, dexMod) : strMod;
-      const usesDex = w.range === 'ranged' || (isFinesse && dexMod >= strMod);
+      const has = (property: RegExp) => w.properties.some((p) => property.test(p));
+      const isLight = has(/^light\b/i);
+      const isTwoHanded = has(/two-handed/i);
+      const isMonkWeapon = Boolean(monkDie) && isMonkWeaponFor(actor.edition, item.name, w, { isHeavy, isLight, isTwoHanded });
+      const anyAbility = isFinesse || isMonkWeapon;
+      const mod = w.range === 'ranged' ? dexMod : anyAbility ? Math.max(strMod, dexMod) : strMod;
+      const usesDex = w.range === 'ranged' || (anyAbility && dexMod >= strMod);
+      const weaponDice = isMonkWeapon ? betterDie(w.damageDice, monkDie!) : w.damageDice;
       const mBonus = w.magicBonus ?? 0;
       const totalAtk = actor.proficiencyBonus + mod + mBonus + atkExtra;
       const totalDmgBonus = mod + mBonus + dmgExtra;
-      const dmgExpr = `${w.damageDice}${totalDmgBonus >= 0 ? `+${totalDmgBonus}` : totalDmgBonus}`;
+      const dmgExpr = `${weaponDice}${totalDmgBonus >= 0 ? `+${totalDmgBonus}` : totalDmgBonus}`;
 
       return {
         id: `wpn-${item.instanceId}`,
@@ -289,11 +319,16 @@ export function buildWeaponActionsFromInventory(actor: ActorSheet): MonsterActio
         secondaryDamageDice: w.extraDamageDice,
         secondaryDamageType: w.extraDamageType,
         isHeavyWeapon: isHeavy,
-        isLightWeapon: w.properties.some((p) => /^light\b/i.test(p)),
+        isLightWeapon: isLight,
         usesFinesseOrMental: usesDex,
         mastery: w.mastery,
         mastered: item.mastered,
         abilityModForGraze: mod,
+        tags: [
+          'weapon', w.kind, w.range, usesDex ? 'dex' : 'str', isTwoHanded ? 'two-handed' : 'one-handed',
+          ...(isFinesse ? ['finesse'] : []), ...(isLight ? ['light'] : []), ...(isHeavy ? ['heavy'] : []),
+          ...(has(/^thrown/i) ? ['thrown'] : []), ...(isMonkWeapon ? ['monk'] : []), ...(weaponsHeld === 1 ? ['only-weapon'] : []),
+        ],
         conditionalTargetBonus: w.conditionalTargetBonus,
         description: `${w.properties.join(', ') || 'Weapon'}${w.mastery && item.mastered ? ` [Mastery: ${w.mastery.toUpperCase()}]` : ''} — +${totalAtk} to hit, ${dmgExpr} ${w.damageType}`,
       };

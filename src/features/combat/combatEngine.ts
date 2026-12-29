@@ -3,6 +3,7 @@ import type {
   ActiveEffect,
   ActorSheet,
   ActorSpellEntry,
+  AppliedCondition,
   AutoTriggerEffect,
   CombatLogEntry,
   DamagePart,
@@ -27,6 +28,9 @@ import {
   getSkillModifier,
   getSpellAttackBonus,
   getSpellSaveDc,
+  getD20Rules,
+  getEffectiveConditionImmunities,
+  modifiersFor,
   hasAdvantageOn,
   hasConcentrationAdvantage,
   hasCondition,
@@ -34,17 +38,22 @@ import {
   hasElvenAccuracy,
   hasPbToHeavyDamage,
   hasRerollNat1,
+  collectActiveModifiers,
 } from '../../rules/actorMath';
 import { restoreTransformation } from '../../rules/characterBuilders';
 import { recalculateActorAc } from '../../rules/inventoryEngine';
-import { cantripDiceAtLevel } from '../../rules/spellClassRules';
 import { canReact } from '../../rules/turnRules';
+import { applyHitRules, attackTags, rulesForAttack, type AttackMoment, type AttackState, type HitOutcome } from '../../engine/attackRules';
+import { isReplacedToggle } from '../../engine/syncFeatures';
+import { damageReactions } from '../../engine/reactionRules';
+import { slotSteps, spellAttackAction, spellAttackCount, spellDamageDice, spellEffects, spellMod, spreadAttacks, upcastDice } from '../../engine/spellEffects';
+import { damageRng, planCast, type CastPlan } from '../../engine/spellRules';
 import { rollDiceExpression } from '../dice/avraeParser';
 
 export function getCoverBonus(actor: ActorSheet): number {
-  if (actor.cover === 'half') return 2;
-  if (actor.cover === 'three_quarters') return 5;
-  return 0;
+  const set = actor.cover === 'half' ? 2 : actor.cover === 'three_quarters' ? 5 : 0;
+  // Only the best cover counts.
+  return Math.max(set, ...collectActiveModifiers(actor).filter((m) => m.target === 'cover').map((m) => Number(m.value) || 0));
 }
 
 export interface DamageCalcResult {
@@ -141,7 +150,7 @@ export function applyDamageToActor(
   actor: ActorSheet,
   amount: number,
   damageType: DamageType,
-  options: { tokenId?: string; isAttackDamage?: boolean; isCrit?: boolean; parts?: DamagePart[] } = {}
+  options: { tokenId?: string; isAttackDamage?: boolean; attackTags?: string[]; sourceTokenId?: string; isCrit?: boolean; parts?: DamagePart[] } = {}
 ): {
   actor: ActorSheet;
   calc: DamageCalcResult;
@@ -190,10 +199,14 @@ export function applyDamageToActor(
   }
   calc.newHp = hp;
 
-  const conditions = [...actor.conditions];
+  const conditions = calc.final > 0 ? actor.conditions.filter((c) => !c.endsOnDamage) : [...actor.conditions];
   let concentratingOn = actor.concentratingOn;
 
   let activeEffects = actor.activeEffects;
+  if (calc.final > 0 && activeEffects.some((e) => e.endsWhen === 'damaged')) {
+    activeEffects = activeEffects.filter((e) => e.endsWhen !== 'damaged');
+  }
+  if (calc.droppedToZero && activeEffects.some((e) => e.endsWhen)) activeEffects = activeEffects.filter((e) => !e.endsWhen);
   if (calc.droppedToZero) {
     if (!conditions.some((c) => c.name === 'Unconscious')) {
       conditions.push({ name: 'Unconscious' });
@@ -317,44 +330,8 @@ export function applyDamageToActor(
       }
     }
 
-    // Uncanny Dodge (Rogue Lv 5+ or Uncanny Dodge trait)
-    if (options.isAttackDamage) {
-      const isUncanny =
-        actor.classes.some((c) => c.className === 'Rogue' && c.level >= 5) ||
-        actor.actions.some((a) => a.name.toLowerCase().includes('uncanny dodge'));
-      if (isUncanny) {
-        reactionPrompts.push({
-          id: `rxn-ud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          kind: 'uncanny_dodge',
-          tokenId: tokId,
-          actorId: actor.id,
-          actorName: actor.name,
-          title: `Uncanny Dodge (${actor.name})`,
-          description: `Hit for ${calc.final} ${damageType} — use your Reaction to halve the damage (restores +${Math.floor(calc.final / 2)} HP)?`,
-          incomingDamage: calc.final,
-          damageType,
-          createdAt: Date.now(),
-        });
-      }
-
-      // Deflect Attacks (Monk Lv 3+)
-      const isDeflect = actor.classes.some((c) => c.className === 'Monk' && c.level >= 3);
-      if (isDeflect) {
-        reactionPrompts.push({
-          id: `rxn-da-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          kind: 'deflect_attacks',
-          tokenId: tokId,
-          actorId: actor.id,
-          actorName: actor.name,
-          title: `Deflect Attacks (${actor.name})`,
-          description: `Hit for ${calc.final} ${damageType} — use your Reaction to roll 1d10+DEX+Monk Lv and reduce the damage?`,
-          incomingDamage: calc.final,
-          damageType,
-          createdAt: Date.now(),
-        });
-      }
-    }
   }
+  reactionPrompts.push(...damageReactions(beforeDamage, tokId, calc, damageType, options));
 
   return { actor: updated, calc, concentrationPrompt, reactionPrompts };
 }
@@ -384,9 +361,11 @@ export function applyConditionToActor(
     sourceName?: string;
     repeatSave?: { ability: AbilityKey; dc: number; timing: 'start_of_turn' | 'end_of_turn' };
     escapeCheck?: { ability: AbilityKey; skill?: SkillKey; dc: number };
+    endsOnDamage?: boolean;
+    untilTurnOf?: AppliedCondition['untilTurnOf'];
   } = {}
 ): ActorSheet {
-  if (actor.conditionImmune.some((ci) => ci.toLowerCase() === name.toLowerCase())) {
+  if (getEffectiveConditionImmunities(actor).some((ci) => ci.toLowerCase() === name.toLowerCase())) {
     return actor;
   }
   const filtered = actor.conditions.filter((c) => c.name.toLowerCase() !== name.toLowerCase());
@@ -403,8 +382,13 @@ export function applyConditionToActor(
         sourceName: options.sourceName,
         repeatSave: options.repeatSave,
         escapeCheck: options.escapeCheck,
+        ...(options.endsOnDamage ? { endsOnDamage: true } : {}),
+        ...(options.untilTurnOf ? { untilTurnOf: options.untilTurnOf } : {}),
       },
     ],
+    activeEffects: breakConc
+      ? actor.activeEffects.filter((e) => !(e.endsWhen === 'incapacitated' || (e.endsWhen === 'unconscious' && name === 'Unconscious')))
+      : actor.activeEffects,
     concentratingOn: breakConc ? undefined : actor.concentratingOn,
     updatedAt: Date.now(),
   };
@@ -422,10 +406,18 @@ export function getAttackRollMode(
   attacker: ActorSheet,
   target: ActorSheet,
   attackType: MonsterAction['attackType'] = 'melee',
-  requested: 'normal' | 'adv' | 'dis' = 'normal'
+  requested: 'normal' | 'adv' | 'dis' = 'normal',
+  tags: ReadonlySet<string> = new Set([attackType])
 ): 'normal' | 'adv' | 'dis' {
   let advCount = requested === 'adv' ? 1 : 0;
   let disCount = requested === 'dis' ? 1 : 0;
+
+  const onAttacks = (kind: 'advantage_on' | 'disadvantage_on') =>
+    modifiersFor(attacker, kind, tags, target.id).some((m) => m.value === 'attack');
+  if (onAttacks('advantage_on')) advCount++;
+  if (onAttacks('disadvantage_on')) disCount++;
+  if (modifiersFor(target, 'attackers_adv', tags, attacker.id).some((m) => m.value === 1)) advCount++;
+  if (modifiersFor(target, 'attackers_dis', tags, attacker.id).length > 0) disCount++;
 
   if (hasCondition(attacker, 'Invisible')) advCount++;
   if (hasAdvantageOn(attacker, 'attack_next')) advCount++;
@@ -442,6 +434,7 @@ export function getAttackRollMode(
     else disCount++;
   }
 
+  if (modifiersFor(target, 'attackers_no_adv', tags).length > 0) advCount = 0;
   if (advCount > 0 && disCount > 0) return 'normal';
   if (advCount > 0) return 'adv';
   if (disCount > 0) return 'dis';
@@ -457,6 +450,9 @@ export function resolveAttackAction(
     attackerTokenId?: string;
     mode?: 'normal' | 'adv' | 'dis';
     rng?: (sides: number) => number;
+    moment?: AttackMoment;
+    /** A d20 that has already been rolled, with what a feature adds to it. */
+    settled?: { d20: number; bonus: number };
   } = {}
 ): {
   log: CombatLogEntry;
@@ -464,6 +460,10 @@ export function resolveAttackAction(
   reactionPrompts: ReactionPrompt[];
   consumedResourceIds: string[];
   resetToggleIds: string[];
+  /** What class features did with this attack. */
+  features: HitOutcome;
+  tags: Set<string>;
+  mode: 'normal' | 'adv' | 'dis' | 'ea';
   masteryEffects?: {
     vexOnAttacker?: boolean;
     sapOnTarget?: boolean;
@@ -481,19 +481,19 @@ export function resolveAttackAction(
   const consumeSapOnAttacker = attacker.activeEffects.some(
     (e) => e.enabled && e.name.toLowerCase().includes('sapped')
   );
-  let mode: 'normal' | 'adv' | 'dis' | 'ea' = getAttackRollMode(
-    attacker,
-    target,
-    action.attackType,
-    options.mode
-  );
+  const moment = options.moment || {};
+  const tags = attackTags(action, moment);
+  let mode: 'normal' | 'adv' | 'dis' | 'ea' = getAttackRollMode(attacker, target, action.attackType, options.mode, tags);
+  const stateFor = (): AttackState => ({
+    attacker, target, action, tags, moment, hasAdvantage: mode === 'adv' || mode === 'ea', hasDisadvantage: mode === 'dis',
+  });
   let toggleAtkDelta = 0;
   let toggleDmgDelta = 0;
   const toggleNotes: string[] = [];
   const consumedResourceIds: string[] = [];
   const resetToggleIds: string[] = [];
 
-  const activeToggles = (attacker.combatToggles || []).filter((t) => t.enabled);
+  const activeToggles = (attacker.combatToggles || []).filter((t) => t.enabled && t.kind !== 'feature' && !isReplacedToggle(attacker, t.id));
   const bonusDiceEntries: { expr: string; type?: DamageType; label: string; critDoubles: boolean }[] = [];
   let elvenAccToggled = false;
   const effAttackType = action.attackType || 'melee';
@@ -592,6 +592,37 @@ export function resolveAttackAction(
     });
   }
 
+  const beforeRoll = rulesForAttack(stateFor());
+  if (mode === 'adv' && beforeRoll.some((o) => o.it.dropsAdvantage)) mode = 'normal';
+  const swapped = beforeRoll.find((o) => o.it.mastery);
+  if (swapped) {
+    action = { ...action, mastery: swapped.it.mastery };
+    toggleNotes.push(swapped.it.name);
+  }
+  for (const m of modifiersFor(attacker, 'attack_bonus', tags, target.id)) {
+    if (!(m.only || m.vs) || typeof m.value !== 'number') continue;
+    toggleAtkDelta += m.value;
+    toggleNotes.push(`${formatSigned(m.value)} to hit`);
+  }
+  for (const m of modifiersFor(target, 'attackers_adv', tags, attacker.id)) {
+    if (typeof m.value !== 'string') continue;
+    toggleAtkDelta += Number(m.value) || 0;
+    toggleNotes.push(`${m.value} to hit`);
+  }
+  for (const m of modifiersFor(attacker, 'damage_bonus', tags, target.id)) {
+    if (!(m.only || m.vs) || !m.value) continue;
+    if (typeof m.value === 'number') toggleDmgDelta += m.value;
+    else {
+      const [expr, type] = m.value.replace(/^\+/, '').split(' ');
+      bonusDiceEntries.push({ expr, type: type as DamageType | undefined, label: m.label || 'Buff', critDoubles: true });
+    }
+    toggleNotes.push(`${typeof m.value === 'number' ? formatSigned(m.value) : m.value} DMG`);
+  }
+  if (moment.offhand && (action.abilityModForGraze ?? 0) > 0 && modifiersFor(attacker, 'offhand_ability_damage', tags).length === 0) {
+    toggleDmgDelta -= action.abilityModForGraze!;
+    toggleNotes.push('Extra Light attack');
+  }
+
   // For non-synthesized actions (monster/species/spell attacks), include flat damage_bonus from buffs (avoid double-counting wpn-*)
   if (!action.id.startsWith('wpn-')) {
     const flatBuffDmg = getFlatModifierBonus(attacker, 'damage_bonus');
@@ -622,19 +653,21 @@ export function resolveAttackAction(
   const bonusDice = getDiceModifierFormulas(attacker, 'attack_bonus');
   const atkExpr = `1d20${formatSigned(atkBonus)}${bonusDice.map((d) => (d.startsWith('+') ? d : `+${d}`)).join('')}`;
 
-  const atkRoll = rollDiceExpression(atkExpr, {
+  const settled = options.settled;
+  const atkRoll = rollDiceExpression(settled ? `${settled.d20}${atkExpr.slice(4)}${formatSigned(settled.bonus)}` : atkExpr, {
     label: `${action.name} Attack${toggleNotes.length ? ` [${toggleNotes.join(', ')}]` : ''}`,
     actorName: attacker.name,
     actorId: attacker.id,
-    mode,
+    mode: settled ? 'normal' : mode,
     targetName: target.name,
     rng: options.rng,
   });
 
-  const keptD20 = atkRoll.groups[0]?.dice.find((d) => d.kept)?.value ?? atkRoll.total;
-  const critThreshold = getCritThreshold(attacker);
+  const keptD20 = settled?.d20 ?? atkRoll.groups[0]?.dice.find((d) => d.kept)?.value ?? atkRoll.total;
+  const critThreshold = getCritThreshold(attacker, tags);
 
-  const coverBonus = getCoverBonus(target);
+  const piercesCover = action.ignoresCover || modifiersFor(attacker, 'spell_pierces_cover', tags).length > 0;
+  const coverBonus = piercesCover ? 0 : getCoverBonus(target);
   const effectiveTargetAc = target.ac + coverBonus;
   if (coverBonus > 0) {
     toggleNotes.push(coverBonus === 2 ? 'Half Cover +2 AC' : '3/4 Cover +5 AC');
@@ -650,16 +683,31 @@ export function resolveAttackAction(
   const isFumble = Boolean(atkRoll.isFumble || keptD20 === 1);
   const hit = !isFumble && (isCrit || atkRoll.total >= effectiveTargetAc);
 
-  const dmgType = action.damageType || 'slashing';
+  const features = applyHitRules(rulesForAttack(stateFor(), hit ? 'hit' : 'miss'), stateFor(), {
+    targetTokenId,
+    attackerTokenId: options.attackerTokenId,
+    makePrompt: (trigger) => createPendingPromptFromTrigger(trigger, targetTokenId, target.name, options.attackerTokenId, options.rng),
+  });
+  if (hit) {
+    for (const extra of features.damage) bonusDiceEntries.push({ ...extra, critDoubles: true });
+    toggleNotes.push(...features.notes);
+  }
+
+  const dmgType = features.changeType || action.damageType || 'slashing';
   let dmgTotal = 0;
   const dmgExpr = action.damageDice || '1d4';
   const dmgParts: string[] = [];
   const typedParts: DamagePart[] = [];
   if (hit && action.damageDice) {
+    const floor = modifiersFor(attacker, 'damage_dice_floor', tags)[0]?.value;
+    const weaponDice = floor ? action.damageDice.replace(/(\d+d\d+)/g, `$1${floor}`) : action.damageDice;
     const finalDmgExpr =
-      toggleDmgDelta !== 0
-        ? `${action.damageDice}${toggleDmgDelta > 0 ? `+${toggleDmgDelta}` : toggleDmgDelta}`
-        : action.damageDice;
+      toggleDmgDelta !== 0 ? `${weaponDice}${toggleDmgDelta > 0 ? `+${toggleDmgDelta}` : toggleDmgDelta}` : weaponDice;
+    const extraCritDice = isCrit ? Math.max(0, ...modifiersFor(attacker, 'crit_dice', tags).map((m) => Number(m.value))) : 0;
+    const weaponDie = action.damageDice.match(/\d+(d\d+)/)?.[1];
+    if (extraCritDice > 0 && weaponDie) {
+      bonusDiceEntries.push({ expr: `${extraCritDice}${weaponDie}`, label: 'Brutal Critical', critDoubles: false });
+    }
     const dmgRoll = rollDiceExpression(finalDmgExpr, {
       label: `${action.name} Damage`,
       actorName: attacker.name,
@@ -696,6 +744,7 @@ export function resolveAttackAction(
       autoPrompts.push(createPendingPromptFromTrigger(trig, targetTokenId, target.name, options.attackerTokenId, options.rng));
     }
   }
+  if (hit) autoPrompts.push(...features.prompts);
 
   const reactionPrompts: ReactionPrompt[] = [];
   if (keptD20 === 1 && hasRerollNat1(attacker)) {
@@ -854,6 +903,9 @@ export function resolveAttackAction(
     consumedResourceIds,
     resetToggleIds,
     masteryEffects,
+    features,
+    tags,
+    mode,
   };
 }
 
@@ -905,15 +957,6 @@ const HEALS_WITH_MODIFIER = /^(mass )?(cure wounds|healing word)$|^prayer of hea
 /** Characters saved before this rule existed have no flag, so the common healing spells are known by name. */
 const healAddsSpellMod = (spell: ActorSpellEntry): boolean => spell.healAddsMod ?? HEALS_WITH_MODIFIER.test(spell.name);
 
-/** "1d8+2" three times is "3d8+6". */
-function multiplyDice(expr: string, times: number): string {
-  return expr
-    .replace(/\s+/g, '')
-    .replace(/(\d+)d(\d+)|(\d+)/g, (_, count, sides, flat) =>
-      sides ? `${Number(count) * times}d${sides}` : String(Number(flat) * times)
-    );
-}
-
 export function resolveSpellCast(
   caster: ActorSheet,
   spell: ActorSpellEntry,
@@ -922,6 +965,10 @@ export function resolveSpellCast(
     casterTokenId?: string;
     slotLevel?: number;
     rng?: (sides: number) => number;
+    /** What the caster's features change, already worked out. */
+    plan?: CastPlan;
+    /** Attack rolls are made by the caller instead. */
+    skipAttacks?: boolean;
   } = {}
 ): {
   logs: CombatLogEntry[];
@@ -930,132 +977,144 @@ export function resolveSpellCast(
   /** Damage that needs no roll to hit, such as Magic Missile, split between its targets. */
   autoHits?: { tokenId: string; amount: number; damageType: DamageType }[];
   reactionPrompts?: ReactionPrompt[];
+  /** HP each target regains. */
+  healing?: number;
+  tempHp?: { tokenIds: string[]; amount: number };
 } {
-  const dc = getSpellSaveDc(caster);
-  const atkBonus = getSpellAttackBonus(caster);
-  const logs: CombatLogEntry[] = [];
-
-  // Scale damage and healing with the slot level, and cantrips with the caster's level
   const castLevel = options.slotLevel ?? spell.level;
-  const upcastSteps = Math.floor(Math.max(0, castLevel - spell.level) / (spell.upcastEvery || 1));
-  const upcast = (dice: string | undefined) =>
-    dice && spell.upcastDice && upcastSteps > 0 ? `${dice}+${multiplyDice(spell.upcastDice, upcastSteps)}` : dice;
-  const scaledDmgDice = spell.level === 0 ? cantripDiceAtLevel(spell, caster.level) : upcast(spell.damageDice);
-
-  // Healing spell
-  if (spell.healDice) {
-    const healMod = healAddsSpellMod(spell)
-      ? abilityMod(getEffectiveAbilities(caster)[caster.spellcastingAbility || 'wis'])
-      : 0;
-    const healRoll = rollDiceExpression(`${upcast(spell.healDice)}${healMod ? formatSigned(healMod) : ''}`, {
-      label: `${spell.name} Heal`,
-      actorName: caster.name,
-      rng: options.rng,
-    });
+  const plan = options.plan ?? planCast(caster, spell, castLevel);
+  spell = plan.spell;
+  const casterId = options.casterTokenId || caster.id;
+  const dc = getSpellSaveDc(caster);
+  const steps = slotSteps(spell, castLevel);
+  const scaledDmgDice = spellDamageDice(caster, spell, castLevel);
+  const longer = plan.doubleDuration ? 2 : 1;
+  const logs: CombatLogEntry[] = [];
+  const addLog = (entry: Partial<CombatLogEntry> & Pick<CombatLogEntry, 'kind' | 'title' | 'body'>) =>
     logs.push({
       id: `log-sp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       timestamp: Date.now(),
       actorName: caster.name,
       actorTokenId: options.casterTokenId,
+      ...entry,
+    });
+  const withNotes = (text: string) => (plan.notes.length > 0 ? `${text} [${plan.notes.join(', ')}]` : text);
+  const names = targets.map((t) => t.actor.name).join(', ');
+
+  // What stays on creatures, whatever else the spell does
+  const appliedEffects = spellEffects(caster, spell, castLevel, targets, casterId, longer);
+  const tempDice = upcastDice(spell.tempHp, spell.tempHpPerSlot, Math.max(0, castLevel - spell.level));
+  const tempRoll = tempDice
+    ? rollDiceExpression(tempDice.includes('d') ? tempDice : `0d4+${tempDice}`, { label: `${spell.name} Temp HP`, actorName: caster.name, rng: options.rng })
+    : undefined;
+  const lasting = {
+    ...(appliedEffects.length > 0 ? { appliedEffects } : {}),
+    ...(tempRoll ? { tempHp: { tokenIds: targets.length > 0 ? targets.map((t) => t.tokenId) : [casterId], amount: tempRoll.total } } : {}),
+  };
+
+  // Healing spell
+  if (spell.healDice) {
+    const healMod = healAddsSpellMod(spell) ? spellMod(caster) : 0;
+    const healRoll = rollDiceExpression(`${upcastDice(spell.healDice, spell.upcastDice, steps)}${healMod ? formatSigned(healMod) : ''}`, {
+      label: `${spell.name} Heal`,
+      actorName: caster.name,
+      rng: plan.maxHeal ? (sides) => sides : options.rng,
+    });
+    const healing = healRoll.total + plan.healBonus;
+    addLog({
       kind: 'heal',
       title: `${caster.name} casts ${spell.name} (Heal)`,
-      body: `Restored ${healRoll.total} HP${upcastSteps > 0 ? ` with a level ${castLevel} slot` : ''}${targets.length ? ` to ${targets.map((t) => t.actor.name).join(', ')}` : ''}`,
+      body: withNotes(`Restored ${healing} HP${steps > 0 ? ` with a level ${castLevel} slot` : ''}${targets.length ? ` to ${names}` : ''}`),
       roll: healRoll,
     });
-    return { logs };
+    return { logs, healing, ...lasting };
   }
 
   // Spell Attack
   if (spell.attackType) {
     const reactionPrompts: ReactionPrompt[] = [];
-    for (const t of targets) {
-      const actionLike: MonsterAction = {
-        id: spell.spellId,
-        name: spell.name,
-        category: 'action',
-        attackBonus: atkBonus,
-        attackType: 'spell',
-        damageDice: scaledDmgDice,
-        damageType: spell.damageType || 'force',
-        description: spell.description,
-      };
-      const res = resolveAttackAction(caster, t.actor, t.tokenId, actionLike, {
-        attackerTokenId: options.casterTokenId,
-        rng: options.rng,
+    const autoHits: { tokenId: string; amount: number; damageType: DamageType }[] = [];
+    const action = spellAttackAction(caster, spell, castLevel);
+    if (!options.skipAttacks) {
+      const rng = damageRng(plan, options.rng);
+      spreadAttacks(targets, spellAttackCount(caster, spell, castLevel)).forEach((t, i) => {
+        const strike = i === 0 && plan.damageBonus && action.damageDice ? { ...action, damageDice: `${action.damageDice}${formatSigned(plan.damageBonus)}` } : action;
+        const res = resolveAttackAction(caster, t.actor, t.tokenId, strike, { attackerTokenId: options.casterTokenId, rng });
+        logs.push(res.log);
+        reactionPrompts.push(...res.reactionPrompts);
       });
-      logs.push(res.log);
-      reactionPrompts.push(...res.reactionPrompts);
     }
-    return { logs, reactionPrompts };
+    return { logs, reactionPrompts, autoHits, ...lasting };
   }
+
+  const rollDamage = () =>
+    scaledDmgDice
+      ? rollDiceExpression(`${scaledDmgDice}${plan.damageBonus ? formatSigned(plan.damageBonus) : ''}`, {
+          label: `${spell.name} Damage`,
+          actorName: caster.name,
+          rng: damageRng(plan, options.rng),
+        })
+      : undefined;
 
   // Save-based Spell (Single or AoE!)
   if (spell.saveAbility) {
-    const rolledDamage = scaledDmgDice
-      ? rollDiceExpression(scaledDmgDice, {
-          label: `${spell.name} Damage`,
-          actorName: caster.name,
-          rng: options.rng,
-        }).total
-      : undefined;
+    const ability = spell.saveAbility;
+    const rolledDamage = rollDamage()?.total;
+    const halfOnSuccess = spell.halfOnSave || (plan.halfOnMiss && Boolean(scaledDmgDice)) || undefined;
+    const conditionDuration = spell.conditionDuration && spell.conditionDuration * longer;
+    const spared = new Set(targets.filter((t) => t.actor.kind === caster.kind).slice(0, plan.spare).map((t) => t.tokenId));
+    const hardest = plan.saveDisadvantage ? targets.find((t) => t.actor.kind !== caster.kind) : undefined;
 
     const promptTargets: PendingCheckTarget[] = targets.map((t) => ({
       tokenId: t.tokenId,
       tokenName: t.actor.name,
-      ability: spell.saveAbility!,
+      ability,
       dc,
       damageType: spell.damageType,
       conditionToApply: spell.conditionOnFail,
-      conditionDuration: spell.conditionDuration,
+      conditionDuration,
+      ...(spared.has(t.tokenId) ? { spared: true, sparedHalf: plan.spareHalf && spell.halfOnSave } : {}),
+      ...(t === hardest ? { rollMode: 'dis' as const } : {}),
     }));
 
     const pendingPrompt: PendingCheckPrompt = {
       id: `sp-prompt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      title: `${spell.name} (DC ${dc} ${spell.saveAbility.toUpperCase()} Save)`,
+      title: `${spell.name} (DC ${dc} ${ability.toUpperCase()} Save)`,
       sourceName: spell.name,
       sourceTokenId: options.casterTokenId,
       checkType: 'save',
       dc,
-      ability: spell.saveAbility,
+      ability,
       damageDice: scaledDmgDice,
       rolledDamage,
       damageType: spell.damageType,
-      halfOnSuccess: spell.halfOnSave,
+      halfOnSuccess,
       conditionOnFail: spell.conditionOnFail,
-      conditionDuration: spell.conditionDuration,
+      conditionDuration,
       repeatSaveTiming: spell.autoTriggers?.some((t) => t.repeatSaveEndOfTurn) ? 'end_of_turn' : undefined,
       targets: promptTargets,
       createdAt: Date.now(),
     };
 
-    logs.push({
-      id: `log-sp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      timestamp: Date.now(),
-      actorName: caster.name,
-      actorTokenId: options.casterTokenId,
+    addLog({
       kind: 'spell',
       title: `${caster.name} casts ${spell.name}${spell.aoe ? ` (${spell.aoe.shape.toUpperCase()} ${spell.aoe.sizeFt} ft)` : ''}`,
-      body: `DC ${dc} ${spell.saveAbility.toUpperCase()} Save${rolledDamage ? ` • ${rolledDamage} ${spell.damageType} (${spell.halfOnSave ? 'Half on a success' : 'none on a success'})` : ''}${spell.conditionOnFail ? ` • Fail: ${spell.conditionOnFail}` : ''} • ${targets.length} targets`,
+      body: withNotes(
+        `DC ${dc} ${ability.toUpperCase()} Save${rolledDamage ? ` • ${rolledDamage} ${spell.damageType} (${halfOnSuccess ? 'Half on a success' : 'none on a success'})` : ''}${spell.conditionOnFail ? ` • Fail: ${spell.conditionOnFail}` : ''} • ${targets.length} targets`
+      ),
       pendingPromptId: pendingPrompt.id,
     });
 
-    return { logs, pendingPrompt };
+    return { logs, pendingPrompt, ...lasting };
   }
 
   // Auto-hit spell like Magic Missile or Utility
-  if (scaledDmgDice) {
-    const roll = rollDiceExpression(scaledDmgDice, {
-      label: `${spell.name}`,
-      actorName: caster.name,
-      rng: options.rng,
-    });
-    logs.push({
-      id: `log-sp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      timestamp: Date.now(),
-      actorName: caster.name,
+  const roll = rollDamage();
+  if (roll) {
+    addLog({
       kind: 'spell',
       title: `${caster.name} casts ${spell.name}`,
-      body: `Hits automatically: ${roll.total} ${spell.damageType || 'force'}${targets.length ? ` to ${targets.map((t) => t.actor.name).join(', ')}` : ''}`,
+      body: withNotes(`Hits automatically: ${roll.total} ${spell.damageType || 'force'}${targets.length ? ` to ${names}` : ''}`),
       roll,
     });
     const share = Math.floor(roll.total / Math.max(1, targets.length));
@@ -1067,51 +1126,42 @@ export function resolveSpellCast(
         amount: share + (i < rest ? 1 : 0),
         damageType: spell.damageType || 'force',
       })),
+      ...lasting,
     };
   }
 
-  if (spell.grantsEffect) {
-    const eff: ActiveEffect = {
-      id: `eff-sp-${spell.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-      name: spell.grantsEffect.name,
-      source: spell.name,
-      enabled: true,
-      durationRounds: spell.grantsEffect.durationRounds,
-      linkedConcentration: spell.concentration ? spell.name : undefined,
-      modifiers: spell.grantsEffect.modifiers,
-    };
-    const targetTokenIds =
-      spell.grantsEffect.targetScope === 'self'
-        ? options.casterTokenId
-          ? [options.casterTokenId]
-          : [caster.id]
-        : targets.length > 0
-          ? targets.map((t) => t.tokenId)
-          : options.casterTokenId
-            ? [options.casterTokenId]
-            : [caster.id];
-    const modSummary = eff.modifiers.map((m) => `${m.target} ${m.value}`).join(', ');
-    logs.push({
-      id: `log-sp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      timestamp: Date.now(),
-      actorName: caster.name,
-      actorTokenId: options.casterTokenId,
+  const [main] = appliedEffects;
+  if (main || tempRoll) {
+    const mods = (main?.effect.modifiers || []).map((m) => `${m.target} ${m.value}`).join(', ');
+    addLog({
       kind: 'spell',
       title: `${caster.name} casts ${spell.name} (Buff)`,
-      body: `Applied Active Effect "${eff.name}" [${modSummary}]${eff.durationRounds ? ` • ${eff.durationRounds} rounds` : ''}${spell.concentration ? ' • Concentration' : ''} to ${targetTokenIds.length} targets`,
+      body: [
+        main ? `Applied Active Effect "${main.effect.name}"${mods ? ` [${mods}]` : ''} to ${main.targetTokenIds.length} targets` : '',
+        tempRoll ? `${tempRoll.total} Temp HP` : '',
+        main?.effect.durationRounds ? `${main.effect.durationRounds} rounds` : '',
+        spell.concentration ? 'Concentration' : '',
+      ].filter(Boolean).join(' • '),
+      roll: tempRoll?.groups.some((g) => g.count > 0) ? tempRoll : undefined,
     });
-    return { logs, appliedEffects: [{ targetTokenIds, effect: eff }] };
+    return { logs, ...lasting };
   }
 
-  logs.push({
-    id: `log-sp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    timestamp: Date.now(),
-    actorName: caster.name,
+  addLog({
     kind: 'spell',
     title: `${caster.name} casts ${spell.name}`,
     body: spell.concentration ? `Started Concentration on ${spell.name}` : spell.description.slice(0, 120),
   });
   return { logs };
+}
+
+/** Damage a creature takes from a save's result, with Evasion counted. */
+export function damageAfterSave(prompt: PendingCheckPrompt, actor: ActorSheet, ability: AbilityKey, passed: boolean): number {
+  const full = prompt.rolledDamage || 0;
+  const half = Math.floor(full / 2);
+  const evades = prompt.halfOnSuccess && ability === 'dex' && modifiersFor(actor, 'evasion', new Set()).length > 0;
+  if (evades) return passed ? 0 : half;
+  return passed ? (prompt.halfOnSuccess ? half : 0) : full;
 }
 
 /**
@@ -1127,6 +1177,15 @@ export function rollTargetInPrompt(
   const targets = prompt.targets.map((t) => {
     if (t.tokenId !== targetTokenId) return t;
 
+    // Allies left out of the area by Sculpt Spells or Careful Spell succeed without rolling.
+    if (t.spared) {
+      return {
+        ...t, rolled: true, d20: 20, modifier: 0, total: t.dc, passed: true, conditionToApply: undefined, damageType: prompt.damageType,
+        damageToApply: t.sparedHalf ? damageAfterSave(prompt, targetActor, t.ability, true) : 0,
+      };
+    }
+
+    const isSave = prompt.checkType === 'save' || prompt.checkType === 'concentration';
     const autoFail =
       prompt.checkType === 'save' &&
       (t.ability === 'str' || t.ability === 'dex') &&
@@ -1135,7 +1194,6 @@ export function rollTargetInPrompt(
         hasCondition(targetActor, 'Unconscious') ||
         hasCondition(targetActor, 'Petrified'));
 
-    let mode: 'normal' | 'adv' | 'dis' = 'normal';
     const condFail = (prompt.conditionOnFail || '').toLowerCase();
     const dmgType = (prompt.damageType || '').toLowerCase();
     const isMentalSave = t.ability === 'int' || t.ability === 'wis' || t.ability === 'cha';
@@ -1144,59 +1202,53 @@ export function rollTargetInPrompt(
       (/spell|magic|breath|charm|fright/i.test(prompt.sourceName || '') ||
         /spell|magic|charm|fright/i.test(prompt.title || ''));
 
-    if (t.isConcentration && hasConcentrationAdvantage(targetActor)) {
-      mode = 'adv';
-    } else if (
-      prompt.checkType === 'save' &&
-      (hasAdvantageOn(targetActor, 'save_all') ||
-        ((condFail === 'poisoned' || dmgType === 'poison') && hasAdvantageOn(targetActor, 'save_poison')) ||
-        (condFail === 'charmed' && hasAdvantageOn(targetActor, 'save_charmed')) ||
-        (condFail === 'frightened' && hasAdvantageOn(targetActor, 'save_frightened')) ||
-        (isMentalSave && isMagicPrompt && hasAdvantageOn(targetActor, 'save_magic_mental')))
-    ) {
-      mode = 'adv';
-    } else if (prompt.checkType === 'save' && t.ability === 'dex' && hasCondition(targetActor, 'Restrained')) {
-      mode = 'dis';
-    } else if (prompt.checkType === 'ability_check' && (hasCondition(targetActor, 'Poisoned') || hasCondition(targetActor, 'Frightened'))) {
-      mode = 'dis';
-    }
+    const rules = getD20Rules(targetActor, {
+      kind: t.isDeathSave ? 'death' : isSave ? 'save' : 'check',
+      ability: t.ability,
+      skill: isSave || t.isDeathSave ? undefined : t.skill,
+    });
+    const special =
+      (t.isConcentration && hasConcentrationAdvantage(targetActor)) ||
+      (prompt.checkType === 'save' &&
+        (((condFail === 'poisoned' || dmgType === 'poison') && hasAdvantageOn(targetActor, 'save_poison')) ||
+          (condFail === 'charmed' && hasAdvantageOn(targetActor, 'save_charmed')) ||
+          (condFail === 'frightened' && hasAdvantageOn(targetActor, 'save_frightened')) ||
+          (isMentalSave && isMagicPrompt && hasAdvantageOn(targetActor, 'save_magic_mental'))));
+    const adv = special || rules.mode === 'adv' || t.rollMode === 'adv';
+    const dis = rules.mode === 'dis' || t.rollMode === 'dis';
+    const mode = adv === dis ? 'normal' : adv ? 'adv' : 'dis';
 
     const baseMod =
       prompt.checkType === 'ability_check' || prompt.checkType === 'contested_check'
         ? t.skill
           ? getSkillModifier(targetActor, t.skill)
           : getAbilityCheckModifier(targetActor, t.ability)
-        : getSaveModifier(targetActor, t.ability);
+        : t.isDeathSave
+          ? 0
+          : getSaveModifier(targetActor, t.ability);
     const coverDexBonus =
       prompt.checkType === 'save' && t.ability === 'dex' ? getCoverBonus(targetActor) : 0;
-    const mod =
-      baseMod +
-      (prompt.checkType === 'save' && options?.extraSaveBonus ? options.extraSaveBonus : 0) +
-      coverDexBonus;
+    const mod = baseMod + (isSave && options?.extraSaveBonus ? options.extraSaveBonus : 0) + coverDexBonus;
 
     const saveBonusDice = prompt.checkType === 'save' ? getDiceModifierFormulas(targetActor, 'save_bonus') : [];
-    const expr = `1d20${formatSigned(mod)}${saveBonusDice.map((d) => (d.startsWith('+') ? d : `+${d}`)).join('')}`;
+    const expr = `1d20${rules.d20Floor ? `mi${rules.d20Floor}` : ''}${formatSigned(mod)}${saveBonusDice.map((d) => (d.startsWith('+') ? d : `+${d}`)).join('')}`;
     const roll = rollDiceExpression(expr, { mode, dc: t.dc, rng });
-    const d20 = roll.groups[0]?.dice.find((d) => d.kept)?.value ?? roll.total;
-    const passed = autoFail ? false : roll.total >= t.dc;
-
-    let damageToApply = 0;
-    if (prompt.rolledDamage) {
-      damageToApply = passed
-        ? prompt.halfOnSuccess
-          ? Math.floor(prompt.rolledDamage / 2)
-          : 0
-        : prompt.rolledDamage;
-    }
+    let d20 = roll.groups[0]?.dice.find((d) => d.kept)?.value ?? roll.total;
+    // Survivor lets a death save of 18 or more count as a 20.
+    const deathCrit = t.isDeathSave ? modifiersFor(targetActor, 'death_save_crit', new Set())[0]?.value : undefined;
+    if (deathCrit && d20 >= Number(deathCrit)) d20 = 20;
+    const total = Math.max(roll.total, rules.totalFloor ?? 0);
+    const passed = autoFail ? false : total >= t.dc;
 
     return {
       ...t,
       rolled: true,
       d20,
       modifier: mod,
-      total: autoFail ? 0 : roll.total,
+      total: autoFail ? 0 : total,
+      autoFailed: autoFail || undefined,
       passed,
-      damageToApply,
+      damageToApply: damageAfterSave(prompt, targetActor, t.ability, passed),
       damageType: prompt.damageType,
       conditionToApply: !passed ? prompt.conditionOnFail : undefined,
       conditionDuration: !passed ? prompt.conditionDuration : undefined,

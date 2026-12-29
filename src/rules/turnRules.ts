@@ -8,7 +8,8 @@ import type {
   SceneTokenItem,
   TurnUsage,
 } from '../types/dnd';
-import { hasCondition } from './actorMath';
+import { compileFeatures } from '../engine/compileFeatures';
+import { collectActiveModifiers, hasCondition } from './actorMath';
 import { buildWeaponActionsFromInventory } from './inventoryEngine';
 import { DEFAULT_PX_PER_5FT } from './spatialEngine';
 
@@ -71,6 +72,9 @@ export function checkAttackRange(action: Pick<MonsterAction, 'reachOrRange' | 'a
 export function spellRangeFt(range: string | undefined): number | undefined {
   const text = (range || '').toLowerCase();
   if (text.startsWith('touch')) return 5;
+  // "Self (120 ft)" is a spell on the caster whose attack reaches that far.
+  const fromSelf = text.match(/^self \((\d+) ft\)$/);
+  if (fromSelf) return Number(fromSelf[1]);
   if (text.startsWith('self') || !text) return undefined;
   const miles = text.match(/([\d.]+)\s*mile/);
   if (miles) return Number(miles[1]) * 5280;
@@ -85,11 +89,7 @@ export const isWithinSpellRange = (range: string | undefined, gapFt: number): bo
 
 /** Attacks made with one Attack action: Extra Attack for characters, the Multiattack count for monsters. */
 export function attacksPerAction(actor: ActorSheet): number {
-  let best = 1;
-  for (const c of actor.classes) {
-    if (c.className === 'Fighter') best = Math.max(best, c.level >= 20 ? 4 : c.level >= 11 ? 3 : c.level >= 5 ? 2 : 1);
-    if (['Barbarian', 'Monk', 'Paladin', 'Ranger'].includes(c.className) && c.level >= 5) best = Math.max(best, 2);
-  }
+  let best = compileFeatures(actor).attacks;
   for (const a of actor.actions) {
     if (/^extra attack/i.test(a.name)) best = Math.max(best, 2);
     if (a.multiattackRefs) best = Math.max(best, a.multiattackRefs.length);
@@ -124,7 +124,7 @@ const hasteActions = (actor: ActorSheet) =>
 export function spendTurnCost(
   actor: ActorSheet,
   cost: ActionCost,
-  options: { attacks?: number; light?: boolean; nick?: boolean } = {}
+  options: { attacks?: number; light?: boolean; nick?: boolean; melee?: boolean } = {}
 ): { usage: TurnUsage; error?: string } {
   const usage = getTurnUsage(actor);
   const actionsAllowed = 1 + usage.extraActions + hasteActions(actor);
@@ -143,6 +143,9 @@ export function spendTurnCost(
   }
 
   const perAction = attacksPerAction(actor);
+  // Some features allow one more attack as a Bonus Action, such as the 2014 Frenzy.
+  const bonusAttack =
+    options.light || collectActiveModifiers(actor).some((m) => m.target === 'bonus_attack' && (m.value !== 'melee' || options.melee));
   let next = usage;
   let error: string | undefined;
   for (let i = 0; i < (options.attacks ?? 1); i++) {
@@ -150,7 +153,7 @@ export function spendTurnCost(
     else if (next.actionsUsed < actionsAllowed) {
       next = { ...next, actionsUsed: next.actionsUsed + 1, attacksLeft: perAction - 1 };
     } else if (options.nick && !next.nickUsed) next = { ...next, nickUsed: true };
-    else if (options.light && !next.bonusUsed) next = { ...next, bonusUsed: true };
+    else if (bonusAttack && !next.bonusUsed) next = { ...next, bonusUsed: true };
     else error = `All ${perAction * actionsAllowed} attack${perAction * actionsAllowed === 1 ? '' : 's'} already made this turn`;
   }
   return { usage: next, error };
@@ -166,7 +169,10 @@ export function cannotActReason(actor: ActorSheet): string | undefined {
   return blocker ? `${actor.name} is ${blocker}` : undefined;
 }
 
-export const canReact = (actor: ActorSheet): boolean => !cannotActReason(actor) && !actor.turnUsage?.reactionUsed;
+export const canReact = (actor: ActorSheet): boolean =>
+  !cannotActReason(actor) &&
+  !actor.turnUsage?.reactionUsed &&
+  !collectActiveModifiers(actor).some((m) => m.target === 'no_opportunity' && m.value === 'all');
 
 export const areLimitsEnforced = (settings: RoomSettings, role: 'GM' | 'PLAYER'): boolean =>
   role === 'PLAYER' && settings.enforceLimits !== false;
@@ -230,11 +236,12 @@ export function findOpportunityAttacks(
   const moverActor = actors[mover.metadata.actorId as string];
   if (!moverActor || moverActor.hp <= 0) return [];
   if (moverActor.activeEffects.some((e) => e.enabled && /disengage/i.test(e.name))) return [];
+  const cannotStrike = (a: ActorSheet) => collectActiveModifiers(a).some((m) => m.target === 'no_opportunity');
 
   const found: OpportunityAttack[] = [];
   for (const other of tokens) {
     const reactor = actors[other.metadata.actorId as string];
-    if (other.id === mover.id || !reactor || reactor.kind === moverActor.kind || !canReact(reactor)) continue;
+    if (other.id === mover.id || !reactor || reactor.kind === moverActor.kind || !canReact(reactor) || cannotStrike(reactor)) continue;
     const attack = bestMeleeAttack(reactor);
     if (!attack) continue;
     const reachFt = Math.max(

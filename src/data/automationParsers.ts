@@ -18,6 +18,7 @@ import type {
   WeaponMasteryType,
 } from '../types/dnd';
 
+import { readSpell } from './spellReader';
 import { plain5eText } from './tagParser';
 
 const DAMAGE_TYPES: DamageType[] = [
@@ -766,7 +767,17 @@ export function enrichMagicItemAutomation(item: Item5e): Item5e {
   };
 }
 
+const markGrant = (name: string, type: DamageType): SpellEffectGrant => ({
+  name,
+  targetScope: 'targets',
+  durationRounds: 600,
+  marks: true,
+  modifiers: [{ target: 'damage_bonus', value: `+1d6 ${type}`, label: name }],
+});
+
 const CURATED_SPELL_BUFFS: Record<string, SpellEffectGrant> = {
+  "hunter's mark": markGrant("Hunter's Mark", 'force'),
+  hex: markGrant('Hex', 'necrotic'),
   bless: {
     name: 'Bless',
     targetScope: 'targets',
@@ -824,18 +835,6 @@ const CURATED_SPELL_BUFFS: Record<string, SpellEffectGrant> = {
     durationRounds: 600,
     modifiers: [{ target: 'ac_set', value: 16 }],
   },
-  "hunter's mark": {
-    name: "Hunter's Mark (+1d6)",
-    targetScope: 'self',
-    durationRounds: 600,
-    modifiers: [{ target: 'damage_bonus', value: '+1d6' }],
-  },
-  hex: {
-    name: 'Hex (+1d6)',
-    targetScope: 'self',
-    durationRounds: 600,
-    modifiers: [{ target: 'damage_bonus', value: '+1d6' }],
-  },
   'divine favor': {
     name: 'Divine Favor (+1d4)',
     targetScope: 'self',
@@ -881,7 +880,8 @@ const CURATED_SPELL_BUFFS: Record<string, SpellEffectGrant> = {
  */
 export function enrichSpellAutomation(spell: Spell5e): Spell5e {
   const lowerName = spell.name.trim().toLowerCase();
-  let nextSpell = spell;
+  const read = readSpell(spell);
+  let nextSpell = read.spell;
 
   if (!nextSpell.grantsAuraOrZone) {
     const CURATED_AURA_ZONES: Record<string, Spell5e['grantsAuraOrZone']> = {
@@ -946,11 +946,9 @@ export function enrichSpellAutomation(spell: Spell5e): Spell5e {
         linkedConcentration: spell.name,
         turnTrigger: {
           timing: 'start_of_turn',
-          saveAbility: 'dex',
-          saveDc: 30,
+          saveDc: 0,
           damageDice: '4d4',
           damageType: 'slashing',
-          halfOnSave: true,
         },
       },
     };
@@ -958,14 +956,22 @@ export function enrichSpellAutomation(spell: Spell5e): Spell5e {
     if (az) nextSpell = { ...nextSpell, grantsAuraOrZone: az };
   }
 
-  if (nextSpell.grantsEffect) return nextSpell;
+  if (nextSpell.grantsEffect?.marks) return nextSpell;
   const curated = CURATED_SPELL_BUFFS[lowerName];
   if (curated) {
-    return { ...nextSpell, grantsEffect: { ...curated, modifiers: [...curated.modifiers] } };
+    const grantsEffect = { ...curated, modifiers: [...curated.modifiers] };
+    if (!curated.marks) return { ...nextSpell, grantsEffect };
+    return {
+      ...nextSpell, grantsEffect, saveAbility: undefined, damageDice: undefined, damageType: undefined,
+      options: [{ name: `Move ${spell.name}`, cost: 'bonus', movesMark: true }],
+    };
   }
 
-  // Generic regex fallback for spells from other books (TCE, XGE, FTD, FRHoF, AU, WoW, etc.)
-  const desc = plain5eText(nextSpell.description);
+  if (nextSpell.grantsAuraOrZone?.passiveModifiers) return nextSpell;
+  if (nextSpell.grantsEffect && nextSpell.grantsEffect.modifiers.length > 0) return nextSpell;
+
+  // Spells from other books
+  const desc = read.castText;
   const mods: ActiveEffectModifier[] = [];
   const acBonus = desc.match(/\+(\d+)\s+bonus to AC\b/i);
   if (acBonus) mods.push({ target: 'ac', value: Number(acBonus[1]) });
@@ -986,6 +992,7 @@ export function enrichSpellAutomation(spell: Spell5e): Spell5e {
         name: nextSpell.name,
         targetScope: /range:\s*self|^\s*self\b/i.test(nextSpell.range) ? 'self' : 'targets',
         durationRounds: nextSpell.concentration ? 10 : undefined,
+        ...nextSpell.grantsEffect,
         modifiers: mods,
       },
     };

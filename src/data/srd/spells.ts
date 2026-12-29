@@ -39,6 +39,7 @@ export const SRD_SPELLS: Spell5e[] = [
     classes: ['Warlock'],
     attackType: 'ranged',
     damageDice: '1d10',
+    cantripBeams: true,
     damageType: 'force',
     description: 'Fire a beam of magical energy. Ranged Spell Attack for {@damage 1d10} force damage (more beams at Lv5/11/17)',
   },

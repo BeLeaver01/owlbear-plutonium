@@ -9,9 +9,12 @@ import type {
 import {
   formatSigned,
   getAbilityCheckModifier,
+  getD20Rules,
+  getInitiativeModifier,
   getSaveModifier,
   getSkillModifier,
   SKILL_TO_ABILITY,
+  type D20Rules,
 } from '../../rules/actorMath';
 
 export interface ParsedAvraeCommand {
@@ -345,6 +348,7 @@ export function executeAvraeCommand(
   const parsed = parseAvraeCommand(input);
   let expr = parsed.expression;
   let label = parsed.raw;
+  let rules: D20Rules = { mode: 'normal' };
 
   if (parsed.commandType === 'check' && actor) {
     const q = parsed.targetQuery.toLowerCase();
@@ -355,6 +359,7 @@ export function executeAvraeCommand(
       const mod = getSkillModifier(actor, skillMatch);
       expr = `1d20${formatSigned(mod)}`;
       label = `${skillMatch.toUpperCase()} Check (${formatSigned(mod)})`;
+      rules = getD20Rules(actor, { kind: 'check', skill: skillMatch });
     } else {
       const ab = (['str', 'dex', 'con', 'int', 'wis', 'cha'] as AbilityKey[]).find((a) =>
         q.startsWith(a)
@@ -363,6 +368,7 @@ export function executeAvraeCommand(
         const mod = getAbilityCheckModifier(actor, ab);
         expr = `1d20${formatSigned(mod)}`;
         label = `${ab.toUpperCase()} Check (${formatSigned(mod)})`;
+        rules = getD20Rules(actor, { kind: 'check', ability: ab });
       }
     }
   } else if (parsed.commandType === 'save' && actor) {
@@ -374,12 +380,19 @@ export function executeAvraeCommand(
       const mod = getSaveModifier(actor, ab);
       expr = `1d20${formatSigned(mod)}`;
       label = `${ab.toUpperCase()} Saving Throw (${formatSigned(mod)})`;
+      rules = getD20Rules(actor, { kind: 'save', ability: ab });
     }
   } else if (parsed.commandType === 'init' && actor) {
-    const mod = actor.initiativeBonus ?? Math.floor((actor.abilities.dex - 10) / 2);
+    const mod = getInitiativeModifier(actor);
+    rules = getD20Rules(actor, { kind: 'initiative' });
     expr = `1d20${formatSigned(mod)}`;
     label = `Initiative (${formatSigned(mod)})`;
   }
+
+  if (rules.d20Floor) expr = expr.replace(/^1d20/, `1d20mi${rules.d20Floor}`);
+  // Advantage from a feature and Disadvantage asked for cancel each other, and the other way round.
+  const asked = parsed.mode === 'ea' ? 'adv' : parsed.mode;
+  const mode = asked === 'normal' ? rules.mode : rules.mode === 'normal' || rules.mode === asked ? parsed.mode : 'normal';
 
   if (parsed.bonus) {
     const bClean = parsed.bonus.startsWith('+') || parsed.bonus.startsWith('-') ? parsed.bonus : `+${parsed.bonus}`;
@@ -390,14 +403,21 @@ export function executeAvraeCommand(
     expr = `${expr}${dClean}`;
   }
 
-  return rollDiceExpression(expr, {
+  const roll = rollDiceExpression(expr, {
     label,
     actorName: actor?.name || 'Roller',
     actorId: actor?.id,
-    mode: parsed.mode,
+    mode,
     dc: parsed.dc,
     targetName: parsed.targetName,
     isCrit: parsed.isCrit,
     rng,
   });
+  if (!rules.totalFloor || roll.total >= rules.totalFloor) return roll;
+  return {
+    ...roll,
+    total: rules.totalFloor,
+    passed: roll.dc === undefined ? undefined : rules.totalFloor >= roll.dc,
+    breakdownText: `${roll.breakdownText}, at least ${rules.totalFloor}`,
+  };
 }

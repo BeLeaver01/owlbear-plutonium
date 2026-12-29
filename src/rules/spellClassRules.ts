@@ -6,6 +6,7 @@ import type {
   ClassName,
   RulesetMode,
   Spell5e,
+  SpellExtras,
   SpellSlotPool,
 } from '../types/dnd';
 import { isEntityBlocked } from '../data/blocklist';
@@ -138,6 +139,13 @@ export function evaluateSpellsForActor(
     });
 }
 
+const EXTRA_KEYS = [
+  'damageTypes', 'damageAddsMod', 'hitCondition', 'attacks', 'attacksPerSlot', 'cantripBeams', 'tempHp', 'tempHpPerSlot', 'ignoresCover', 'options',
+] as const satisfies readonly (keyof SpellExtras)[];
+
+const spellExtrasOf = (spell: SpellExtras): SpellExtras =>
+  Object.fromEntries(EXTRA_KEYS.filter((k) => spell[k] !== undefined).map((k) => [k, spell[k]]));
+
 export function spellToActorEntry(
   spell: Spell5e,
   options: { prepared?: boolean; grantedByDm?: boolean; freeUsesMax?: number } = {}
@@ -165,6 +173,7 @@ export function spellToActorEntry(
     upcastDice: spell.upcastDice,
     upcastEvery: spell.upcastEvery,
     cantripDice: spell.cantripDice,
+    ...spellExtrasOf(spell),
     aoe: spell.aoe,
     conditionOnFail: spell.conditionOnFail,
     conditionDuration: spell.conditionDuration,

@@ -1,3 +1,5 @@
+import type { ReactionRule } from '../engine/featureTypes';
+
 export type RulesetMode = 'both' | '2014' | '2024';
 export type SourceEdition = '2014' | '2024' | 'homebrew';
 
@@ -147,7 +149,10 @@ export interface MonsterAction {
   };
   autoTriggers?: AutoTriggerEffect[];
   /** A condition that lands with the hit itself, with no saving throw (common in 2024 stat blocks). */
-  conditionOnHit?: { name: string; escapeDc?: number };
+  conditionOnHit?: { name: string; escapeDc?: number; rounds?: number; untilTurnOf?: TurnLimit; also?: string[] };
+  /** The user picks one of these damage types; the first counts otherwise. */
+  damageTypes?: DamageType[];
+  ignoresCover?: boolean;
   uses?: {
     current: number;
     max: number;
@@ -163,6 +168,54 @@ export interface MonsterAction {
   abilityModForGraze?: number;
   isLightWeapon?: boolean;
   conditionalTargetBonus?: ConditionalTargetBonus;
+  /** What kind of attack this is, e.g. ["weapon", "melee", "str", "simple"], so features know when they apply. */
+  tags?: string[];
+  /** What a class feature button does beyond healing, saves and damage. */
+  rule?: FeatureButtonRule;
+}
+
+/** The parts of a class feature button that depend on the character, already worked out as numbers. */
+export interface FeatureButtonRule {
+  id: string;
+  poolCost?: number;
+  /** Spends a spell slot of this level instead of, or besides, the pool. */
+  slotLevel?: number;
+  target?: 'self' | 'one' | 'many';
+  maxTargets?: number;
+  rangeFt?: number;
+  /** The user types how much of the pool to spend; healing equals that amount. */
+  askAmount?: boolean;
+  /** Healing or Temp HP shared between the targets, up to half their maximum HP when `toHalf` is set. */
+  share?: boolean;
+  toHalf?: boolean;
+  effect?: Omit<ActiveEffect, 'id' | 'enabled'> & { on: 'self' | 'targets' };
+  endConditions?: string[];
+  /** End only the first of these conditions instead of all of them. */
+  endOne?: boolean;
+  endEffect?: string;
+  regain?: { poolId: string; amount: number };
+  regainSlot?: number;
+  extraAction?: boolean;
+  attacks?: { action: MonsterAction; count: number };
+  onlyTypes?: string[];
+  /** Friendly creatures are left out of the area. */
+  sparesAllies?: boolean;
+  fromSelf?: boolean;
+  oncePerTurn?: boolean;
+  /** Left on creatures by a failed or successful save. */
+  onFail?: ActiveEffect;
+  onPass?: ActiveEffect;
+  pushFt?: number;
+  untilTurnOf?: AppliedCondition['untilTurnOf'];
+  endsOnDamage?: boolean;
+  alsoHeals?: string;
+  /** Damage the target takes with no roll. */
+  hits?: { dice: string; type: DamageType };
+  /** The app cannot check this; it is shown as a reminder. */
+  note?: string;
+  addsTag?: string;
+  /** Moves the spell's mark to the target. */
+  movesMark?: string;
 }
 
 export interface Monster5e extends BaseEntity5e {
@@ -210,6 +263,59 @@ export interface SpellEffectGrant {
   targetScope: 'self' | 'targets';
   durationRounds?: number;
   modifiers: ActiveEffectModifier[];
+  /** The caster's own bonus that counts only against the targets, which carry a mark (Hex, Hunter's Mark). */
+  marks?: boolean;
+  endsWhen?: ActiveEffect['endsWhen'];
+  /** Things to spend while the spell lasts, such as orbiting spheres. The spell ends with the last one. */
+  charges?: { name: string; count: number; perSlot?: number };
+  reactions?: ReactionRule[];
+}
+
+/** One roll a spell makes: when it is cast, or later while it lasts. */
+export interface SpellRoll {
+  attackType?: 'melee' | 'ranged';
+  attacks?: number;
+  saveAbility?: AbilityKey;
+  halfOnSave?: boolean;
+  damageDice?: string;
+  damageType?: DamageType;
+  /** The caster picks one of these. */
+  damageTypes?: DamageType[];
+  damageAddsMod?: boolean;
+  healDice?: string;
+  healAddsMod?: boolean;
+  /** Conditions that land with a hit, with no saving throw. */
+  hitCondition?: { names: string[]; until?: 'start' | 'end' | 'next-end' };
+}
+
+/** What a spell lets its caster do again on later turns, without another slot. */
+export interface SpellOption extends SpellRoll {
+  name: string;
+  cost: 'action' | 'bonus';
+  rangeFt?: number;
+  upcastDice?: string;
+  conditionOnFail?: string;
+  /** Uses one of the spell's charges. */
+  spends?: boolean;
+  endsSpell?: boolean;
+  /** Moves the mark to another creature. */
+  movesMark?: boolean;
+}
+
+/** Parts of a spell beyond a single roll when it is cast. */
+export interface SpellExtras {
+  damageTypes?: DamageType[];
+  damageAddsMod?: boolean;
+  hitCondition?: SpellRoll['hitCondition'];
+  /** Attack rolls in one cast, and how many more for each slot level above the spell's own. */
+  attacks?: number;
+  attacksPerSlot?: number;
+  /** A cantrip that makes one more attack at levels 5, 11 and 17 instead of rolling more dice. */
+  cantripBeams?: boolean;
+  tempHp?: string;
+  tempHpPerSlot?: string;
+  ignoresCover?: boolean;
+  options?: SpellOption[];
 }
 
 export interface MapAuraOrZone {
@@ -238,7 +344,7 @@ export interface MapAuraOrZone {
   };
 }
 
-export interface Spell5e extends BaseEntity5e {
+export interface Spell5e extends BaseEntity5e, SpellExtras {
   category: 'spell';
   level: number; // 0 = cantrip
   school: 'Abjuration' | 'Conjuration' | 'Divination' | 'Enchantment' | 'Evocation' | 'Illusion' | 'Necromancy' | 'Transmutation';
@@ -303,6 +409,8 @@ export interface ResourcePool {
   max: number;
   reset: ResourceResetType;
   scaleWithPb?: boolean;
+  /** Uses that come back on a Short Rest when the pool itself refills on a Long Rest. */
+  shortRestGain?: number;
 }
 
 export interface CombatToggleOption {
@@ -318,6 +426,8 @@ export interface CombatToggleOption {
     | 'divine_smite'
     | 'bonus_dice'
     | 'reckless'
+    /** Carried out by the class feature engine; the id names the rule. */
+    | 'feature'
     | 'custom';
   attackDelta?: number;
   damageDelta?: number;
@@ -344,7 +454,16 @@ export interface ReactionPrompt {
     | 'uncanny_dodge'
     | 'deflect_attacks'
     | 'opportunity_attack'
-    | 'legendary_resistance';
+    | 'legendary_resistance'
+    /** Offered by a class feature; ruleId says which one. */
+    | 'feature';
+  ruleId?: string;
+  /** The attack to roll again when a feature changes a miss. */
+  retry?: { action: MonsterAction; targetTokenId: string; d20: number; otherD20?: number; total: number; ac: number; mode: 'normal' | 'adv' | 'dis' | 'ea'; offhand?: boolean };
+  /** Hit points and effects from just before the damage, so it can be reduced afterwards. */
+  before?: { hp: number; tempHp: number; hpAfter: number; effects: ActiveEffect[] };
+  /** The creature that caused this, such as the attacker. */
+  sourceTokenId?: string;
   /** Who an opportunity attack is made against. */
   targetTokenId?: string;
   /** Results of the spell, held back until everyone who could counter it has answered. */
@@ -413,8 +532,51 @@ export interface ActiveEffectModifier {
     | 'pb_to_initiative'
     | 'pb_to_heavy_damage'
     | 'reroll_nat_1'
-    | 'elven_accuracy';
+    | 'elven_accuracy'
+    // Attacks made against this creature
+    | 'attackers_adv'
+    | 'attackers_dis'
+    | 'attackers_no_adv'
+    // Rolls
+    | 'evasion'
+    | 'skill_floor'
+    | 'str_total_floor'
+    | 'unskilled_bonus'
+    | 'death_save_crit'
+    | 'save_prof'
+    | 'skill_prof'
+    | 'skill_expert'
+    | 'inspiration_die'
+    // Weapons and movement
+    | 'crit_dice'
+    | 'damage_dice_floor'
+    | 'offhand_ability_damage'
+    | 'bonus_attack'
+    | 'no_opportunity'
+    | 'skill_with_str'
+    | 'attunement_slots'
+    | 'monk_die'
+    | 'unarmed_die'
+    | 'fly_speed'
+    | 'climb_speed'
+    | 'swim_speed'
+    | 'extra_attacks'
+    | 'spell_pierces_cover'
+    // A creature that hits this one in melee takes this damage: "2d4 necrotic"
+    | 'melee_thorns'
+    /** 2 for Half Cover, 5 for Three-Quarters Cover. */
+    | 'cover';
   value: number | string; // supports numbers, formulas like "+1d4", or tags like "fire"/"save_poison"
+  /** The roll must carry every one of these tags, e.g. ["weapon", "str"]. Such modifiers never count in general totals. */
+  only?: string[];
+  /** What to call it in the log. */
+  label?: string;
+  /** At most once on each turn. */
+  oncePerTurn?: boolean;
+  /** Counts only against this creature (an actor id). */
+  vs?: string;
+  /** Highest score a "_add" modifier may raise an ability to. */
+  cap?: number;
 }
 
 export interface Item5e extends BaseEntity5e {
@@ -700,7 +862,7 @@ export interface InventoryItem {
   grantedByDm?: boolean;
 }
 
-export interface ActorSpellEntry {
+export interface ActorSpellEntry extends SpellExtras {
   /** Set while casting from a wand or scroll: the item pays instead of a slot. */
   paidByItemId?: string;
   spellId: string;
@@ -715,6 +877,8 @@ export interface ActorSpellEntry {
   grantedByDm?: boolean;
   freeUsesMax?: number;
   freeUsesCurrent?: number;
+  /** The class feature that keeps this spell prepared. */
+  fromFeature?: string;
   /** Cast without spending a slot (monster "At Will" spells). */
   atWill?: boolean;
   attackType?: 'melee' | 'ranged';
@@ -746,6 +910,13 @@ export interface ActorFeatEntry {
   grantsSpells?: string[];
 }
 
+/** Ends at the start or end of a creature's turn. `next` skips the end of the turn it began on. */
+export interface TurnLimit {
+  actorId: string;
+  at: 'start' | 'end';
+  next?: boolean;
+}
+
 export interface ActiveEffect {
   id: string;
   name: string;
@@ -754,10 +925,25 @@ export interface ActiveEffect {
   linkedConcentration?: string;
   enabled: boolean;
   modifiers: ActiveEffectModifier[];
+  /** Ends after the next roll of this kind that it changes. "attacked" is an attack made against the creature. */
+  once?: 'attack' | 'save' | 'check' | 'attacked';
+  /** Ends early when this happens to the creature. */
+  endsWhen?: 'incapacitated' | 'unconscious' | 'damaged' | 'no-temp-hp';
+  /** The effect counts down on this creature's turns instead of its bearer's, e.g. "until your next turn". */
+  untilTurnOf?: TurnLimit;
+  /** Buttons the effect offers while it lasts, such as the healing of a protective spell. */
+  buttons?: MonsterAction[];
+  /** Reactions the bearer may use while it lasts. */
+  reactions?: ReactionRule[];
+  /** Uses that belong to the effect. It ends when they run out, and they go when it ends. */
+  pool?: { id: string; name: string; max: number };
 }
 
 export interface AppliedCondition {
   name: string;
+  /** Ends as soon as the creature takes damage. */
+  endsOnDamage?: boolean;
+  untilTurnOf?: TurnLimit;
   roundsRemaining?: number;
   sourceName?: string;
   repeatSave?: {
@@ -823,6 +1009,8 @@ export interface TurnUsage {
   bonusUsed: boolean;
   reactionUsed: boolean;
   nickUsed?: boolean;
+  /** Rules already used, with the turn they were used on: "once per turn" also counts on other creatures' turns. */
+  ruleTurns?: Record<string, string>;
 }
 
 export interface ActorSheet {
@@ -873,6 +1061,10 @@ export interface ActorSheet {
   spellAttackOverride?: number;
   spellcastingAbility?: AbilityKey;
   spellSlots: SpellSlotPool[];
+  /** Choices made for class features, by feature id: a fighting style, a damage type, skills. */
+  featureChoices?: Record<string, string[]>;
+  /** Rules of features from imported books. Built-in rules are looked up instead of saved. */
+  importedRules?: import('../engine/featureTypes').ImportedRules[];
   feats: ActorFeatEntry[];
   optionalFeatures?: ActorOptionalFeatureEntry[];
   inventory: InventoryItem[];
@@ -891,6 +1083,8 @@ export interface ActorSheet {
   turnUsage?: TurnUsage;
   /** Classes the GM allowed without meeting the ability requirement. */
   allowedMulticlass?: string[];
+  /** Hit points that class features add to maxHp, so they can be updated when levels change. */
+  featureHp?: number;
   tokenUrl?: string;
   notes?: string;
   updatedAt: number;
@@ -907,6 +1101,8 @@ export interface PendingCheckTarget {
   modifier?: number;
   total?: number;
   passed?: boolean;
+  /** Failed without a roll, so nothing can improve the roll. */
+  autoFailed?: boolean;
   applied?: boolean;
   damageToApply?: number;
   damageType?: DamageType;
@@ -915,6 +1111,11 @@ export interface PendingCheckTarget {
   isConcentration?: boolean;
   isDeathSave?: boolean;
   legendaryResistanceUsed?: boolean;
+  /** Succeeds without a roll and takes no damage (Careful Spell, Sculpt Spells). */
+  spared?: boolean;
+  /** Spared, but still takes what a successful save leaves. */
+  sparedHalf?: boolean;
+  rollMode?: 'adv' | 'dis';
   /** A repeat save or escape check that ends this condition on a success. */
   endsConditionOnPass?: string;
   repeatSave?: AppliedCondition['repeatSave'];
@@ -940,6 +1141,12 @@ export interface PendingCheckPrompt {
   resolved?: boolean;
   hideDc?: boolean;
   blindRoll?: boolean;
+  conditionEndsOnDamage?: boolean;
+  conditionUntilTurnOf?: AppliedCondition['untilTurnOf'];
+  /** Effects a failed save leaves on the target. */
+  effectOnFail?: ActiveEffect;
+  effectOnPass?: ActiveEffect;
+  pushOnFailFt?: number;
   requestedByDm?: boolean;
   repeatSaveTiming?: 'start_of_turn' | 'end_of_turn';
   /** This copy had its hidden DC and results removed before it was sent to players. */
@@ -1008,6 +1215,8 @@ export interface CombatLogEntry {
     damageDice: string;
     applied?: boolean;
     grazeApplied?: boolean;
+    /** What kind of attack it was, for reactions that only stop some. */
+    tags?: string[];
     blockedByShield?: boolean;
     /** Damage by type, so each part meets its own resistance. */
     parts?: DamagePart[];
@@ -1044,8 +1253,15 @@ export interface DamagePart {
 
 /** A change to a creature that only the GM's window may make. Players' windows send these as requests. */
 export type GmCommand =
-  | { op: 'damage'; tokenId: string; amount: number; damageType: DamageType; parts?: DamagePart[]; isAttack?: boolean; isCrit?: boolean; logId?: string; condition?: AppliedCondition }
-  | { op: 'heal'; tokenId: string; amount: number }
+  | { op: 'damage'; tokenId: string; amount: number; damageType: DamageType; parts?: DamagePart[]; isAttack?: boolean; attackTags?: string[]; isCrit?: boolean; logId?: string; condition?: AppliedCondition; sourceTokenId?: string }
+  | { op: 'heal'; tokenId: string; amount: number; toHalf?: boolean }
+  | { op: 'temp_hp'; tokenId: string; amount: number }
+  | { op: 'end_effects'; tokenId: string; ids: string[] }
+  | { op: 'end_conditions'; tokenId: string; names: string[] }
+  /** Marks a once-per-turn rule as used on this turn. */
+  | { op: 'rule_used'; tokenId: string; ruleId: string; turn: string }
+  /** Lets the GM's window carry out a reaction to a roll whose DC the player may not see. */
+  | { op: 'resolve_reaction'; reactionId: string }
   | { op: 'effects'; tokenId: string; effects: ActiveEffect[] }
   | { op: 'condition'; tokenId: string; condition: AppliedCondition; logId?: string }
   | { op: 'move'; tokenId: string; position: { x: number; y: number } }
@@ -1064,8 +1280,8 @@ export interface OverrideRequest {
   reasons: string[];
   intent:
     | { kind: 'attack'; tokenId: string; action: MonsterAction; mode: 'normal' | 'adv' | 'dis'; targetIds: string[] }
-    | { kind: 'spell'; tokenId: string; spell: ActorSpellEntry; slotLevel: number; targetIds: string[]; origin?: { x: number; y: number } }
-    | { kind: 'ability'; tokenId: string; action: MonsterAction; targetIds: string[] }
+    | { kind: 'spell'; tokenId: string; spell: ActorSpellEntry; slotLevel: number; targetIds: string[]; origin?: { x: number; y: number }; damageType?: DamageType }
+    | { kind: 'ability'; tokenId: string; action: MonsterAction; targetIds: string[]; amount?: number; damageType?: DamageType }
     | { kind: 'multiclass'; className: string };
   createdAt: number;
 }

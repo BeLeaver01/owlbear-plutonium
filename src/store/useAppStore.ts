@@ -78,9 +78,13 @@ import {
   abilityMod,
   getEffectiveAbilities,
   getInitiativeModifier,
+  collectActiveModifiers,
+  endAtTurn,
+  getD20Rules,
   getSpellSaveDc,
   resetActorResources,
   tickActiveEffectsRound,
+  usedUpEffects,
 } from '../rules/actorMath';
 import { buildWeaponActionsFromInventory, item5eToInventory, recalculateActorAc, spendChargeOrConsume, toggleWeaponMastered } from '../rules/inventoryEngine';
 import { spellToActorEntry, grantSpellAsDm, getSpellSlotsForClassLevels } from '../rules/spellClassRules';
@@ -106,6 +110,16 @@ import {
   spendTurnCost,
   type ActionCost,
 } from '../rules/turnRules';
+import { armedRules } from '../engine/attackRules';
+import { featureAuras, withAuras, withoutAuras } from '../engine/auraRules';
+import { compileFeatures, meets, resolveAmount, unarmedStrike } from '../engine/compileFeatures';
+import { checkReactionTrigger, failureOffers, reactionPrompt, reactionRule, reactionsFor } from '../engine/reactionRules';
+import { missingPreparedSpells, syncFeatures } from '../engine/syncFeatures';
+import {
+  addEffectPools, endSpentEffects, markOn, slotSteps, spellAttackAction, spellAttackCount, spreadAttacks, upcastDice,
+} from '../engine/spellEffects';
+import { damageRng, planCast } from '../engine/spellRules';
+import { runFeatureReaction } from './featureReactions';
 import { playAlertChime, playTurnChime } from '../rules/turnChime';
 import {
   DEFAULT_PX_PER_5FT,
@@ -915,6 +929,10 @@ export interface ActOptions {
   originOverride?: { x: number; y: number };
   /** An opportunity attack: it was already paid for with the reaction. */
   asReaction?: boolean;
+  /** Which of the offered damage types to use. */
+  damageType?: DamageType;
+  /** How much of a pool to spend, for features that let the player choose. */
+  amount?: number;
 }
 
 interface NewResults {
@@ -1009,7 +1027,7 @@ interface AppState {
   setActorCover: (actorId: string, cover: 'none' | 'half' | 'three_quarters') => void;
   updateTokenArtwork: (tokenId: string, url: string | undefined) => Promise<void>;
   levelUpActor: (actorId: string, input: LevelUpInput) => { ok: boolean; summary?: string };
-  adjustTokenHp: (tokenId: string, delta: number, dmgType?: DamageType, options?: { isAttackDamage?: boolean; isCrit?: boolean; parts?: DamagePart[] }) => void;
+  adjustTokenHp: (tokenId: string, delta: number, dmgType?: DamageType, options?: { isAttackDamage?: boolean; attackTags?: string[]; isCrit?: boolean; parts?: DamagePart[]; sourceTokenId?: string }) => void;
   undoCombatLog: (logId: string) => void;
   toggleTokenCondition: (tokenId: string, condName: string) => void;
   spawnMonsterToken: (monster: Monster5e, options?: { rollHp?: boolean; count?: number }) => Promise<{ ok: boolean; error?: string; ids?: string[] }>;
@@ -1155,7 +1173,7 @@ function persistLivePartyActors(s: AppState): void {
 
 /** Reactions that use up the creature's one reaction per round. */
 const SPENDS_REACTION: ReactionPrompt['kind'][] = [
-  'stones_endurance', 'shield_spell', 'absorb_elements', 'counterspell', 'uncanny_dodge', 'deflect_attacks', 'opportunity_attack',
+  'stones_endurance', 'shield_spell', 'absorb_elements', 'counterspell', 'opportunity_attack',
 ];
 
 type CreatureChange = (a: ActorSheet) => ActorSheet;
@@ -1203,8 +1221,33 @@ function undoChange(a: ActorSheet, snap: NonNullable<CombatLogEntry['undoSnapsho
   };
 }
 
+/** A log entry for damage that needs no roll to hit. The GM can apply it from the log when damage waits for them. */
+function damageLog(
+  source: ActorSheet,
+  sourceTokenId: string,
+  target: ActorSheet,
+  targetTokenId: string,
+  name: string,
+  amount: number,
+  damageType: DamageType
+): CombatLogEntry {
+  return {
+    id: newId('log-auto'),
+    timestamp: Date.now(),
+    actorName: source.name,
+    actorTokenId: sourceTokenId,
+    kind: 'spell',
+    title: `${name} hits ${target.name}`,
+    body: `${amount} ${damageType}`,
+    attackSummary: {
+      targetTokenId, targetName: target.name, targetAc: target.ac, attackTotal: 0, attackD20: 0,
+      isCrit: false, isFumble: false, hit: true, damageTotal: amount, damageType, damageDice: '',
+    },
+  };
+}
+
 /** The damage an attack log still has to deal, or undefined for a miss. */
-function damageCommandFor(log: CombatLogEntry, factor = 1): GmCommand | undefined {
+function damageCommandFor(log: CombatLogEntry, factor = 1): Extract<GmCommand, { op: 'damage' }> | undefined {
   const hit = log.attackSummary;
   if (!hit || hit.blockedByShield || !(hit.hit || hit.grazeApplied)) return undefined;
   if (hit.damageTotal <= 0 && !hit.conditionOnHit) return undefined;
@@ -1215,6 +1258,8 @@ function damageCommandFor(log: CombatLogEntry, factor = 1): GmCommand | undefine
     damageType: hit.damageType,
     parts: hit.parts?.map((p) => ({ ...p, amount: Math.floor(p.amount * factor) })),
     isAttack: log.kind === 'attack',
+    attackTags: hit.tags,
+    sourceTokenId: log.actorTokenId,
     isCrit: hit.isCrit,
     logId: log.id,
     condition: hit.hit ? hit.conditionOnHit : undefined,
@@ -1224,6 +1269,15 @@ function damageCommandFor(log: CombatLogEntry, factor = 1): GmCommand | undefine
 const damagesAtOnce = (settings: RoomSettings) => settings.damageMode !== 'confirm';
 
 /** Whether an unanswered reaction could still change this creature's result. */
+/** Which turn it is, so a rule can be used once per turn. Undefined outside combat. */
+const turnStamp = (s: AppState): string | undefined => (s.combat.active ? `${s.combat.round}-${s.combat.turnIndex}` : undefined);
+
+/** Auras from spells and zones, and those that class features give. */
+const aurasOf = (s: AppState): MapAuraOrZone[] => [...s.mapAuras, ...featureAuras(s.tokens, s.actors)];
+
+const inAuras = (s: AppState, actor: ActorSheet, tokenId: string): ActorSheet =>
+  withAuras(actor, tokenId, { tokens: s.tokens, auras: aurasOf(s), pxPer5Ft: s.sceneGridDpi });
+
 const isHeldBack = (s: AppState, promptId: string, tokenId: string): boolean =>
   s.pendingReactions.some(
     (rx) =>
@@ -1310,12 +1364,21 @@ export const useAppStore = create<AppState>((set, get) => {
       const actor = actorOfToken(s, tokenId);
       if (!actor) continue;
       const aura =
-        prompt.checkType === 'save'
-          ? getAuraSaveBonusForToken(tokenId, s.tokens, s.actors, s.mapAuras, s.sceneGridDpi)
+        prompt.checkType === 'save' || prompt.checkType === 'concentration'
+          ? getAuraSaveBonusForToken(tokenId, s.tokens, s.actors, aurasOf(s), s.sceneGridDpi)
           : { bonus: 0, sources: [] };
       auraBonus = aura.bonus;
-      rolled = rollTargetInPrompt(rolled, tokenId, actor, undefined, { extraSaveBonus: aura.bonus, auraSources: aura.sources });
+      rolled = rollTargetInPrompt(rolled, tokenId, inAuras(s, actor, tokenId), undefined, { extraSaveBonus: aura.bonus, auraSources: aura.sources });
       const result = rolled.targets.find((t) => t.tokenId === tokenId);
+      const trigger = checkReactionTrigger(prompt);
+      const spent = trigger ? usedUpEffects(actor, trigger === 'save-failed' ? 'save' : 'check') : [];
+      if (spent.length > 0) get().requestGmCommand({ op: 'end_effects', tokenId, ids: spent });
+      if (trigger && result && !result.passed && !result.autoFailed) {
+        const what = prompt.hideDc || prompt.blindRoll ? `Failed the ${prompt.sourceName} roll` : `Failed ${prompt.sourceName} (${result.total} vs DC ${result.dc})`;
+        reactions.push(...failureOffers(actor, tokenId, trigger, what, { promptId: prompt.id, promptTargetTokenId: tokenId }, {
+          conditions: [prompt.conditionOnFail, result.endsConditionOnPass],
+        }));
+      }
       const resistance = (actor.resources || []).find((x) => /legendary_resistance/i.test(x.id) && x.current > 0);
       if (prompt.checkType === 'save' && result && !result.passed && resistance) {
         reactions.push({
@@ -1455,7 +1518,7 @@ export const useAppStore = create<AppState>((set, get) => {
       });
       return;
     }
-    if (t.damageToApply && t.damageType) get().adjustTokenHp(t.tokenId, -t.damageToApply, t.damageType);
+    if (t.damageToApply && t.damageType) get().adjustTokenHp(t.tokenId, -t.damageToApply, t.damageType, { sourceTokenId: prompt.sourceTokenId });
     if (t.conditionToApply && !t.passed) {
       const timing = prompt.repeatSaveTiming ?? (prompt.requestedByDm ? 'end_of_turn' : undefined);
       get().executeGmCommand({
@@ -1466,8 +1529,18 @@ export const useAppStore = create<AppState>((set, get) => {
           roundsRemaining: t.conditionDuration,
           sourceName: prompt.sourceName,
           repeatSave: timing && prompt.checkType === 'save' ? { ability: t.ability, dc: t.dc, timing } : undefined,
+          endsOnDamage: prompt.conditionEndsOnDamage,
+          untilTurnOf: prompt.conditionUntilTurnOf,
         },
       });
+    }
+    const left = t.spared ? undefined : t.passed ? prompt.effectOnPass : prompt.effectOnFail;
+    if (left) get().executeGmCommand({ op: 'effects', tokenId: t.tokenId, effects: [left] });
+    const source = prompt.pushOnFailFt && !t.passed ? get().tokens.find((x) => x.id === prompt.sourceTokenId) : undefined;
+    const pushed = source && get().tokens.find((x) => x.id === t.tokenId);
+    if (source && pushed) {
+      const position = pushTokenPositionAway(source.position, pushed.position, prompt.pushOnFailFt!, get().sceneGridDpi);
+      get().executeGmCommand({ op: 'move', tokenId: t.tokenId, position });
     }
   };
 
@@ -1515,6 +1588,7 @@ export const useAppStore = create<AppState>((set, get) => {
       attacks: what.attacks,
       light: what.action?.isLightWeapon,
       nick: what.action?.mastery === 'nick' && what.action.mastered,
+      melee: what.action?.attackType === 'melee',
     });
     const problems = [...new Set(reasons)];
     const uses = what.action?.uses;
@@ -1544,6 +1618,7 @@ export const useAppStore = create<AppState>((set, get) => {
               attacks: what.attacks,
               light: what.action?.isLightWeapon,
               nick: what.action?.mastery === 'nick' && what.action.mastered,
+              melee: what.action?.attackType === 'melee',
             }).usage
           : a.turnUsage,
         actions: uses
@@ -1556,8 +1631,291 @@ export const useAppStore = create<AppState>((set, get) => {
     return true;
   };
 
+  const dealDamage = (
+    source: ActorSheet, sourceTokenId: string, target: ActorSheet, targetTokenId: string, name: string, amount: number, type: DamageType
+  ) => {
+    const entry = damageLog(source, sourceTokenId, target, targetTokenId, name, amount, type);
+    get().publishResults({ logs: [entry] });
+    const command = damagesAtOnce(get().settings) ? damageCommandFor(entry) : undefined;
+    if (command) get().requestGmCommand(command);
+  };
+
+  /** Carries out a button that a class feature or an ongoing spell gives. */
+  const runFeatureButton = (tokenId: string, action: MonsterAction, options: ActOptions) => {
+    const s = get();
+    const rule = action.rule!;
+    const [self] = creaturesFor([tokenId]);
+    if (!self) return;
+    const { actor } = self;
+    const type = options.damageType && action.damageTypes?.includes(options.damageType) ? options.damageType : action.damageType;
+    const label = action.name;
+    const stamp = turnStamp(s);
+
+    // Who it is about
+    const wantsOthers = rule.target !== 'self' || Boolean(rule.attacks);
+    let targetIds = [tokenId];
+    if (action.aoe && (rule.fromSelf || options.originOverride)) {
+      targetIds = tokensInArea(options.originOverride || self.token.position, action.aoe.sizeFt).filter((id) => id !== tokenId);
+    } else if (wantsOthers) {
+      targetIds = options.targetIds ?? get().getMyTargets();
+      if (targetIds.length === 0 && action.aoe) {
+        get().startMapPlacement({
+          kind: 'aoe', shape: action.aoe.shape, sizeFt: action.aoe.sizeFt, label, color: '#ef4444', casterTokenId: tokenId, action,
+        });
+        return;
+      }
+      if (targetIds.length === 0) {
+        askForTarget(tokenId, label);
+        return;
+      }
+    }
+    let targets = creaturesFor(targetIds);
+    if (rule.sparesAllies) targets = targets.filter((t) => t.actor.kind !== actor.kind);
+    if (rule.onlyTypes) {
+      targets = targets.filter((t) => rule.onlyTypes!.some((type) => t.actor.type.toLowerCase().includes(type)));
+      if (targets.length === 0) {
+        tellUser(s, `${label} only affects: ${rule.onlyTypes.join(', ')}`);
+        return;
+      }
+    }
+
+    // What it costs
+    const reasons: string[] = [];
+    const pool = action.resourceId ? (actor.resources || []).find((x) => x.id === action.resourceId) : undefined;
+    const amount = rule.askAmount ? Math.max(1, Math.floor(options.amount ?? 1)) : 0;
+    const poolCost = rule.askAmount ? amount : rule.poolCost ?? 0;
+    if (action.resourceId && (!pool || pool.current < poolCost)) {
+      const left = pool?.current ?? 0;
+      reasons.push(left === 0 ? `${pool?.name || label} is used up` : `${label} needs ${poolCost}, and only ${left} ${pool!.name} left`);
+    }
+    const slot = rule.slotLevel === undefined ? undefined : actor.spellSlots.find((p) => p.level === rule.slotLevel && p.current > 0);
+    if (rule.slotLevel !== undefined && !slot) reasons.push(`No level ${rule.slotLevel} spell slot left`);
+    if (rule.oncePerTurn && stamp && actor.turnUsage?.ruleTurns?.[rule.id] === stamp) reasons.push(`${label} was already used this turn`);
+    if (rule.maxTargets && targets.length > rule.maxTargets) reasons.push(`${label} affects at most ${rule.maxTargets} creatures`);
+    const reach = rule.rangeFt ?? (rule.attacks ? 5 : undefined);
+    if (reach !== undefined && !action.aoe) {
+      for (const t of targets) {
+        if (t.tokenId === tokenId) continue;
+        const gap = gapFtBetween(
+          { position: self.token.position, size: actor.size }, { position: t.token.position, size: t.actor.size }, s.sceneGridDpi
+        );
+        if (gap > reach + 2) reasons.push(`${t.actor.name} is ${Math.round(gap)} ft away (range ${reach} ft)`);
+      }
+    }
+    if (rule.regain) {
+      const refilled = (actor.resources || []).find((x) => x.id === rule.regain!.poolId);
+      if (refilled && refilled.current >= refilled.max) reasons.push(`${refilled.name} is already full`);
+    }
+    if (rule.regainSlot && !actor.spellSlots.some((p) => p.level === rule.regainSlot && !p.isPact && p.current < p.max)) {
+      reasons.push(`No spent level ${rule.regainSlot} spell slot`);
+    }
+    const paid = payFor(tokenId, actor, options, reasons, {
+      label, cost: costOfAction({ ...action, attackBonus: undefined }), action,
+      intent: { kind: 'ability', tokenId, action, targetIds, amount: options.amount, damageType: options.damageType },
+    });
+    if (!paid) return;
+
+    // What happens to the character
+    get().updateActor(actor.id, (a) => {
+      let slotPaid = !slot;
+      const usage = getTurnUsage(a);
+      const next: ActorSheet = {
+        ...a,
+        resources: (a.resources || []).map((x) => {
+          const gain = x.id === rule.regain?.poolId ? rule.regain.amount : 0;
+          const cost = x.id === pool?.id ? poolCost : 0;
+          return gain || cost ? { ...x, current: Math.max(0, Math.min(x.max, x.current - cost + gain)) } : x;
+        }),
+        spellSlots: a.spellSlots.map((p) => {
+          if (!slotPaid && p.level === slot!.level && Boolean(p.isPact) === Boolean(slot!.isPact)) {
+            slotPaid = true;
+            return { ...p, current: p.current - 1 };
+          }
+          return p.level === rule.regainSlot && !p.isPact ? { ...p, current: Math.min(p.max, p.current + 1) } : p;
+        }),
+        turnUsage:
+          (rule.extraAction && isTrackedInCombat(s.combat, tokenId)) || (rule.oncePerTurn && stamp)
+            ? {
+                ...usage,
+                extraActions: usage.extraActions + (rule.extraAction ? 1 : 0),
+                ruleTurns: rule.oncePerTurn && stamp ? { ...usage.ruleTurns, [rule.id]: stamp } : usage.ruleTurns,
+              }
+            : a.turnUsage,
+        updatedAt: Date.now(),
+      };
+      return next;
+    });
+    if (rule.endEffect) endEffectNamed(actor.id, rule.endEffect);
+
+    const notes: string[] = [];
+    let shown: VirtualDiceRoll | undefined;
+    const rollNamed = (dice: string): number => {
+      if (/^\d+$/.test(dice)) return Number(dice);
+      shown = rollDiceExpression(dice, { label, actorName: actor.name, actorId: actor.id });
+      return shown.total;
+    };
+    const names = targets.map((t) => t.actor.name).join(', ');
+
+    if (rule.movesMark) {
+      const held = actor.activeEffects.find((e) => e.source === rule.movesMark && e.modifiers.some((m) => m.vs));
+      const source = `${rule.movesMark}|${actor.id}`;
+      for (const c of creaturesFor(s.tokens.map((t) => t.id))) {
+        const ids = c.actor.activeEffects.filter((e) => e.source === source).map((e) => e.id);
+        if (ids.length > 0) get().requestGmCommand({ op: 'end_effects', tokenId: c.tokenId, ids });
+      }
+      const marked = targets[0];
+      if (held && marked) {
+        get().updateActor(actor.id, (a) => ({
+          ...a,
+          activeEffects: a.activeEffects.map((e) => (e.id === held.id ? { ...e, modifiers: e.modifiers.map((m) => ({ ...m, vs: marked.actor.id })) } : e)),
+        }));
+        get().requestGmCommand({ op: 'effects', tokenId: marked.tokenId, effects: [markOn(actor, held)] });
+        notes.push(`now on ${marked.actor.name}`);
+      }
+    }
+    if (rule.effect) {
+      const { on, ...effect } = rule.effect;
+      const given: ActiveEffect = { ...effect, id: newId('eff-f'), enabled: true };
+      const receivers = on === 'targets' ? targets.map((t) => t.tokenId) : [tokenId];
+      receivers.forEach((id) => get().requestGmCommand({ op: 'effects', tokenId: id, effects: [given] }));
+      notes.push(on === 'targets' ? `${effect.name}: ${names}` : effect.name);
+    }
+    const share = (total: number): number[] =>
+      targets.map((_, i) => (rule.share ? Math.floor(total / targets.length) + (i < total % targets.length ? 1 : 0) : total));
+    const healing = rule.askAmount ? amount : action.healDice ? rollNamed(action.healDice) : 0;
+    if (healing > 0) {
+      share(healing).forEach((hp, i) => get().requestGmCommand({ op: 'heal', tokenId: targets[i].tokenId, amount: hp, toHalf: rule.toHalf }));
+      notes.push(`${healing} HP${wantsOthers ? ` to ${names}` : ''}`);
+    }
+    if (action.tempHpDice) {
+      const gained = rollNamed(action.tempHpDice);
+      const receivers = rule.target === 'self' ? [tokenId] : targets.map((t) => t.tokenId);
+      receivers.forEach((id) => get().requestGmCommand({ op: 'temp_hp', tokenId: id, amount: gained }));
+      notes.push(`${gained} Temp HP`);
+    }
+    for (const t of targets) {
+      const had = rule.endConditions?.filter((n) => t.actor.conditions.some((c) => c.name === n)) || [];
+      const ending = rule.endOne ? had.slice(0, 1) : had;
+      if (ending.length === 0) continue;
+      get().requestGmCommand({ op: 'end_conditions', tokenId: t.tokenId, names: ending });
+      notes.push(`${ending.join(', ')} ends on ${t.actor.name}`);
+    }
+    if (rule.regain) notes.push(`${(actor.resources || []).find((x) => x.id === rule.regain!.poolId)?.name || 'Uses'} +${rule.regain.amount >= 99 ? 'all' : rule.regain.amount}`);
+    if (rule.regainSlot) notes.push(`a level ${rule.regainSlot} spell slot is back`);
+    if (rule.extraAction) notes.push('one more action this turn');
+
+    if (action.saveAbility) {
+      if (action.aoe) get().placeAoeTemplate(action.aoe.shape, action.aoe.sizeFt, label, options.originOverride || self.token.position);
+      const dc = action.saveDc ?? getSpellSaveDc(actor);
+      const rolledDamage = action.damageDice ? rollNamed(action.damageDice) : undefined;
+      const trigger = action.autoTriggers?.[0];
+      const prompt: PendingCheckPrompt = {
+        id: newId('prompt-f'), title: `${label} (DC ${dc} ${action.saveAbility.toUpperCase()} Save)`, sourceName: label, sourceTokenId: tokenId,
+        checkType: 'save', dc, ability: action.saveAbility, damageDice: action.damageDice, rolledDamage, damageType: type,
+        halfOnSuccess: action.halfOnSave, conditionOnFail: trigger?.conditionOnFail, conditionDuration: trigger?.conditionDuration,
+        repeatSaveTiming: trigger?.repeatSaveEndOfTurn ? 'end_of_turn' : undefined, conditionUntilTurnOf: rule.untilTurnOf,
+        conditionEndsOnDamage: rule.endsOnDamage, effectOnFail: rule.onFail, effectOnPass: rule.onPass, pushOnFailFt: rule.pushFt,
+        targets: targets.map((t) => ({
+          tokenId: t.tokenId, tokenName: t.actor.name, ability: action.saveAbility!, dc, damageType: type,
+          conditionToApply: trigger?.conditionOnFail, conditionDuration: trigger?.conditionDuration,
+        })),
+        createdAt: Date.now(),
+      };
+      const saves = targets.length > 0 ? rollForNpcs(prompt) : { prompts: [], reactions: [] };
+      get().publishResults(saves);
+      notes.push(`DC ${dc} ${action.saveAbility.toUpperCase()} save: ${names || 'nobody in the area'}`);
+    } else if (rule.hits) {
+      const dealt = rollNamed(rule.hits.dice);
+      targets.forEach((t) => dealDamage(actor, tokenId, t.actor, t.tokenId, label, dealt, type || rule.hits!.type));
+    } else if (action.damageDice) {
+      notes.push(`rolled ${rollNamed(action.damageDice)}`);
+    }
+
+    if (rule.note) notes.push(rule.note);
+    get().pushToast(tokenId, label, 'cyan');
+    get().publishResults({
+      logs: [{
+        id: newId('log-act'), timestamp: Date.now(), actorName: actor.name, actorTokenId: tokenId,
+        kind: healing > 0 ? 'heal' : 'system', title: `${actor.name} uses ${label}`, body: notes.join(' • '), roll: shown,
+      }],
+      roll: shown,
+    });
+    if (rule.attacks) {
+      const strike = { ...rule.attacks.action, damageType: type || rule.attacks.action.damageType, tags: [...(rule.attacks.action.tags || []), ...(rule.addsTag ? [rule.addsTag] : [])] };
+      for (let i = 0; i < rule.attacks.count; i++) makeAttack(tokenId, strike, targets[i % targets.length].tokenId, 'normal');
+    }
+  };
+
+  /** Ends an effect of a character early, and its spell with it. */
+  const endEffectNamed = (actorId: string, name: string) => {
+    const actor = get().actors[actorId];
+    const ending = actor?.activeEffects.find((e) => e.name === name || e.source === name);
+    if (!ending) return;
+    if (ending.linkedConcentration && actor.concentratingOn?.spellName === ending.linkedConcentration) {
+      get().clearActorConcentration(actorId);
+    }
+    get().updateActor(actorId, (a) => {
+      const next = { ...a, activeEffects: a.activeEffects.filter((e) => e.id !== ending.id), updatedAt: Date.now() };
+      return { ...next, ac: recalculateActorAc(next) };
+    });
+  };
+
+  /** Ends what lasts until this creature's turn starts or ends, on every creature. */
+  const endTurnLimits = (actorId: string, at: 'start' | 'end') => {
+    for (const a of Object.values(get().actors)) {
+      if (endAtTurn(a, actorId, at) === a) continue;
+      get().updateActor(a.id, (cur) => {
+        const next = endAtTurn(cur, actorId, at);
+        return next === cur ? cur : { ...next, ac: recalculateActorAc(next) };
+      });
+    }
+  };
+
+  /** Class features that do something by themselves at the start or end of a turn. */
+  const runTurnRules = (tokenId: string, at: 'start' | 'end') => {
+    const actor = actorOfToken(get(), tokenId);
+    if (!actor) return;
+    for (const o of compileFeatures(actor).turns) {
+      if (o.it.at !== at || !(o.it.when || []).every((w) => meets(actor, w))) continue;
+      const heal = o.it.heal ? resolveAmount(o.it.heal, o) : 0;
+      if (heal > 0 && actor.hp < actor.maxHp) get().requestGmCommand({ op: 'heal', tokenId, amount: heal });
+      const ending = o.it.endOneOf?.find((n) => actor.conditions.some((c) => c.name === n));
+      if (ending) get().requestGmCommand({ op: 'end_conditions', tokenId, names: [ending] });
+      if (o.it.regain) get().adjustActorResource(actor.id, o.it.regain.pool, resolveAmount(o.it.regain.amount, o));
+    }
+  };
+
+  /** Uses that come back when Initiative is rolled, and the questions some features ask then. */
+  const startOfCombat = (tokenId: string, actor: ActorSheet): ReactionPrompt[] => {
+    const offers = reactionsFor(actor, 'initiative').filter((o) => {
+      const pool = (actor.resources || []).find((r) => r.id === o.it.regain?.pool);
+      return !pool || pool.current < pool.max;
+    });
+    for (const o of compileFeatures(actor).initiative) {
+      const pool = (actor.resources || []).find((r) => r.id === o.it.pool);
+      const upTo = resolveAmount(o.it.upTo, o);
+      if (!pool || pool.current >= Math.min(upTo, pool.max) || (o.it.onlyWhenEmpty && pool.current > 0)) continue;
+      get().adjustActorResource(actor.id, pool.id, upTo - pool.current);
+    }
+    return offers.map((o) => reactionPrompt(actor, tokenId, o, 'Combat begins.'));
+  };
+
   /** Rolls one attack against one target and sends out everything that follows from it. */
-  const makeAttack = (attackerTokenId: string, action: MonsterAction, targetId: string, mode: 'normal' | 'adv' | 'dis') => {
+  const makeAttack = (
+    attackerTokenId: string,
+    action: MonsterAction,
+    targetId: string,
+    mode: 'normal' | 'adv' | 'dis',
+    options: {
+      offhand?: boolean;
+      settled?: { d20: number; bonus: number };
+      rng?: (sides: number) => number;
+      /** Half of the damage lands even on a miss. */
+      halfOnMiss?: boolean;
+      /** Several attacks of one spell: their results are held together until everyone has answered. */
+      cast?: { commands: GmCommand[]; held: boolean };
+    } = {}
+  ) => {
     const s = get();
     const atkTok = s.tokens.find((t) => t.id === attackerTokenId);
     const targetTok = s.tokens.find((t) => t.id === targetId);
@@ -1565,21 +1923,56 @@ export const useAppStore = create<AppState>((set, get) => {
     const target = actorOfToken(s, targetId);
     if (!atkTok || !targetTok || !attacker || !target) return;
 
-    const { log, autoPrompts, reactionPrompts, consumedResourceIds, resetToggleIds, masteryEffects } = resolveAttackAction(
-      attacker,
-      target,
-      targetId,
-      action,
-      { attackerTokenId, mode }
-    );
+    const gapTo = (a: { token: SceneTokenItem; actor: ActorSheet }) =>
+      gapFtBetween({ position: a.token.position, size: a.actor.size }, { position: targetTok.position, size: target.size }, s.sceneGridDpi);
+    const gapFt = gapTo({ token: atkTok, actor: attacker });
+    const stamp = turnStamp(s);
+    const {
+      log, autoPrompts, reactionPrompts, consumedResourceIds, resetToggleIds, masteryEffects, features, tags, mode: rolledMode,
+    } = resolveAttackAction(attacker, inAuras(s, target, targetId), targetId, action, {
+      attackerTokenId,
+      mode,
+      settled: options.settled,
+      rng: options.rng,
+      moment: {
+        turnStamp: stamp,
+        ownTurn: !s.combat.active || s.combat.order[s.combat.turnIndex]?.tokenId === attackerTokenId,
+        allyByTarget: creaturesFor(s.tokens.map((t) => t.id)).some(
+          (c) =>
+            c.tokenId !== attackerTokenId && c.tokenId !== targetId && c.actor.kind === attacker.kind &&
+            !cannotActReason(c.actor) && gapTo(c) <= 5
+        ),
+        gapFt,
+        offhand: options.offhand,
+      },
+    });
     const dropVex = Boolean(masteryEffects?.consumeVexOnAttacker);
     const dropSap = Boolean(masteryEffects?.consumeSapOnAttacker);
     const addVex = Boolean(masteryEffects?.vexOnAttacker);
-    if (consumedResourceIds.length > 0 || resetToggleIds.length > 0 || dropVex || dropSap || addVex) {
+    const { spent } = features;
+    const usedUp = options.settled ? [] : usedUpEffects(attacker, 'attack', target.id);
+    const selfNames = new Set(features.selfEffects.map((e) => e.name));
+    const poolsSpent = Object.keys(spent.pools).length > 0 || spent.slotLevel !== undefined || spent.onceIds.length > 0;
+    if (
+      consumedResourceIds.length > 0 || resetToggleIds.length > 0 || dropVex || dropSap || addVex ||
+      usedUp.length > 0 || selfNames.size > 0 || poolsSpent || spent.toggles.length > 0
+    ) {
+      let slotPaid = spent.slotLevel === undefined;
       get().updateActor(attacker.id, (a) => ({
         ...a,
+        turnUsage:
+          stamp && spent.onceIds.length > 0
+            ? { ...getTurnUsage(a), ruleTurns: { ...a.turnUsage?.ruleTurns, ...Object.fromEntries(spent.onceIds.map((id) => [id, stamp])) } }
+            : a.turnUsage,
+        spellSlots: a.spellSlots.map((p) => {
+          if (slotPaid || p.level !== spent.slotLevel || p.current <= 0) return p;
+          slotPaid = true;
+          return { ...p, current: p.current - 1 };
+        }),
         activeEffects: [
+          ...features.selfEffects,
           ...a.activeEffects.filter((e) => {
+            if (usedUp.includes(e.id) || selfNames.has(e.name)) return false;
             const lower = e.name.toLowerCase();
             return !((dropVex || addVex) && lower.includes('vexed')) && !(dropSap && lower.includes('sapped'));
           }),
@@ -1598,26 +1991,39 @@ export const useAppStore = create<AppState>((set, get) => {
             : []),
         ],
         resources: (a.resources || []).map((x) =>
-          consumedResourceIds.includes(x.id) ? { ...x, current: Math.max(0, x.current - 1) } : x
+          consumedResourceIds.includes(x.id) || spent.pools[x.id]
+            ? { ...x, current: Math.max(0, x.current - (spent.pools[x.id] || 0) - (consumedResourceIds.includes(x.id) ? 1 : 0)) }
+            : x
         ),
-        combatToggles: (a.combatToggles || []).map((t) => (resetToggleIds.includes(t.id) ? { ...t, enabled: false } : t)),
+        combatToggles: (a.combatToggles || []).map((t) => (resetToggleIds.includes(t.id) || spent.toggles.includes(t.id) ? { ...t, enabled: false } : t)),
       }));
-    }
-
-    if (action.conditionOnHit && log.attackSummary?.hit) {
-      const { name, escapeDc } = action.conditionOnHit;
-      log.attackSummary.conditionOnHit = {
-        name,
-        sourceName: `${attacker.name}: ${action.name}`,
-        escapeCheck: escapeDc ? { ability: 'str', skill: 'athletics', dc: escapeDc } : undefined,
-      };
     }
 
     // Damage and the marks a weapon leaves wait while the target can still turn the hit into a miss.
     const commands: GmCommand[] = [];
+    const extraLogs: CombatLogEntry[] = [];
+    if (action.conditionOnHit && log.attackSummary?.hit) {
+      const { name, escapeDc, rounds, untilTurnOf, also = [] } = action.conditionOnHit;
+      const land = (condition: string): AppliedCondition => ({
+        name: condition,
+        sourceName: `${attacker.name}: ${action.name}`,
+        roundsRemaining: rounds,
+        untilTurnOf,
+        escapeCheck: escapeDc ? { ability: 'str', skill: 'athletics', dc: escapeDc } : undefined,
+      });
+      log.attackSummary.conditionOnHit = land(name);
+      also.forEach((n) => commands.push({ op: 'condition', tokenId: targetId, condition: land(n) }));
+    }
+    if (options.halfOnMiss && log.attackSummary && !log.attackSummary.hit && action.damageDice) {
+      const half = Math.floor(rollDiceExpression(action.damageDice, { rng: options.rng }).total / 2);
+      extraLogs.push(damageLog(attacker, attackerTokenId, target, targetId, `${action.name} (half on a miss)`, half, action.damageType || 'force'));
+    }
+
     const damage = damagesAtOnce(s.settings) ? damageCommandFor(log) : undefined;
     if (damage) commands.push(damage);
-    const marks: ActiveEffect[] = [];
+    const attacked = options.settled ? [] : usedUpEffects(target, 'attacked', attacker.id);
+    if (attacked.length > 0) get().requestGmCommand({ op: 'end_effects', tokenId: targetId, ids: attacked });
+    const marks: ActiveEffect[] = [...features.targetEffects];
     if (masteryEffects?.sapOnTarget) {
       marks.push({
         id: newId('eff-sap'),
@@ -1639,28 +2045,77 @@ export const useAppStore = create<AppState>((set, get) => {
       });
     }
     if (marks.length > 0) commands.push({ op: 'effects', tokenId: targetId, effects: marks });
-    if (masteryEffects?.pushTargetFt) {
-      const position = pushTokenPositionAway(atkTok.position, targetTok.position, masteryEffects.pushTargetFt, s.sceneGridDpi);
+    if (features.condition) {
+      commands.push({
+        op: 'condition',
+        tokenId: targetId,
+        condition: { name: features.condition.name, roundsRemaining: features.condition.rounds, sourceName: `${attacker.name}: ${action.name}` },
+      });
+    }
+    if (features.selfTempHp) {
+      const gained = rollDiceExpression(features.selfTempHp.includes('d') ? features.selfTempHp : `0d4+${features.selfTempHp}`).total;
+      commands.push({ op: 'temp_hp', tokenId: attackerTokenId, amount: gained });
+    }
+    // Some protections hurt a creature that hits in melee, once on each turn.
+    const thorns = log.attackSummary?.hit && (action.attackType === 'melee' || tags.has('melee-spell')) && gapFt <= 5
+      ? collectActiveModifiers(target).filter((m) => m.target === 'melee_thorns') : [];
+    for (const m of thorns) {
+      const [dice, type] = String(m.value).split(' ');
+      const ruleId = `thorns:${m.value}`;
+      if (m.oncePerTurn && stamp) {
+        if (target.turnUsage?.ruleTurns?.[ruleId] === stamp) continue;
+        commands.push({ op: 'rule_used', tokenId: targetId, ruleId, turn: stamp });
+      }
+      extraLogs.push(damageLog(target, targetId, attacker, attackerTokenId, m.label || 'Protection', rollDiceExpression(dice.includes('d') ? dice : `0d4+${dice}`).total, (type || 'force') as DamageType));
+    }
+    for (const entry of extraLogs) {
+      const back = damagesAtOnce(s.settings) ? damageCommandFor(entry) : undefined;
+      if (back) commands.push(back);
+    }
+    const pushFt = Math.max(masteryEffects?.pushTargetFt || 0, features.pushFt || 0);
+    if (pushFt) {
+      const position = pushTokenPositionAway(atkTok.position, targetTok.position, pushFt, s.sceneGridDpi);
       commands.push({ op: 'move', tokenId: targetId, position });
-      get().pushToast(targetId, `💨 Push ${masteryEffects.pushTargetFt} ft!`, 'cyan');
+      get().pushToast(targetId, `💨 Push ${pushFt} ft!`, 'cyan');
     }
     const shield = reactionPrompts.find((x) => x.kind === 'shield_spell');
     if (shield) shield.heldCommands = commands;
 
     const saves = autoPrompts.map((p) => rollForNpcs(p));
     const hit = log.attackSummary;
+    if (hit) hit.tags = [...tags];
+    // A miss may still become a hit, so its results wait for the answer.
+    const again =
+      hit && !hit.hit && !options.settled
+        ? failureOffers(attacker, attackerTokenId, 'attack-missed', `${action.name} missed ${target.name} (${hit.attackTotal} vs AC ${hit.targetAc})`, {
+            castId: log.id,
+            heldCommands: commands,
+            retry: {
+              action,
+              targetTokenId: targetId,
+              d20: hit.attackD20,
+              otherD20: rolledMode === 'normal' ? undefined : log.roll?.groups[0]?.dice.find((d) => !d.kept)?.value,
+              total: hit.attackTotal,
+              ac: hit.targetAc,
+              mode: rolledMode,
+              offhand: options.offhand,
+            },
+          }, { tags: [...tags] })
+        : [];
     get().pushToast(
       targetId,
       hit?.isCrit ? 'CRIT!' : hit?.hit ? `HIT (${hit.damageTotal})` : hit?.grazeApplied ? `GRAZE (${hit.damageTotal})` : 'MISS',
       hit?.hit || hit?.grazeApplied ? 'amber' : 'cyan'
     );
     get().publishResults({
-      logs: [log],
+      logs: [log, ...extraLogs],
       roll: log.roll,
       prompts: saves.flatMap((x) => x.prompts),
-      reactions: [...reactionPrompts, ...saves.flatMap((x) => x.reactions)],
+      reactions: [...reactionPrompts, ...again, ...saves.flatMap((x) => x.reactions)],
     });
-    if (!shield) commands.forEach((c) => get().requestGmCommand(c));
+    if (shield || again.length > 0) return;
+    if (options.cast?.held) options.cast.commands.push(...commands);
+    else commands.forEach((c) => get().requestGmCommand(c));
   };
 
   return {
@@ -2061,7 +2516,11 @@ export const useAppStore = create<AppState>((set, get) => {
     if (!existing) return;
     const { role, playerId } = currentRoleAndPlayer(s);
     if (!canEditActor(existing, role, playerId, s.settings.paused)) return;
-    const updated = updater(existing);
+    const change = (a: ActorSheet) => {
+      const next = updater(a);
+      return next === a ? a : endSpentEffects(next);
+    };
+    const updated = change(existing);
     if (updated === existing) return;
     const nextActors = { ...s.actors, [actorId]: updated };
     set({
@@ -2070,7 +2529,7 @@ export const useAppStore = create<AppState>((set, get) => {
     });
     if (s.liveObrMode) {
       const tok = s.tokens.find((t) => t.metadata.actorId === actorId);
-      if (tok) livePatchActor(tok.id, updated, updater);
+      if (tok) livePatchActor(tok.id, updated, change);
     }
   },
 
@@ -2130,6 +2589,8 @@ export const useAppStore = create<AppState>((set, get) => {
           isAttackDamage: command.isAttack,
           isCrit: command.isCrit,
           parts: command.parts,
+          attackTags: command.attackTags,
+          sourceTokenId: command.sourceTokenId,
         });
       }
       if (command.condition) get().executeGmCommand({ op: 'condition', tokenId: command.tokenId, condition: command.condition });
@@ -2142,26 +2603,60 @@ export const useAppStore = create<AppState>((set, get) => {
         shareLiveLog(get(), log.id);
       }
     } else if (command.op === 'heal') {
-      get().adjustTokenHp(command.tokenId, command.amount);
+      const actor = actorOfToken(s, command.tokenId);
+      const room = command.toHalf && actor ? Math.max(0, Math.floor(actor.maxHp / 2) - actor.hp) : command.amount;
+      get().adjustTokenHp(command.tokenId, Math.min(command.amount, room));
+    } else if (command.op === 'temp_hp') {
+      const actor = actorOfToken(s, command.tokenId);
+      if (!actor || command.amount <= actor.tempHp) return;
+      get().updateActor(actor.id, (a) => ({ ...a, tempHp: Math.max(a.tempHp, command.amount), updatedAt: Date.now() }));
+      get().pushToast(command.tokenId, `${command.amount} Temp HP`, 'cyan');
+    } else if (command.op === 'end_effects') {
+      const actor = actorOfToken(s, command.tokenId);
+      if (!actor) return;
+      get().updateActor(actor.id, (a) => {
+        const next = { ...a, activeEffects: a.activeEffects.filter((e) => !command.ids.includes(e.id)), updatedAt: Date.now() };
+        return { ...next, ac: recalculateActorAc(next) };
+      });
+    } else if (command.op === 'end_conditions') {
+      const actor = actorOfToken(s, command.tokenId);
+      if (!actor) return;
+      const names = command.names.map((n) => n.toLowerCase());
+      get().updateActor(actor.id, (a) => ({
+        ...a, conditions: a.conditions.filter((c) => !names.includes(c.name.toLowerCase())), updatedAt: Date.now(),
+      }));
+      get().pushToast(command.tokenId, `${command.names.join(', ')} ends`, 'green');
+    } else if (command.op === 'rule_used') {
+      const actor = actorOfToken(s, command.tokenId);
+      if (!actor) return;
+      get().updateActor(actor.id, (a) => ({
+        ...a, turnUsage: { ...getTurnUsage(a), ruleTurns: { ...a.turnUsage?.ruleTurns, [command.ruleId]: command.turn } },
+      }));
+    } else if (command.op === 'resolve_reaction') {
+      get().resolveReactionPrompt(command.reactionId, true);
     } else if (command.op === 'effects') {
       const actor = actorOfToken(s, command.tokenId);
       if (!actor) return;
       get().updateActor(actor.id, (a) => {
         const names = new Set(command.effects.map((e) => e.name.toLowerCase()));
-        const next = {
+        const next = addEffectPools({
           ...a,
           activeEffects: [...a.activeEffects.filter((e) => !names.has(e.name.toLowerCase())), ...command.effects],
           updatedAt: Date.now(),
-        };
+        }, command.effects);
         return { ...next, ac: recalculateActorAc(next) };
       });
       get().pushToast(command.tokenId, `✨ ${command.effects.map((e) => e.name).join(', ')}`, 'cyan');
     } else if (command.op === 'condition') {
       const before = actorOfToken(s, command.tokenId);
       if (!before) return;
-      const { name, roundsRemaining, sourceName, repeatSave, escapeCheck } = command.condition;
+      const { name, roundsRemaining, sourceName, repeatSave, escapeCheck, endsOnDamage, untilTurnOf } = command.condition;
       get().updateActor(before.id, (a) =>
-        applyConditionToActor(a, name, { durationRounds: roundsRemaining, sourceName, repeatSave, escapeCheck })
+        withoutAuras(
+          applyConditionToActor(inAuras(get(), a, command.tokenId), name, {
+            durationRounds: roundsRemaining, sourceName, repeatSave, escapeCheck, endsOnDamage, untilTurnOf,
+          })
+        )
       );
       const after = get().actors[before.id];
       if (!after.conditions.some((c) => c.name === name)) {
@@ -2264,10 +2759,11 @@ export const useAppStore = create<AppState>((set, get) => {
       get().castTokenSpell(intent.tokenId, intent.spell, intent.slotLevel, {
         override: true,
         targetIds: intent.targetIds,
+        damageType: intent.damageType,
         originOverride: intent.origin,
       });
     } else if (intent.kind === 'ability') {
-      get().useActorResourceAction(intent.tokenId, intent.action, { override: true, targetIds: intent.targetIds });
+      get().useActorResourceAction(intent.tokenId, intent.action, { override: true, targetIds: intent.targetIds, amount: intent.amount, damageType: intent.damageType });
     } else {
       get().updateActor(request.actorId, (a) => ({
         ...a,
@@ -2404,9 +2900,35 @@ export const useAppStore = create<AppState>((set, get) => {
       isAttackDamage: options?.isAttackDamage,
       isCrit: options?.isCrit,
       parts: options?.parts,
+      attackTags: options?.attackTags,
+      sourceTokenId: options?.sourceTokenId,
     };
-    const { calc, concentrationPrompt, reactionPrompts } = applyDamageToActor(actor, Math.abs(delta), dmgType, damageOptions);
-    get().updateActor(actor.id, (a) => applyDamageToActor(a, Math.abs(delta), dmgType, damageOptions).actor);
+    const { calc, concentrationPrompt, reactionPrompts: offered } = applyDamageToActor(inAuras(s, actor, tokenId), Math.abs(delta), dmgType, damageOptions);
+    get().updateActor(actor.id, (a) => withoutAuras(applyDamageToActor(inAuras(get(), a, tokenId), Math.abs(delta), dmgType, damageOptions).actor));
+    const [hurtBy] = options?.sourceTokenId ? creaturesFor([options.sourceTokenId]) : [];
+    const ownToken = s.tokens.find((t) => t.id === tokenId)!;
+    // A reaction against whoever dealt the damage needs that creature within its distance.
+    const reactionPrompts = offered.filter((rx) => {
+      const limit = rx.ruleId ? reactionRule(actor, rx.ruleId)?.it.rangeFt : undefined;
+      if (limit === undefined) return true;
+      return Boolean(
+        hurtBy && hurtBy.tokenId !== tokenId &&
+          gapFtBetween({ position: ownToken.position, size: actor.size }, { position: hurtBy.token.position, size: hurtBy.actor.size }, s.sceneGridDpi) <= limit
+      );
+    });
+    if (calc.droppedToZero && !calc.formEnded) {
+      for (const c of creaturesFor(s.tokens.map((t) => t.id))) {
+        if (c.actor.kind === actor.kind || c.actor.hp <= 0) continue;
+        for (const o of compileFeatures(c.actor).onKill) {
+          const isNear = o.it.nearbyFt !== undefined && gapFtBetween(
+            { position: ownToken.position, size: actor.size }, { position: c.token.position, size: c.actor.size }, s.sceneGridDpi
+          ) <= o.it.nearbyFt;
+          if (c.tokenId === hurtBy?.tokenId || isNear) {
+            get().requestGmCommand({ op: 'temp_hp', tokenId: c.tokenId, amount: resolveAmount(o.it.tempHp, o) });
+          }
+        }
+      }
+    }
     const updated = get().actors[actor.id];
     if (calc.formEnded) showOriginalForm(tokenId, actor, updated);
     if (actor.concentratingOn && !updated.concentratingOn) {
@@ -2989,6 +3511,17 @@ export const useAppStore = create<AppState>((set, get) => {
     });
     if (!paid) return;
 
+    // An attack that Light or Nick adds leaves the ability modifier out of its damage.
+    let usage = attacker;
+    const countsTurns = isTrackedInCombat(s.combat, attackerTokenId) && !options.asReaction && costOfAction(action) === 'attack';
+    const isExtraLight = (strike: MonsterAction): boolean => {
+      if (!countsTurns || !strike.isLightWeapon) return false;
+      const before = getTurnUsage(usage);
+      const next = spendTurnCost(usage, 'attack', { light: true, nick: strike.mastery === 'nick' && strike.mastered, melee: true }).usage;
+      usage = { ...usage, turnUsage: next };
+      return Boolean(next.nickUsed && !before.nickUsed) || (next.bonusUsed && !before.bonusUsed);
+    };
+
     for (const strike of strikes) {
       if (strike.saveAbility && !strike.attackBonus) {
         get().useActorResourceAction(attackerTokenId, strike, { asReaction: true, targetIds: targets.map((t) => t.tokenId) });
@@ -2996,7 +3529,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       for (const t of targets) {
         const far = isFar.has(`${t.tokenId}|${strike.id}`);
-        makeAttack(attackerTokenId, strike, t.tokenId, !far ? mode : mode === 'adv' ? 'normal' : 'dis');
+        makeAttack(attackerTokenId, strike, t.tokenId, !far ? mode : mode === 'adv' ? 'normal' : 'dis', { offhand: isExtraLight(strike) });
       }
     }
   },
@@ -3009,7 +3542,8 @@ export const useAppStore = create<AppState>((set, get) => {
     if (command) get().requestGmCommand(command);
   },
 
-  castTokenSpell: (casterTokenId, spell, slotLevel, options = {}) => {
+  castTokenSpell: (casterTokenId, asked, slotLevel, options = {}) => {
+    let spell = asked;
     const s = get();
     const { role, playerId } = currentRoleAndPlayer(s);
     if (!canUserAct(s.settings, role)) return;
@@ -3018,10 +3552,16 @@ export const useAppStore = create<AppState>((set, get) => {
     if (!cTok || !caster || !canEditActor(caster, role, playerId, s.settings.paused)) return;
 
     const useLevel = slotLevel ?? spell.level;
+    const plan = planCast(
+      caster,
+      options.damageType && spell.damageTypes?.includes(options.damageType) ? { ...spell, damageType: options.damageType } : spell,
+      useLevel
+    );
+    spell = plan.spell;
     const zone = spell.grantsAuraOrZone;
     const fromSelf = /^self/i.test(spell.range);
     const needsTarget = Boolean(
-      spell.attackType || spell.saveAbility || spell.damageDice || spell.healDice || spell.grantsEffect
+      spell.attackType || spell.saveAbility || spell.damageDice || spell.healDice || spell.grantsEffect || spell.tempHp
     );
     const marked = options.targetIds ?? get().getMyTargets();
     let origin = options.originOverride;
@@ -3074,10 +3614,18 @@ export const useAppStore = create<AppState>((set, get) => {
         }
       }
     }
+    for (const [id, cost] of Object.entries(plan.pools)) {
+      const pool = (caster.resources || []).find((r) => r.id === id);
+      if (!pool || pool.current < cost) reasons.push(`Needs ${cost} ${pool?.name || 'uses'}, only ${pool?.current ?? 0} left`);
+    }
+    const shots = spellAttackCount(caster, spell, useLevel);
+    if (spell.attackType && shots !== undefined && targets.length > shots) {
+      reasons.push(`${spell.name} makes ${shots} attack${shots === 1 ? '' : 's'}, and ${targets.length} targets are marked`);
+    }
     const paid = payFor(casterTokenId, caster, options, reasons, {
       label: `${spell.name}${spell.level > 0 ? ` (level ${useLevel})` : ''}`,
-      cost: costOfSpell(spell),
-      intent: { kind: 'spell', tokenId: casterTokenId, spell, slotLevel: useLevel, targetIds, origin: options.originOverride },
+      cost: plan.castAsBonus ? 'bonus' : costOfSpell(spell),
+      intent: { kind: 'spell', tokenId: casterTokenId, spell: asked, slotLevel: useLevel, targetIds, origin: options.originOverride, damageType: options.damageType },
     });
     if (!paid) return;
 
@@ -3085,7 +3633,14 @@ export const useAppStore = create<AppState>((set, get) => {
     const paysWithFreeUse = (spell.freeUsesCurrent ?? 0) > 0 && useLevel === spell.level;
     if (spell.concentration && caster.concentratingOn) get().clearActorConcentration(caster.id);
     get().updateActor(caster.id, (a) => {
-      let next = spell.concentration ? { ...a, concentratingOn: { spellName: spell.name } } : a;
+      let next: ActorSheet = spell.concentration ? { ...a, concentratingOn: { spellName: spell.name } } : a;
+      if (Object.keys(plan.pools).length > 0 || plan.toggles.length > 0) {
+        next = {
+          ...next,
+          resources: (a.resources || []).map((r) => (plan.pools[r.id] ? { ...r, current: Math.max(0, r.current - plan.pools[r.id]) } : r)),
+          combatToggles: (a.combatToggles || []).map((t) => (plan.toggles.includes(t.id) ? { ...t, enabled: false } : t)),
+        };
+      }
       if (spell.paidByItemId) return spendChargeOrConsume(next, spell.paidByItemId, 1).actor;
       if (spell.level === 0 || spell.atWill) return next;
       if (paysWithFreeUse) {
@@ -3113,50 +3668,45 @@ export const useAppStore = create<AppState>((set, get) => {
         ownerFaction: caster.kind,
         origin: zone.kind === 'zone' ? origin || targets[0]?.token.position || cTok.position : undefined,
         linkedConcentration: spell.concentration ? spell.name : zone.linkedConcentration,
-        turnTrigger: zone.turnTrigger ? { ...zone.turnTrigger, saveDc: getSpellSaveDc(caster) } : undefined,
+        turnTrigger: zone.turnTrigger
+          ? {
+              ...zone.turnTrigger,
+              saveDc: zone.turnTrigger.saveAbility ? getSpellSaveDc(caster) : 0,
+              damageDice: upcastDice(zone.turnTrigger.damageDice, spell.upcastDice, slotSteps(spell, useLevel)),
+            }
+          : undefined,
       });
     }
 
-    const res = resolveSpellCast(caster, spell, targets, { casterTokenId, slotLevel: useLevel });
+    const res = resolveSpellCast(caster, spell, targets, { casterTokenId, slotLevel: useLevel, plan, skipAttacks: true });
     const logs = [...res.logs];
     const castId = newId('cast');
-    const shields = res.reactionPrompts || [];
     const commands: GmCommand[] = [];
-    if (spell.healDice && res.logs[0]?.roll) {
-      const amount = res.logs[0].roll.total;
-      targets.forEach((t) => commands.push({ op: 'heal', tokenId: t.tokenId, amount }));
+    const { healing, tempHp } = res;
+    if (healing) {
+      targets.forEach((t) => commands.push({ op: 'heal', tokenId: t.tokenId, amount: healing }));
+      if (plan.healSelf > 0 && targets.some((t) => t.tokenId !== casterTokenId)) {
+        commands.push({ op: 'heal', tokenId: casterTokenId, amount: plan.healSelf });
+      }
     }
+    // Temp HP first: some effects end as soon as there are none.
+    tempHp?.tokenIds.forEach((tokenId) => commands.push({ op: 'temp_hp', tokenId, amount: tempHp.amount }));
+    if (plan.selfEffects.length > 0) commands.push({ op: 'effects', tokenId: casterTokenId, effects: plan.selfEffects });
     for (const given of res.appliedEffects || []) {
       given.targetTokenIds.forEach((tokenId) => commands.push({ op: 'effects', tokenId, effects: [given.effect] }));
     }
     for (const hit of res.autoHits || []) {
       const target = targets.find((t) => t.tokenId === hit.tokenId)!.actor;
-      logs.push({
-        id: newId('log-auto'),
-        timestamp: Date.now(),
-        actorName: caster.name,
-        actorTokenId: casterTokenId,
-        kind: 'spell',
-        title: `${spell.name} hits ${target.name}`,
-        body: `${hit.amount} ${hit.damageType}`,
-        attackSummary: {
-          targetTokenId: hit.tokenId, targetName: target.name, targetAc: target.ac, attackTotal: 0, attackD20: 0,
-          isCrit: false, isFumble: false, hit: true, damageTotal: hit.amount, damageType: hit.damageType,
-          damageDice: spell.damageDice || '',
-        },
-      });
+      logs.push(damageLog(caster, casterTokenId, target, hit.tokenId, spell.name, hit.amount, hit.damageType));
     }
     for (const log of logs) {
       const damage = damagesAtOnce(s.settings) ? damageCommandFor(log) : undefined;
-      if (!damage) continue;
-      const shield = shields.find((x) => x.attackLogId === log.id);
-      if (shield) shield.heldCommands = [damage];
-      else commands.push(damage);
+      if (damage) commands.push(damage);
     }
 
     // Opposing creatures within 60 ft may Counterspell. Nothing takes effect until they have answered.
     const counters: ReactionPrompt[] = [];
-    if (spell.name.toLowerCase() !== 'counterspell' && useLevel >= 1) {
+    if (spell.name.toLowerCase() !== 'counterspell' && useLevel >= 1 && !plan.noCounterspell) {
       for (const other of s.tokens) {
         const otherActor = s.actors[other.metadata.actorId as string];
         if (!otherActor || otherActor.kind === caster.kind || !canReact(otherActor)) continue;
@@ -3184,12 +3734,22 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     }
 
+    if (spell.attackType) {
+      const cast = { commands, held: counters.length > 0 };
+      const rng = damageRng(plan);
+      const strike = spellAttackAction(caster, spell, useLevel);
+      spreadAttacks(targets, shots).forEach((t, i) => {
+        const damageDice = i === 0 && plan.damageBonus && strike.damageDice ? `${strike.damageDice}+${plan.damageBonus}` : strike.damageDice;
+        makeAttack(casterTokenId, { ...strike, damageDice }, t.tokenId, 'normal', { rng, halfOnMiss: plan.halfOnMiss, cast });
+      });
+    }
+
     const saves = res.pendingPrompt ? rollForNpcs(res.pendingPrompt) : { prompts: [], reactions: [] };
     get().publishResults({
       logs,
       roll: logs.find((l) => l.roll)?.roll,
       prompts: saves.prompts,
-      reactions: [...counters, ...saves.reactions, ...shields.map((x) => ({ ...x, castId }))],
+      reactions: [...counters, ...saves.reactions],
     });
     if (counters.length === 0) commands.forEach((c) => get().requestGmCommand(c));
   },
@@ -3496,7 +4056,8 @@ export const useAppStore = create<AppState>((set, get) => {
         const a = s.actors[t.metadata.actorId as string];
         const dexMod = a ? Math.floor((a.abilities.dex - 10) / 2) : 0;
         const initMod = a ? getInitiativeModifier(a) : 0;
-        return { tokenId: t.id, name: t.name, initiative: Math.floor(Math.random() * 20) + 1 + initMod, dexMod };
+        const mode = a ? getD20Rules(a, { kind: 'initiative' }).mode : 'normal';
+        return { tokenId: t.id, name: t.name, initiative: rollDiceExpression('1d20', { mode }).total + initMod, dexMod };
       });
     if (hasLair) {
       order.push({
@@ -3519,7 +4080,9 @@ export const useAppStore = create<AppState>((set, get) => {
     for (const a of Object.values(s.actors)) {
       if (a.turnUsage) get().updateActor(a.id, (cur) => ({ ...cur, turnUsage: undefined }));
     }
+    const offers = creaturesFor(s.tokens.map((t) => t.id)).flatMap(({ tokenId, actor }) => startOfCombat(tokenId, actor));
     get().addLog({ id: `log-init-${Date.now()}`, timestamp: Date.now(), actorName: 'Initiative Tracker', kind: 'system', title: 'Initiative rolled for everyone!', body: order.map((o, i) => `${i + 1}. ${o.name} (${o.initiative})`).join(' • ') });
+    if (offers.length > 0) get().publishResults({ reactions: offers });
   },
 
   addTokenToInitiative: (tokenId, value) => {
@@ -3531,7 +4094,8 @@ export const useAppStore = create<AppState>((set, get) => {
     const actor = s.actors[tok.metadata.actorId as string];
     const dexMod = actor ? Math.floor((actor.abilities.dex - 10) / 2) : 0;
     const initMod = actor ? getInitiativeModifier(actor) : 0;
-    const initiative = typeof value === 'number' ? value : Math.floor(Math.random() * 20) + 1 + initMod;
+    const mode = actor ? getD20Rules(actor, { kind: 'initiative' }).mode : 'normal';
+    const initiative = typeof value === 'number' ? value : rollDiceExpression('1d20', { mode }).total + initMod;
     const order = [
       ...s.combat.order,
       { tokenId: tok.id, name: tok.name, initiative, dexMod },
@@ -3543,6 +4107,8 @@ export const useAppStore = create<AppState>((set, get) => {
     });
     if (s.liveObrMode) livePersistSceneCombat({ combat: nextCombat, mapAuras: s.mapAuras, lockedBeforePause: s.settings.lockedBeforePause });
     get().pushToast(tokenId, `Init ${initiative}`, 'amber');
+    const offers = actor ? startOfCombat(tokenId, actor) : [];
+    if (offers.length > 0) get().publishResults({ reactions: offers });
   },
 
   setInitiativeValue: (tokenId, value) => {
@@ -3606,19 +4172,21 @@ export const useAppStore = create<AppState>((set, get) => {
     if (prevActor && prevTok) {
       const endRes = buildTurnTransitionChecks(prevActor, prevTok.id, 'end_of_turn');
       newPrompts.push(...endRes.prompts);
-      const auraEnd = evaluateAurasForTurn(prevTok.id, 'end_of_turn', s.tokens, s.actors, s.mapAuras, s.sceneGridDpi);
+      const auraEnd = evaluateAurasForTurn(prevTok.id, 'end_of_turn', s.tokens, s.actors, aurasOf(s), s.sceneGridDpi);
       newPrompts.push(...auraEnd.prompts);
       get().updateActor(prevActor.id, (a) => {
         const ticked = tickActiveEffectsRound(buildTurnTransitionChecks(a, prevTok.id, 'end_of_turn').updatedActor);
         return ticked.activeEffects.length === a.activeEffects.length ? ticked : { ...ticked, ac: recalculateActorAc(ticked) };
       });
+      endTurnLimits(prevActor.id, 'end');
+      runTurnRules(prevTok.id, 'end');
     }
 
     if (nextActor && nextTok) {
       const startRes = buildTurnTransitionChecks(nextActor, nextTok.id, 'start_of_turn');
       newPrompts.push(...startRes.prompts);
       recharged.push(...startRes.rechargedActions);
-      const auraStart = evaluateAurasForTurn(nextTok.id, 'start_of_turn', s.tokens, s.actors, s.mapAuras, s.sceneGridDpi);
+      const auraStart = evaluateAurasForTurn(nextTok.id, 'start_of_turn', s.tokens, s.actors, aurasOf(s), s.sceneGridDpi);
       newPrompts.push(...auraStart.prompts);
       const bestTemp = Math.max(0, ...auraStart.tempHpGrants.map((g) => g.amount));
       get().updateActor(nextActor.id, (a) => ({
@@ -3627,6 +4195,12 @@ export const useAppStore = create<AppState>((set, get) => {
         tempHp: Math.max(a.tempHp, bestTemp),
         turnUsage: undefined,
       }));
+      endTurnLimits(nextActor.id, 'start');
+      runTurnRules(nextTok.id, 'start');
+      for (const hit of auraStart.damage) {
+        const [owner] = creaturesFor([hit.sourceTokenId]);
+        if (owner) dealDamage(owner.actor, owner.tokenId, nextActor, nextTok.id, hit.source, hit.amount, hit.damageType);
+      }
     }
 
     const nextCombat = { ...s.combat, round: nextRound, turnIndex: nextIdx };
@@ -3825,6 +4399,11 @@ export const useAppStore = create<AppState>((set, get) => {
     const actor = actorOfToken(s, tokenId);
     if (!tok || !actor || !canEditActor(actor, role, playerId, s.settings.paused)) return;
 
+    if (action.rule) {
+      runFeatureButton(tokenId, action, options);
+      return;
+    }
+
     const pool = action.resourceId ? (actor.resources || []).find((x) => x.id === action.resourceId) : undefined;
     if (pool && pool.current <= 0) {
       get().pushToast(tokenId, `${pool.name} is used up!`, 'amber');
@@ -3934,6 +4513,11 @@ export const useAppStore = create<AppState>((set, get) => {
     const actor = s.actors[rxn.actorId];
     const { role, playerId } = currentRoleAndPlayer(s);
     if (actor && !canEditActor(actor, role, playerId, s.settings.paused)) return;
+    if (accept && rxn.ruleId && rxn.promptId && s.pendingPrompts.find((p) => p.id === rxn.promptId)?.redacted) {
+      // This window does not know the DC, so the GM's side finishes the roll.
+      get().requestGmCommand({ op: 'resolve_reaction', reactionId: promptId });
+      return;
+    }
 
     set((st) => ({
       pendingReactions: st.pendingReactions.map((r) => (r.id === promptId ? { ...r, resolved: true } : r)),
@@ -3942,15 +4526,17 @@ export const useAppStore = create<AppState>((set, get) => {
     const finish = (stopped: boolean) => {
       if (s.liveObrMode) liveBroadcastEvent({ type: 'reaction_resolve', promptId, accept });
       const waiting =
-        rxn.kind === 'counterspell' &&
-        get().pendingReactions.some((x) => x.kind === 'counterspell' && x.castId === rxn.castId && !x.resolved);
+        Boolean(rxn.castId && rxn.heldCommands) &&
+        get().pendingReactions.some((x) => x.heldCommands && x.castId === rxn.castId && x.kind === rxn.kind && !x.resolved);
       if (!stopped && !waiting) rxn.heldCommands?.forEach((c) => get().requestGmCommand(c));
       if (isAuthority(get())) {
         for (const id of [rxn.promptId, rxn.spellPromptId]) if (id) get().settlePrompt(id);
       }
     };
 
-    const spendsReaction = SPENDS_REACTION.includes(rxn.kind) && isTrackedInCombat(s.combat, rxn.tokenId);
+    const spendsReaction =
+      (rxn.ruleId ? Boolean(actor && reactionRule(actor, rxn.ruleId)?.it.usesReaction) : SPENDS_REACTION.includes(rxn.kind)) &&
+      isTrackedInCombat(s.combat, rxn.tokenId);
     if (accept && actor && spendsReaction && actor.turnUsage?.reactionUsed) {
       tellUser(s, `${actor.name} has already used the Reaction this round`);
       if (areLimitsEnforced(s.settings, role)) {
@@ -3967,7 +4553,37 @@ export const useAppStore = create<AppState>((set, get) => {
     }
     let stopped = rxn.kind === 'shield_spell';
 
-    if (rxn.kind === 'relentless_endurance') {
+    if (rxn.ruleId) {
+      stopped = runFeatureReaction(rxn, get().actors[actor.id], {
+        update: (id, change) => get().updateActor(id, change),
+        spendPool: (id, poolId, amount) => get().adjustActorResource(id, poolId, -amount),
+        showRoll: (roll) => set({ latestRoll: roll, showDiceOverlay: true }),
+        log: (tokenId, who, kind, title, body, roll) =>
+          get().addLog({ id: newId('log-rule'), timestamp: Date.now(), actorName: who.name, actorTokenId: tokenId, kind, title, body, roll }),
+        toast: (tokenId, text, color) => get().pushToast(tokenId, text, color),
+        command: (command) => get().requestGmCommand(command),
+        attackAgain: ({ tokenId, retry }, settled) =>
+          makeAttack(tokenId, retry!.action, retry!.targetTokenId, 'normal', { settled, offhand: retry!.offhand }),
+        strike: (tokenId, action, targetId) => get().rollTokenAttack(tokenId, action, 'normal', { asReaction: true, targetIds: [targetId] }),
+        findPrompt: (id) => get().pendingPrompts.find((p) => p.id === id),
+        changeTarget: (id, tokenId, change) => {
+          set((st) => ({
+            pendingPrompts: st.pendingPrompts.map((p) =>
+              p.id === id ? { ...p, targets: p.targets.map((t) => (t.tokenId === tokenId ? change(t) : t)) } : p
+            ),
+          }));
+          shareLivePrompt(get(), id);
+        },
+        endEffect: (id, name) => endEffectNamed(id, name),
+        closeOffers: (isSame) => {
+          const closing = get().pendingReactions.filter((x) => !x.resolved && x.id !== rxn.id && x.ruleId && isSame(x));
+          if (closing.length === 0) return;
+          const ids = new Set(closing.map((x) => x.id));
+          set((st) => ({ pendingReactions: st.pendingReactions.map((x) => (ids.has(x.id) ? { ...x, resolved: true } : x)) }));
+          if (s.liveObrMode) ids.forEach((id) => liveBroadcastEvent({ type: 'reaction_resolve', promptId: id, accept: false }));
+        },
+      });
+    } else if (rxn.kind === 'relentless_endurance') {
       if (rxn.resourceId) get().adjustActorResource(actor.id, rxn.resourceId, -1);
       get().updateActor(actor.id, (a) => ({
         ...a,
@@ -4200,55 +4816,6 @@ export const useAppStore = create<AppState>((set, get) => {
         kind: 'spell',
         title: `${actor.name} casts Counterspell on ${rxn.spellName || 'Spell'}!`,
         body: `${checkNote}${success ? ' • The spell is cancelled and its Prompt/Concentration cleared!' : ''}`,
-      });
-    } else if (rxn.kind === 'uncanny_dodge') {
-      const refunded = Math.floor((rxn.incomingDamage || 0) / 2);
-      get().updateActor(actor.id, (a) => {
-        const nextHp = Math.min(a.maxHp, a.hp + refunded);
-        return {
-          ...a,
-          hp: nextHp,
-          conditions: nextHp > 0 ? a.conditions.filter((c) => c.name !== 'Unconscious') : a.conditions,
-          updatedAt: Date.now(),
-        };
-      });
-      get().pushToast(rxn.tokenId, `Uncanny Dodge (+${refunded} HP)`, 'green');
-      get().addLog({
-        id: `log-ud-${Date.now()}`,
-        timestamp: Date.now(),
-        actorName: actor.name,
-        actorTokenId: rxn.tokenId,
-        kind: 'heal',
-        title: `${actor.name} uses Uncanny Dodge!`,
-        body: `Damage halved — restored +${refunded} HP`,
-      });
-    } else if (rxn.kind === 'deflect_attacks') {
-      const eff = getEffectiveAbilities(actor);
-      const dexMod = abilityMod(eff.dex);
-      const monkLv = actor.classes.find((c) => c.className === 'Monk')?.level ?? actor.level;
-      const expr = `1d10+${dexMod + monkLv}`;
-      const roll = rollDiceExpression(expr, { label: 'Deflect Attacks', actorName: actor.name, actorId: actor.id });
-      const prevented = Math.max(0, Math.min(rxn.incomingDamage || roll.total, roll.total));
-      get().updateActor(actor.id, (a) => {
-        const nextHp = Math.min(a.maxHp, a.hp + prevented);
-        return {
-          ...a,
-          hp: nextHp,
-          conditions: nextHp > 0 ? a.conditions.filter((c) => c.name !== 'Unconscious') : a.conditions,
-          updatedAt: Date.now(),
-        };
-      });
-      set({ latestRoll: roll, showDiceOverlay: true });
-      get().pushToast(rxn.tokenId, `Deflect -${prevented}`, 'green');
-      get().addLog({
-        id: `log-da-${Date.now()}`,
-        timestamp: Date.now(),
-        actorName: actor.name,
-        actorTokenId: rxn.tokenId,
-        kind: 'heal',
-        title: `${actor.name} uses Deflect Attacks!`,
-        body: `Rolled ${expr} = ${roll.total} (damage reduced by ${prevented} HP)`,
-        roll,
       });
     } else if (rxn.kind === 'legendary_resistance') {
       if (rxn.resourceId) get().adjustActorResource(actor.id, rxn.resourceId, -1);
