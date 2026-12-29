@@ -2,6 +2,7 @@ import type {
   ActorSheet,
   ActorSpellEntry,
   BlocklistFile,
+  Class5e,
   ClassName,
   RulesetMode,
   Spell5e,
@@ -10,35 +11,26 @@ import type {
 import { isEntityBlocked } from '../data/blocklist';
 import { FULL_CASTER_SLOTS, SRD_CLASSES } from '../data/srd/classesRacesBackgrounds';
 
+/** Caster type of one class: stored on the character, else looked up by class name. */
+function casterTypeOf(cl: ActorSheet['classes'][number]): Class5e['spellcastingType'] {
+  if (cl.spellcastingType) return cl.spellcastingType;
+  const def = SRD_CLASSES.find((c) => c.className === cl.className);
+  if (def) return def.spellcastingType;
+  return cl.className === 'Artificer' ? 'half' : 'none';
+}
+
 export function getSpellSlotsForClassLevels(classes: ActorSheet['classes']): SpellSlotPool[] {
   let effectiveCasterLevel = 0;
   let pactLevel = 0;
-  const nonPactCasterCount = classes.filter((cl) => {
-    const def = SRD_CLASSES.find((c) => c.className === cl.className);
-    if (!def) return cl.className === 'Artificer';
-    return def.spellcastingType === 'full' || def.spellcastingType === 'half';
-  }).length;
-  const isMulticlassStandard = nonPactCasterCount > 1;
+  const types = classes.map(casterTypeOf);
+  const isMulticlassStandard = types.filter((t) => t === 'full' || t === 'half').length > 1;
 
-  for (const cl of classes) {
-    const def = SRD_CLASSES.find((c) => c.className === cl.className);
-    if (!def) {
-      if (cl.className === 'Artificer') {
-        effectiveCasterLevel += isMulticlassStandard
-          ? Math.floor(cl.level / 2)
-          : Math.ceil(cl.level / 2);
-      }
-      continue;
-    }
-    if (def.spellcastingType === 'full') effectiveCasterLevel += cl.level;
-    else if (def.spellcastingType === 'half') {
-      effectiveCasterLevel += isMulticlassStandard
-        ? Math.floor(cl.level / 2)
-        : Math.ceil(cl.level / 2);
-    } else if (def.spellcastingType === 'pact') {
-      pactLevel = Math.max(pactLevel, cl.level);
-    }
-  }
+  classes.forEach((cl, i) => {
+    if (types[i] === 'full') effectiveCasterLevel += cl.level;
+    else if (types[i] === 'half') {
+      effectiveCasterLevel += isMulticlassStandard ? Math.floor(cl.level / 2) : Math.ceil(cl.level / 2);
+    } else if (types[i] === 'pact') pactLevel = Math.max(pactLevel, cl.level);
+  });
 
   const pools: SpellSlotPool[] = [];
   if (effectiveCasterLevel > 0) {
@@ -121,6 +113,13 @@ export function evaluateSpellsForActor(
         };
       }
       const classOk = isSpellEligibleForClass(spell, classNames, subclassNames);
+      if (!classOk && spell.classes.length === 0) {
+        return {
+          spell,
+          eligible: false,
+          reason: 'The import did not say which classes get this spell (the DM can grant it)',
+        };
+      }
       if (!classOk) {
         return {
           spell,
@@ -162,7 +161,10 @@ export function spellToActorEntry(
     damageDice: spell.damageDice,
     damageType: spell.damageType,
     healDice: spell.healDice,
+    healAddsMod: spell.healAddsMod,
     upcastDice: spell.upcastDice,
+    upcastEvery: spell.upcastEvery,
+    cantripDice: spell.cantripDice,
     aoe: spell.aoe,
     conditionOnFail: spell.conditionOnFail,
     conditionDuration: spell.conditionDuration,

@@ -248,6 +248,15 @@ export function toggleWeaponMastered(actor: ActorSheet, instanceId: string): Act
   };
 }
 
+/** "150/600 ft" for bows, "5 ft or 20/60 ft" for thrown weapons, "10 ft" for Reach weapons. */
+export function weaponReach(w: NonNullable<Item5e['weapon']>): string {
+  const printed = w.rangeFt || w.properties.join(' ').match(/(\d+\/\d+)/)?.[1];
+  if (w.range === 'ranged') return `${printed || '80/320'} ft`;
+  const melee = w.properties.some((p) => /^reach/i.test(p)) ? 10 : 5;
+  const thrown = w.properties.some((p) => /^thrown/i.test(p));
+  return thrown ? `${melee} ft or ${printed || '20/60'} ft` : `${melee} ft`;
+}
+
 export function buildWeaponActionsFromInventory(actor: ActorSheet): MonsterAction[] {
   const eff = getEffectiveAbilities(actor);
   const strMod = abilityMod(eff.str);
@@ -274,7 +283,7 @@ export function buildWeaponActionsFromInventory(actor: ActorSheet): MonsterActio
         category: 'action' as const,
         attackBonus: totalAtk,
         attackType: w.range,
-        reachOrRange: w.range === 'ranged' ? '80/320 ft' : '5 ft',
+        reachOrRange: weaponReach(w),
         damageDice: dmgExpr,
         damageType: w.damageType,
         secondaryDamageDice: w.extraDamageDice,

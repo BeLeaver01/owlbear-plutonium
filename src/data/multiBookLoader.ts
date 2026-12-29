@@ -1,10 +1,14 @@
 import { unzipSync, strFromU8 } from 'fflate';
-import type { AnyEntity5e, InstalledBookRecord } from '../types/dnd';
+import type { AnyEntity5e, Class5e, InstalledBookRecord } from '../types/dnd';
 import { computeCountsByCategory, db, saveInstalledBook, toStoredEntity } from './db';
+import { enrichClassAutomation } from './automationParsers';
+import { copyKey } from './copyResolver';
 import {
   detectEdition,
   parseFull5eToolsDataset,
+  slugifyId,
   type Full5eToolsBundle,
+  type OrphanSubclass,
   type SpellSourcesMap,
 } from './deepParser5e';
 import { getOfficialBookTitle } from './sourceRegistry';
@@ -13,6 +17,7 @@ export interface ScannedMirror {
   baseUrl: string;
   bestiaryIndex: Record<string, string>;
   spellsIndex: Record<string, string>;
+  /** Keyed by lower-case class name ("fighter"), not by book code. */
   classIndex: Record<string, string>;
   sources: string[];
 }
@@ -50,7 +55,6 @@ export async function scan5eToolsMirror(baseUrl: string): Promise<ScannedMirror>
     new Set([
       ...Object.keys(bestiaryIndex),
       ...Object.keys(spellsIndex),
-      ...Object.keys(classIndex),
       ...bookIds,
     ])
   ).sort();
@@ -58,7 +62,16 @@ export async function scan5eToolsMirror(baseUrl: string): Promise<ScannedMirror>
   return { baseUrl: clean, bestiaryIndex, spellsIndex, classIndex, sources };
 }
 
+export interface BookImportResult {
+  books: InstalledBookRecord[];
+  totalCount: number;
+  /** Things the user should know about, e.g. a missing base book. */
+  warnings?: string[];
+  error?: string;
+}
+
 function mergeBundles(target: Full5eToolsBundle, incoming: Record<string, unknown>): void {
+  if (incoming._meta && !target._meta) target._meta = incoming._meta as Full5eToolsBundle['_meta'];
   const keys: (keyof Full5eToolsBundle)[] = [
     'monster',
     'spell',
@@ -69,6 +82,7 @@ function mergeBundles(target: Full5eToolsBundle, incoming: Record<string, unknow
     'classFeature',
     'subclassFeature',
     'race',
+    'subrace',
     'background',
     'feat',
     'optionalfeature',
@@ -85,12 +99,50 @@ function mergeBundles(target: Full5eToolsBundle, incoming: Record<string, unknow
   }
 }
 
-async function saveGroupedEntitiesAsBooks(
-  entities: AnyEntity5e[],
+/** Subclasses added from other books stay on a class when that class is imported again. */
+async function keepSubclassesFromOtherBooks(entities: AnyEntity5e[]): Promise<AnyEntity5e[]> {
+  return Promise.all(
+    entities.map(async (ent) => {
+      if (ent.category !== 'class') return ent;
+      const stored = (await db.entities.get(ent.id)) as unknown as Class5e | undefined;
+      const extra = (stored?.subclasses || []).filter(
+        (old) => !ent.subclasses.some((sc) => copyKey(sc.name, sc.source) === copyKey(old.name, old.source))
+      );
+      return extra.length > 0 ? { ...ent, subclasses: [...ent.subclasses, ...extra] } : ent;
+    })
+  );
+}
+
+/** Adds subclasses to classes that an earlier import already saved. Returns a warning for those left over. */
+async function attachSubclasses(orphans: OrphanSubclass[]): Promise<{ attached: number; warnings: string[] }> {
+  let attached = 0;
+  const lost = new Map<string, string[]>();
+  for (const o of orphans) {
+    const stored = (await db.entities.get(slugifyId('cls', o.classSource, o.className))) as unknown as Class5e | undefined;
+    if (!stored) {
+      const key = `${o.className} from ${getOfficialBookTitle(o.classSource)}`;
+      lost.set(key, [...(lost.get(key) || []), o.subclass.name]);
+      continue;
+    }
+    const others = stored.subclasses.filter(
+      (sc) => copyKey(sc.name, sc.source) !== copyKey(o.subclass.name, o.subclass.source)
+    );
+    await db.entities.put(toStoredEntity(enrichClassAutomation({ ...stored, subclasses: [...others, o.subclass] })));
+    attached++;
+  }
+  const warnings = Array.from(lost.entries()).map(
+    ([cls, names]) => `Not imported, because the class is missing: ${names.join(', ')}. Import ${cls} first, then this book again.`
+  );
+  return { attached, warnings };
+}
+
+export async function saveGroupedEntitiesAsBooks(
+  parsedEntities: AnyEntity5e[],
   origin: InstalledBookRecord['origin'],
   labelPrefix?: string
 ): Promise<InstalledBookRecord[]> {
-  if (entities.length === 0) return [];
+  if (parsedEntities.length === 0) return [];
+  const entities = await keepSubclassesFromOtherBooks(parsedEntities);
   await db.entities.bulkPut(entities.map(toStoredEntity));
 
   const bySource = new Map<string, AnyEntity5e[]>();
@@ -124,7 +176,7 @@ export async function download5eToolsMirrorBooks(
   scanned: ScannedMirror,
   selectedSources: string[],
   onProgress?: (msg: string, pct?: number) => void
-): Promise<{ books: InstalledBookRecord[]; totalCount: number; error?: string }> {
+): Promise<BookImportResult> {
   const clean = scanned.baseUrl.replace(/\/$/, '');
   const upperSet = new Set(selectedSources.map((s) => s.toUpperCase()));
   const merged: Full5eToolsBundle = {};
@@ -139,28 +191,69 @@ export async function download5eToolsMirrorBooks(
       // optional
     }
 
-    const urls: string[] = [];
-    for (const src of selectedSources) {
-      if (scanned.bestiaryIndex[src]) urls.push(`${clean}/data/bestiary/${scanned.bestiaryIndex[src]}`);
-      if (scanned.spellsIndex[src]) urls.push(`${clean}/data/spells/${scanned.spellsIndex[src]}`);
-      if (scanned.classIndex[src]) urls.push(`${clean}/data/class/${scanned.classIndex[src]}`);
-    }
-    // Shared single-file categories (filtered to selectedSources)
-    for (const shared of ['items.json', 'items-base.json', 'feats.json', 'races.json', 'backgrounds.json', 'optionalfeatures.json', 'tables.json']) {
-      urls.push(`${clean}/data/${shared}`);
+    const failed: string[] = [];
+    const seen = new Set<string>();
+    let done = 0;
+    let total = 0;
+    const fetchAll = async (urls: string[]): Promise<number> => {
+      const fresh = urls.filter((u) => !seen.has(u));
+      fresh.forEach((u) => seen.add(u));
+      total += fresh.length;
+      let loaded = 0;
+      for (let i = 0; i < fresh.length; i += 6) {
+        const batch = await Promise.all(
+          fresh.slice(i, i + 6).map(async (u) => {
+            try {
+              const res = await fetch(u);
+              return res.ok ? ((await res.json()) as Record<string, unknown>) : null;
+            } catch {
+              return null;
+            }
+          })
+        );
+        batch.forEach((json, j) => {
+          if (json) {
+            mergeBundles(merged, json);
+            loaded++;
+          } else failed.push(fresh[i + j].split('/').pop()!);
+        });
+        done += batch.length;
+        onProgress?.(`Downloading books (${done} of ${total} files)...`, Math.round((done / total) * 85));
+      }
+      return loaded;
+    };
+
+    const bookFiles = (codes: string[]) => {
+      const pick = (index: Record<string, string>, code: string) =>
+        index[code] ?? index[Object.keys(index).find((k) => k.toUpperCase() === code.toUpperCase()) ?? ''];
+      return codes.flatMap((src) => [
+        ...(pick(scanned.bestiaryIndex, src) ? [`${clean}/data/bestiary/${pick(scanned.bestiaryIndex, src)}`] : []),
+        ...(pick(scanned.spellsIndex, src) ? [`${clean}/data/spells/${pick(scanned.spellsIndex, src)}`] : []),
+      ]);
+    };
+    // Class files hold every book's version of one class, so all of them are read and then filtered.
+    // The other shared files work the same way.
+    let loaded = await fetchAll([
+      ...bookFiles(selectedSources),
+      ...Object.values(scanned.classIndex).map((f) => `${clean}/data/class/${f}`),
+      ...['items.json', 'items-base.json', 'feats.json', 'races.json', 'backgrounds.json', 'optionalfeatures.json', 'tables.json'].map(
+        (f) => `${clean}/data/${f}`
+      ),
+    ]);
+    if (loaded === 0) {
+      return { books: [], totalCount: 0, error: 'The mirror did not return any files (it may be offline or blocked by CORS)' };
     }
 
-    for (let i = 0; i < urls.length; i++) {
-      const u = urls[i];
-      onProgress?.(`Downloading ${u.split('/').pop()}...`, Math.round(((i + 1) / urls.length) * 85));
-      try {
-        const res = await fetch(u);
-        if (!res.ok) continue;
-        const json = (await res.json()) as Record<string, unknown>;
-        mergeBundles(merged, json);
-      } catch {
-        // skip unreachable optional file
+    // Creatures copied from a book that was not ticked: read that book for its stats, but do not install it.
+    for (let round = 0; round < 4 && loaded > 0; round++) {
+      const have = new Set([...(merged.monster || []), ...(merged.spell || [])].map((e) => copyKey(e.name, e.source)));
+      const needed = new Set<string>();
+      for (const e of [...(merged.monster || []), ...(merged.spell || [])]) {
+        const copy = e._copy as Record<string, unknown> | undefined;
+        if (copy && !have.has(copyKey(copy.name, copy.source))) needed.add(String(copy.source));
       }
+      if (needed.size === 0) break;
+      loaded = await fetchAll(bookFiles(Array.from(needed)));
     }
 
     onProgress?.('Running Deep Automation Parser...', 92);
@@ -170,8 +263,11 @@ export async function download5eToolsMirrorBooks(
       allowedSources: upperSet.size > 0 ? upperSet : undefined,
     });
     const books = await saveGroupedEntitiesAsBooks(parsed.entities, '5etools_mirror', '5e.tools Mirror');
-    onProgress?.(`Imported ${parsed.entities.length} entries from ${books.length} books!`, 100);
-    return { books, totalCount: parsed.entities.length };
+    const subs = await attachSubclasses(parsed.orphanSubclasses);
+    const warnings = [...parsed.warnings, ...subs.warnings];
+    if (failed.length > 0) warnings.push(`Could not download: ${failed.join(', ')}`);
+    onProgress?.(`Imported ${parsed.entities.length + subs.attached} entries from ${books.length} books!`, 100);
+    return { books, totalCount: parsed.entities.length + subs.attached, warnings };
   } catch (err) {
     return {
       books: [],
@@ -196,7 +292,7 @@ function isBrowserFile(item: File | LocalImportFile): item is File {
 export async function importLocal5eToolsFiles(
   inputs: File[] | LocalImportFile[],
   onProgress?: (msg: string, pct?: number) => void
-): Promise<{ books: InstalledBookRecord[]; totalCount: number; error?: string }> {
+): Promise<BookImportResult> {
   const jsonEntries: { name: string; text: string }[] = [];
 
   try {
@@ -252,11 +348,12 @@ export async function importLocal5eToolsFiles(
 
     onProgress?.('Processing _copy, Multiattack, Save DC and Auto-Triggers...', 82);
     const parsed = parseFull5eToolsDataset(merged, { spellSourcesMap });
-    if (parsed.entities.length === 0) {
+    if (parsed.entities.length === 0 && parsed.orphanSubclasses.length === 0) {
       return {
         books: [],
         totalCount: 0,
-        error: 'No monster / spell / item / feat / class data found in the imported files',
+        warnings: parsed.warnings,
+        error: parsed.warnings[0] || 'No monster / spell / item / feat / class data found in the imported files',
       };
     }
 
@@ -265,8 +362,10 @@ export async function importLocal5eToolsFiles(
       '5etools_local',
       parsed.metaName || '5e.tools Local'
     );
-    onProgress?.(`Imported ${parsed.entities.length} entries from ${books.length} books!`, 100);
-    return { books, totalCount: parsed.entities.length };
+    const subs = await attachSubclasses(parsed.orphanSubclasses);
+    const totalCount = parsed.entities.length + subs.attached;
+    onProgress?.(`Imported ${totalCount} entries from ${books.length} books!`, 100);
+    return { books, totalCount, warnings: [...parsed.warnings, ...subs.warnings] };
   } catch (err) {
     return {
       books: [],

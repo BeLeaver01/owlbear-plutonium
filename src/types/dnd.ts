@@ -146,6 +146,8 @@ export interface MonsterAction {
     sizeFt: number;
   };
   autoTriggers?: AutoTriggerEffect[];
+  /** A condition that lands with the hit itself, with no saving throw (common in 2024 stat blocks). */
+  conditionOnHit?: { name: string; escapeDc?: number };
   uses?: {
     current: number;
     max: number;
@@ -195,6 +197,10 @@ export interface Monster5e extends BaseEntity5e {
     dc: number;
     attackBonus: number;
     spells: string[]; // spell names
+    /** Spell level → number of slots, for creatures that cast from slots. */
+    slots?: Record<number, number>;
+    /** Lower-case spell name → uses per day ("1/Day each"). */
+    dailyUses?: Record<string, number>;
   };
 }
 
@@ -251,7 +257,13 @@ export interface Spell5e extends BaseEntity5e {
   damageDice?: string;
   damageType?: DamageType;
   healDice?: string;
+  /** Healing also adds the caster's spellcasting ability modifier. */
+  healAddsMod?: boolean;
   upcastDice?: string;
+  /** Slot levels needed for each upcastDice step (2 = "every two slot levels"). */
+  upcastEvery?: number;
+  /** Total cantrip dice at character levels 1, 5, 11 and 17, when the book lists them. */
+  cantripDice?: Record<number, string>;
   aoe?: {
     shape: AoeShape;
     sizeFt: number;
@@ -413,6 +425,8 @@ export interface Item5e extends BaseEntity5e {
     damageDice: string;
     damageType: DamageType;
     properties: string[]; // e.g., ["Finesse", "Light", "Versatile (1d10)"]
+    /** Normal/long range in feet, e.g. "80/320" (also set on thrown weapons). */
+    rangeFt?: string;
     magicBonus?: number;
     extraDamageDice?: string;
     extraDamageType?: DamageType;
@@ -477,6 +491,8 @@ export interface Class5e extends BaseEntity5e {
   skillChoices: { count: number; from: SkillKey[] };
   spellcastingType: 'none' | 'full' | 'half' | 'pact';
   spellcastingAbility?: AbilityKey;
+  /** Ability minimums for multiclassing: every key in "all", and one key of each "any" group. */
+  multiclassRequirement?: { all?: Partial<Record<AbilityKey, number>>; any?: Partial<Record<AbilityKey, number>> };
   description: string;
   features: { level: number; name: string; description: string }[];
   subclasses: Subclass5e[];
@@ -515,6 +531,7 @@ export interface Race5e extends BaseEntity5e {
   languages: string[];
   description: string;
   darkvision?: number;
+  skills?: SkillKey[];
   resist?: DamageType[];
   modifiers?: ActiveEffectModifier[];
   grantsSpells?: SpeciesSpellGrant[];
@@ -526,6 +543,8 @@ export interface Race5e extends BaseEntity5e {
 export interface Background5e extends BaseEntity5e {
   category: 'background';
   skills: SkillKey[];
+  /** Extra skills the player picks, when the background offers a choice. */
+  skillChoices?: { count: number; from: SkillKey[] };
   tools?: string[];
   languages?: number;
   originFeat?: string; // 2024 XPHB Origin Feat
@@ -688,13 +707,18 @@ export interface ActorSpellEntry {
   grantedByDm?: boolean;
   freeUsesMax?: number;
   freeUsesCurrent?: number;
+  /** Cast without spending a slot (monster "At Will" spells). */
+  atWill?: boolean;
   attackType?: 'melee' | 'ranged';
   saveAbility?: AbilityKey;
   halfOnSave?: boolean;
   damageDice?: string;
   damageType?: DamageType;
   healDice?: string;
+  healAddsMod?: boolean;
   upcastDice?: string;
+  upcastEvery?: number;
+  cantripDice?: Record<number, string>;
   aoe?: Spell5e['aoe'];
   conditionOnFail?: string;
   conditionDuration?: number;
@@ -745,6 +769,8 @@ export interface ClassLevel {
   level: number;
   subclass?: string;
   hitDie: number;
+  /** Saved from the class itself, so imported classes get the right spell slots. */
+  spellcastingType?: Class5e['spellcastingType'];
 }
 
 export interface SpellSlotPool {
@@ -819,6 +845,9 @@ export interface ActorSheet {
   deathSaves: { successes: number; failures: number };
   actions: MonsterAction[];
   spells: ActorSpellEntry[];
+  /** Fixed values printed in a monster's stat block. */
+  spellDcOverride?: number;
+  spellAttackOverride?: number;
   spellcastingAbility?: AbilityKey;
   spellSlots: SpellSlotPool[];
   feats: ActorFeatEntry[];

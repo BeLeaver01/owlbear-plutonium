@@ -622,7 +622,7 @@ export const BlocklistAndMirrorView: React.FC = () => {
     } else {
       updateSettings({ mirrorUrl });
       bumpEntitiesVersion();
-      setStatus(`✅ Imported ${res.importedCount} entries from the mirror (cached in IndexedDB)`);
+      setStatus([`✅ Imported ${res.importedCount} entries from the mirror (cached in IndexedDB)`, ...(res.warnings || []).map((w) => `⚠️ ${w}`)].join('\n'));
     }
   };
 
@@ -633,7 +633,7 @@ export const BlocklistAndMirrorView: React.FC = () => {
       const text = await file.text();
       const pack = await importHomebrewJsonText(text);
       bumpEntitiesVersion();
-      setStatus(`✅ Imported Homebrew "${pack.name}" (${pack.entities.length} entries)!`);
+      setStatus([`✅ Imported Homebrew "${pack.name}" (${pack.entities.length} entries)!`, ...pack.warnings.map((w) => `⚠️ ${w}`)].join('\n'));
     } catch (err) {
       setStatus(`❌ ${err instanceof Error ? err.message : 'Could not import the file'}`);
     }

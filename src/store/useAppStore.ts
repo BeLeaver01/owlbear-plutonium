@@ -99,6 +99,7 @@ import {
   listEncounters,
   saveEncounter,
   deleteEncounter,
+  findSpellsByName,
 } from '../data/db';
 import OBR from '@owlbear-rodeo/sdk';
 import {
@@ -992,7 +993,7 @@ interface AppState {
   undoCombatLog: (logId: string) => void;
   toggleTokenCondition: (tokenId: string, condName: string) => void;
   spawnMonsterToken: (monster: Monster5e, options?: { rollHp?: boolean; count?: number }) => Promise<{ ok: boolean; error?: string; ids?: string[] }>;
-  bindMonsterToToken: (tokenId: string, monster: Monster5e) => void;
+  bindMonsterToToken: (tokenId: string, monster: Monster5e, spellDefs?: Spell5e[]) => void;
   bindVaultCharacterToToken: (tokenId: string, entry: CharacterVaultEntry) => void;
   spawnVaultCharacter: (entry: CharacterVaultEntry) => Promise<{ ok: boolean; error?: string }>;
   spawnSummonForToken: (ownerTokenId: string, presetId: string) => Promise<{ ok: boolean; tokenId?: string; error?: string }>;
@@ -1702,6 +1703,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const newActors: Record<string, ActorSheet> = {};
     const liveEntries: { actor: ActorSheet; imageUrl?: string }[] = [];
     const hostedUrl = getHostedTokenUrl(monster.type, false);
+    const spellDefs = await findSpellsByName(monster.spellcasting?.spells);
 
     for (let i = 0; i < count; i++) {
       let hp = monster.hp;
@@ -1710,6 +1712,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       const actor = monsterToActorSheet(monster, {
         hpOverride: hp,
+        spellDefs,
         nameOverride: count > 1 ? `${monster.name} ${i + 1}` : monster.name,
       });
       actor.tokenUrl = monster.tokenUrl || hostedUrl;
@@ -1770,13 +1773,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     return { ok: true, ids: spawnedIds };
   },
 
-  bindMonsterToToken: (tokenId, monster) => {
+  bindMonsterToToken: (tokenId, monster, spellDefs) => {
     const s = get();
     const { role } = currentRoleAndPlayer(s);
     if (role !== 'GM') return;
     const tok = s.tokens.find((t) => t.id === tokenId);
     if (!tok) return;
-    const actor = monsterToActorSheet(monster);
+    if (monster.spellcasting && !spellDefs) {
+      void findSpellsByName(monster.spellcasting.spells).then((defs) => get().bindMonsterToToken(tokenId, monster, defs));
+      return;
+    }
+    const actor = monsterToActorSheet(monster, { spellDefs });
     // Preserve the token's existing artwork URL
     const hosted = typeof tok.metadata.hostedTokenUrl === 'string' ? tok.metadata.hostedTokenUrl : undefined;
     actor.tokenUrl = hosted || (tok.imageUrl.startsWith('http') ? tok.imageUrl : undefined);

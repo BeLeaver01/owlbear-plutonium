@@ -23,6 +23,8 @@ import {
 import { useAppStore } from '../../store/useAppStore';
 import { RichTagText } from '../../components/RichTagText';
 import { EncounterBuilderView } from './EncounterBuilderView';
+import { findTableRow } from '../../rules/tableRules';
+import { plain5eText } from '../../data/tagParser';
 import { playAlertChime, playTurnChime } from '../../rules/turnChime';
 import type { CampaignBackupFile, Table5e } from '../../types/dnd';
 
@@ -50,8 +52,8 @@ export const DmToolsView: React.FC = () => {
     if (!tbl) return;
     const r = rollAvrae(`!r ${tbl.dice}`);
     const val = r?.total ?? 1;
-    const row = tbl.rows.find((rw) => val >= rw.min && val <= rw.max) || tbl.rows[0];
-    setLootResult(`[${tbl.name}] rolled ${val} → ${row.result}`);
+    const row = findTableRow(tbl, val);
+    setLootResult(`[${tbl.name}] rolled ${val} → ${row ? plain5eText(row.result) : 'no entry for this number'}`);
   };
 
   const handleExportBackup = async () => {

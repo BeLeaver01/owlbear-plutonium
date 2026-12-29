@@ -17,6 +17,7 @@ import {
 import { getSpellSlotsForClassLevels, spellToActorEntry } from '../rules/spellClassRules';
 import { applyFeatToActor } from '../rules/featPrereqRules';
 import { item5eToInventory, recalculateActorAc } from '../rules/inventoryEngine';
+import { SRD_SPELLS } from '../data/srd/spells';
 import { enrichClassAutomation } from '../data/automationParsers';
 
 export const STANDARD_ARRAY = [15, 14, 13, 12, 10, 8];
@@ -41,9 +42,29 @@ export function calculatePointBuySpent(scores: AbilityScores): number {
 
 export function monsterToActorSheet(
   monster: Monster5e,
-  options: { hpOverride?: number; nameOverride?: string; ownerPlayerId?: string } = {}
+  options: {
+    hpOverride?: number;
+    nameOverride?: string;
+    ownerPlayerId?: string;
+    /** Imported spells, so a monster can cast spells that are not in the starter set. */
+    spellDefs?: Spell5e[];
+  } = {}
 ): ActorSheet {
   const maxHp = options.hpOverride ?? monster.hp;
+  const magic = monster.spellcasting;
+  const spellPool = [...(options.spellDefs || []), ...SRD_SPELLS];
+  const spells = (magic?.spells || []).flatMap((spellName) => {
+    const wanted = spellPool.filter((s) => s.name.toLowerCase() === spellName.toLowerCase());
+    const def = wanted.find((s) => s.edition === monster.edition) || wanted[0];
+    if (!def) return [];
+    const uses = magic?.dailyUses?.[spellName.toLowerCase()];
+    return [
+      {
+        ...spellToActorEntry(def, { prepared: true, freeUsesMax: uses }),
+        atWill: !uses && !magic?.slots && def.level > 0 ? true : undefined,
+      },
+    ];
+  });
   return {
     id: `actor-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     name: options.nameOverride || monster.name,
@@ -66,7 +87,7 @@ export function monsterToActorSheet(
     tempHp: 0,
     ac: monster.ac,
     acBaseOverride: monster.ac,
-    proficiencyBonus: 2,
+    proficiencyBonus: proficiencyBonusForLevel(monster.cr.includes('/') ? 1 : Number(monster.cr) || 1),
     saveProficiencies: [],
     skillProficiencies: [],
     skillExpertise: [],
@@ -85,9 +106,11 @@ export function monsterToActorSheet(
       ...(monster.reactions || []),
       ...(monster.legendaryActions || []),
     ].map((a) => ({ ...a, uses: a.uses ? { ...a.uses } : undefined })),
-    spells: [],
-    spellcastingAbility: monster.spellcasting?.ability,
-    spellSlots: [],
+    spells,
+    spellcastingAbility: magic?.ability,
+    spellDcOverride: magic?.dc,
+    spellAttackOverride: magic?.attackBonus,
+    spellSlots: Object.entries(magic?.slots || {}).map(([level, max]) => ({ level: Number(level), max, current: max })),
     feats: [],
     inventory: [],
     currency: { pp: 0, gp: 0, ep: 0, sp: 0, cp: 0 },
@@ -186,7 +209,6 @@ export function restoreTransformation(actor: ActorSheet): ActorSheet {
   };
 }
 
-import { SRD_SPELLS } from '../data/srd/spells';
 import type { ActiveEffect, CombatToggleOption, DamageType, MonsterAction, ResourcePool } from '../types/dnd';
 
 export function getDragonbornBreathDice(level: number, edition: '2014' | '2024' | 'homebrew'): string {
@@ -439,6 +461,7 @@ export function buildCharacterFromWizard(input: BuildCharacterInput): ActorSheet
       level: input.level,
       subclass: input.subclassName,
       hitDie: input.classDef.hitDie,
+      spellcastingType: input.classDef.spellcastingType,
     },
   ];
   const spellSlots = getSpellSlotsForClassLevels(classes);

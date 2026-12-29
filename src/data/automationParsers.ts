@@ -18,6 +18,8 @@ import type {
   WeaponMasteryType,
 } from '../types/dnd';
 
+import { plain5eText } from './tagParser';
+
 const DAMAGE_TYPES: DamageType[] = [
   'acid',
   'bludgeoning',
@@ -44,6 +46,16 @@ function extractResistances(text: string): DamageType[] {
     }
   }
   return Array.from(found);
+}
+
+/**
+ * Class features often grant resistance only for a while ("While raging, you have Resistance to…").
+ * Only text with no timing or cost words becomes a permanent resistance.
+ */
+function extractLastingResistances(featureName: string, text: string): DamageType[] {
+  const conditional =
+    /\b(while|when|whenever|until|unless|choose|chosen|reaction|bonus action|magic action|for \d+ (?:minute|hour|round)s?|use this|expend|spend|rage|raging)\b/i;
+  return conditional.test(`${featureName} ${text}`) ? [] : extractResistances(text);
 }
 
 function mergeModifiers(
@@ -90,7 +102,7 @@ function mergeToggles(
  * innate spells, and resource pools — preserving any curated fields already present.
  */
 export function enrichSpeciesAutomation(race: Race5e, rawText?: string): Race5e {
-  const text = `${race.name} ${race.traits.join(' ')} ${race.description} ${rawText || ''}`;
+  const text = plain5eText(`${race.name} ${race.traits.join(' ')} ${race.description} ${rawText || ''}`);
   const lower = text.toLowerCase();
   const is2024 = race.edition === '2024';
 
@@ -443,7 +455,7 @@ export function enrichFeatAutomation(feat: Feat5e): Feat5e {
   }
 
   // Generic feat counter & extra damage dice parsing (for feats from XGE, TCE, FRHoF, AU, etc.)
-  const desc = feat.description || '';
+  const desc = plain5eText(feat.description);
   if (extraResources.length === 0 && !(feat.resources && feat.resources.length > 0)) {
     if (/number of times equal to your proficiency bonus/i.test(desc)) {
       extraResources.push({
@@ -502,7 +514,7 @@ export function enrichFeatAutomation(feat: Feat5e): Feat5e {
  */
 export function enrichMagicItemAutomation(item: Item5e): Item5e {
   const name = item.name;
-  const desc = item.description || '';
+  const desc = plain5eText(item.description);
   const combined = `${name}\n${desc}`;
   const lowerName = name.toLowerCase();
   const extraMods: ActiveEffectModifier[] = [];
@@ -953,7 +965,7 @@ export function enrichSpellAutomation(spell: Spell5e): Spell5e {
   }
 
   // Generic regex fallback for spells from other books (TCE, XGE, FTD, FRHoF, AU, WoW, etc.)
-  const desc = nextSpell.description || '';
+  const desc = plain5eText(nextSpell.description);
   const mods: ActiveEffectModifier[] = [];
   const acBonus = desc.match(/\+(\d+)\s+bonus to AC\b/i);
   if (acBonus) mods.push({ target: 'ac', value: Number(acBonus[1]) });
@@ -1146,7 +1158,7 @@ export function enrichClassAutomation(cls: Class5e): Class5e {
 
   // Generic feature scanner across class features
   for (const feat of cls.features || []) {
-    const t = feat.description || '';
+    const t = plain5eText(feat.description);
     const fSlug = feat.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     if (/number of times equal to your proficiency bonus/i.test(t) && !extraResources.some((r) => r.name.toLowerCase() === feat.name.toLowerCase())) {
       extraResources.push({
@@ -1186,7 +1198,7 @@ export function enrichClassAutomation(cls: Class5e): Class5e {
     if (/critical hit on a roll of 19/i.test(t)) {
       extraMods.push({ target: 'crit_threshold', value: 19 });
     }
-    for (const dt of extractResistances(t)) {
+    for (const dt of extractLastingResistances(feat.name, t)) {
       extraMods.push({ target: 'resist_add', value: dt });
     }
   }
@@ -1227,7 +1239,7 @@ export function enrichClassAutomation(cls: Class5e): Class5e {
     }
 
     for (const sf of sc.features || []) {
-      const t = sf.description || '';
+      const t = plain5eText(sf.description);
       const sfSlug = sf.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
       if (/number of times equal to your proficiency bonus/i.test(t) && !scRes.some((r) => r.id === `res-sc-${sfSlug}`)) {
         scRes.push({
@@ -1267,14 +1279,14 @@ export function enrichClassAutomation(cls: Class5e): Class5e {
       if (/critical hit on a roll of 19/i.test(t)) {
         scMods.push({ target: 'crit_threshold', value: 19 });
       }
-      for (const dt of extractResistances(t)) {
+      for (const dt of extractLastingResistances(sf.name, t)) {
         scMods.push({ target: 'resist_add', value: dt });
       }
     }
 
     return {
       ...sc,
-      modifiers: scMods.length > 0 ? scMods : undefined,
+      modifiers: mergeModifiers(undefined, scMods),
       resources: scRes.length > 0 ? scRes : undefined,
       toggles: scTog.length > 0 ? scTog : undefined,
     };
@@ -1297,7 +1309,7 @@ export function enrichClassAutomation(cls: Class5e): Class5e {
  */
 export function enrichOptionalFeatureAutomation(opt: OptionalFeature5e): OptionalFeature5e {
   const lower = opt.name.toLowerCase();
-  const desc = opt.description || '';
+  const desc = plain5eText(opt.description);
   const extraMods: ActiveEffectModifier[] = [];
   const extraResources: Omit<ResourcePool, 'current'>[] = [];
   const extraToggles: Omit<CombatToggleOption, 'enabled'>[] = [];

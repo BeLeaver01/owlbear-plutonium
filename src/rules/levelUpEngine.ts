@@ -72,6 +72,7 @@ export function applyLevelUpToActor(
       ...nextClasses[existingIdx],
       level: newClassLevel,
       subclass: finalSubclass,
+      spellcastingType: classDef.spellcastingType,
     };
   } else {
     isMulticlassNew = true;
@@ -80,6 +81,7 @@ export function applyLevelUpToActor(
       level: 1,
       subclass: input.subclassName,
       hitDie: classDef.hitDie,
+      spellcastingType: classDef.spellcastingType,
     });
   }
 

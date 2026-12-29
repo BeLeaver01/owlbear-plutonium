@@ -160,15 +160,15 @@ export function getAbilityCheckModifier(actor: ActorSheet, ability: AbilityKey):
 export function getSpellSaveDc(actor: ActorSheet): number {
   const ab = actor.spellcastingAbility || 'int';
   const eff = getEffectiveAbilities(actor);
-  return 8 + actor.proficiencyBonus + abilityMod(eff[ab]) + getFlatModifierBonus(actor, 'spell_dc_bonus');
+  const base = actor.spellDcOverride ?? 8 + actor.proficiencyBonus + abilityMod(eff[ab]);
+  return base + getFlatModifierBonus(actor, 'spell_dc_bonus');
 }
 
 export function getSpellAttackBonus(actor: ActorSheet): number {
   const ab = actor.spellcastingAbility || 'int';
   const eff = getEffectiveAbilities(actor);
   return (
-    actor.proficiencyBonus +
-    abilityMod(eff[ab]) +
+    (actor.spellAttackOverride ?? actor.proficiencyBonus + abilityMod(eff[ab])) +
     getFlatModifierBonus(actor, 'attack_bonus') +
     getFlatModifierBonus(actor, 'spell_attack_bonus')
   );

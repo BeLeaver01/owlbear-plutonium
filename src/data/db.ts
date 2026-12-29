@@ -8,8 +8,7 @@ import type {
   InstalledBookRecord,
   JournalEntry,
   RoomSettings,
-  SavedEncounter,
-} from '../types/dnd';
+  SavedEncounter, Spell5e } from '../types/dnd';
 import { ALL_SRD_ENTITIES } from './srd';
 
 export type StoredEntity = AnyEntity5e & {
@@ -101,6 +100,21 @@ export function computeCountsByCategory(
     counts[e.category] = (counts[e.category] || 0) + 1;
   }
   return counts;
+}
+
+/** Finds installed spells by name (exact, any letter case). Returns an empty list when nothing is installed. */
+export async function findSpellsByName(names: string[] | undefined): Promise<Spell5e[]> {
+  if (!names || names.length === 0) return [];
+  try {
+    const rows = await db.entities
+      .where('name')
+      .anyOfIgnoreCase(names)
+      .filter((e) => e.category === 'spell')
+      .toArray();
+    return rows as unknown as Spell5e[];
+  } catch {
+    return [];
+  }
 }
 
 let seeded = false;

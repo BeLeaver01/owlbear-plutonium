@@ -43,6 +43,8 @@ export const BookShelfView: React.FC = () => {
   const [dragging, setDragging] = useState(false);
 
   const isGm = perspective === 'GM';
+  const withWarnings = (msg: string, warnings?: string[]) =>
+    warnings && warnings.length > 0 ? `${msg}\n${warnings.map((w) => `⚠️ ${w}`).join('\n')}` : msg;
 
   const handleInstallOpen5e = async (slug: string) => {
     setBusyKey(slug);
@@ -109,7 +111,7 @@ export const BookShelfView: React.FC = () => {
       updateSettings({ mirrorUrl: scanned.baseUrl });
       bumpEntitiesVersion();
       setProgressPct(100);
-      setProgressMsg(`✅ Imported ${res.totalCount} entries from the mirror (${res.books.length} books)`);
+      setProgressMsg(withWarnings(`✅ Imported ${res.totalCount} entries from the mirror (${res.books.length} books)`, res.warnings));
     }
   };
 
@@ -129,7 +131,7 @@ export const BookShelfView: React.FC = () => {
     } else {
       bumpEntitiesVersion();
       setProgressPct(100);
-      setProgressMsg(`✅ Imported ${res.totalCount} entries from ${res.books.length} local 5e.tools books!`);
+      setProgressMsg(withWarnings(`✅ Imported ${res.totalCount} entries from ${res.books.length} local 5e.tools books!`, res.warnings));
     }
   };
 
@@ -191,7 +193,7 @@ export const BookShelfView: React.FC = () => {
       {(progressMsg || busyKey) && (
         <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-2 space-y-1.5">
           <div className="flex items-center justify-between gap-2 font-semibold text-sky-100">
-            <span className="truncate">{progressMsg || 'Working...'}</span>
+            <span className="whitespace-pre-line max-h-40 overflow-y-auto">{progressMsg || 'Working...'}</span>
             {busyKey && <RefreshCw className="h-3.5 w-3.5 animate-spin text-sky-400 shrink-0" />}
           </div>
           {busyKey && (
