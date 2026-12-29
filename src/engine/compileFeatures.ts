@@ -21,6 +21,8 @@ export interface Owned<T> {
   it: T;
   vars: FormulaVars;
   chosen?: string;
+  /** Every choice made for the feature; `chosen` is the first. */
+  picks?: string[];
   className: string;
 }
 
@@ -34,6 +36,14 @@ export interface OwnedFeature {
   picked: string[];
   /** How many choices the feature asks for at this level. */
   toPick: number;
+}
+
+export interface PreparedSpell {
+  spell: string;
+  featureId: string;
+  freeCasts?: number;
+  atWill?: boolean;
+  reset?: 'short_rest';
 }
 
 export interface CompiledFeatures {
@@ -52,14 +62,15 @@ export interface CompiledFeatures {
   onKill: Owned<NonNullable<RuleParts['onKill']>>[];
   spellDice: NonNullable<RuleParts['spellDie']>[];
   steadySpells: string[];
-  prepared: { spell: string; featureId: string; freeCasts?: number }[];
+  prepared: PreparedSpell[];
+  whenHit: Owned<NonNullable<RuleParts['whenHit']>>[];
   attacks: number;
   hp: number;
 }
 
 const EMPTY: CompiledFeatures = {
   features: [], missingSubclasses: [], mods: [], pools: [], buttons: [], hits: [], spells: [], reactions: [], turns: [], auras: [],
-  initiative: [], onKill: [], spellDice: [], steadySpells: [], prepared: [], attacks: 1, hp: 0,
+  initiative: [], onKill: [], spellDice: [], steadySpells: [], prepared: [], whenHit: [], attacks: 1, hp: 0,
 };
 
 const ABILITIES: AbilityKey[] = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
@@ -77,7 +88,16 @@ export const hasEffect = (actor: ActorSheet, name: string) => actor.activeEffect
 export function meets(actor: ActorSheet, condition: RuleCondition): boolean {
   if (condition.startsWith('effect:')) return hasEffect(actor, condition.slice(7));
   if (condition.startsWith('no-effect:')) return !hasEffect(actor, condition.slice(10));
+  const left = (id: string) => (actor.resources || []).find((r) => r.id === id)?.current ?? 0;
+  if (condition.startsWith('empty:')) return left(condition.slice(6)) === 0;
+  if (condition.startsWith('pool:')) {
+    const [, id, amount] = condition.split(':');
+    return left(id) >= Number(amount);
+  }
+  if (condition.startsWith('slot-spent:')) return actor.spellSlots.some((p) => p.level === Number(condition.slice(11)) && !p.isPact && p.current < p.max);
+  if (condition.startsWith('slot:')) return actor.spellSlots.some((p) => p.level === Number(condition.slice(5)) && !p.isPact && p.current > 0);
   switch (condition) {
+    case 'conscious': return actor.hp > 0 && !actor.conditions.some((c) => c.name.toLowerCase() === 'unconscious');
     case 'no-armor': return !wears(actor, (k) => k !== 'shield');
     case 'armored': return wears(actor, (k) => k !== 'shield');
     case 'no-heavy-armor': return !wears(actor, (k) => k === 'heavy');
@@ -190,6 +210,22 @@ export function resolveModifier(m: RuleModifier, vars: FormulaVars, chosen?: str
   return { ...rest, value };
 }
 
+/** A rule paid with a spell slot becomes one rule for each slot level the character has. */
+function perSlotLevel(actor: ActorSheet, rule: HitRule): HitRule[] {
+  if (!rule.slotDice) return [rule];
+  const levels = actor.spellSlots.filter((p) => p.max > 0 && (!rule.slotDice!.pact || p.isPact)).map((p) => p.level);
+  return [...new Set(levels)].sort((a, b) => a - b).map((slotLevel) => ({
+    ...rule, id: `${rule.id}-${slotLevel}`, slotLevel, group: { id: rule.id, max: 1 },
+  }));
+}
+
+/** Dice a rule adds when it is paid with a slot of this level. */
+export function slotDiceAt(slotDice: NonNullable<HitRule['slotDice']>, level: number): string {
+  const [, base, sides] = slotDice.base.match(/^(\d+)d(\d+)$/)!;
+  const count = Number(base) + parseInt(slotDice.perLevel, 10) * (level - 1);
+  return `${slotDice.max ? Math.min(parseInt(slotDice.max, 10), count) : count}d${sides}`;
+}
+
 const cache = new WeakMap<ActorSheet, CompiledFeatures>();
 
 /** What the character's class features do right now. Worked out from class levels, so it can never be out of date. */
@@ -201,7 +237,7 @@ export function compileFeatures(actor: ActorSheet): CompiledFeatures {
   const { features, missingSubclasses } = ownedFeatures(actor);
   const out: CompiledFeatures = {
     ...EMPTY, features, missingSubclasses, mods: [], pools: [], buttons: [], hits: [], spells: [], reactions: [], turns: [], auras: [],
-    initiative: [], onKill: [], spellDice: [], steadySpells: [], prepared: [],
+    initiative: [], onKill: [], spellDice: [], steadySpells: [], prepared: [], whenHit: [],
   };
   cache.set(actor, out);
   const baseMods = [
@@ -217,16 +253,19 @@ export function compileFeatures(actor: ActorSheet): CompiledFeatures {
     // Skills and damage types are themselves the value of a modifier, once for each pick.
     const picks = f.rule.choice?.from || f.rule.choice?.list || f.rule.choiceOf ? f.picked : [];
     for (const { parts, chosen } of partsOf(f)) {
-      const own = <T,>(it: T): Owned<T> => ({ it, vars, chosen, className: f.className });
+      const own = <T,>(it: T): Owned<T> => ({ it, vars, chosen, picks: f.picked, className: f.className });
       for (const m of parts.mods || []) {
         if (/^(str|dex|con|int|wis|cha)_add$/.test(m.target)) continue;
         if (m.when && !m.when.every((w) => meets(actor, w))) continue;
+        // Growing values start at the level of their first step.
+        if (Array.isArray(m.value) && f.classLevel < m.value[0][0]) continue;
         if (m.value === '$choice' && picks.length > 0) picks.forEach((p) => out.mods.push(resolveModifier(m, vars, p)));
         else if (m.value !== '$choice' || chosen) out.mods.push(resolveModifier(m, vars, chosen));
       }
       out.pools.push(...(parts.pools || []).map(own).filter((p) => amountOf(p.it.max, vars) > 0));
       out.buttons.push(...(parts.buttons || []).map(own));
-      out.hits.push(...(parts.hits || []).map(own));
+      out.hits.push(...(parts.hits || []).flatMap((h) => perSlotLevel(actor, h)).map(own));
+      if (parts.whenHit) out.whenHit.push(own(parts.whenHit));
       out.spells.push(...(parts.spells || []).map(own));
       out.reactions.push(...(parts.reactions || []).map(own));
       out.turns.push(...(parts.turns || []).map(own));
@@ -244,6 +283,8 @@ export function compileFeatures(actor: ActorSheet): CompiledFeatures {
           out.prepared.push({ spell, featureId: f.rule.id, freeCasts: free === undefined ? undefined : amountOf(free, vars) });
         }
       }
+      out.prepared.push(...(parts.atWill || []).map((spell) => ({ spell, featureId: f.rule.id, atWill: true })));
+      if (parts.chosenSpells) out.prepared.push(...f.picked.map((spell) => ({ spell, featureId: f.rule.id, ...parts.chosenSpells })));
     }
   }
   out.reactions.push(...lent.map((it) => ({ it, vars: varsFor(actor, scores, '', actor.level), className: '' })));
@@ -303,8 +344,9 @@ export function armedLabel(o: Owned<HitRule | SpellRule>): string {
   if (hit.dice) parts.push(diceOf(hit.dice, o.vars));
   const cost = o.it.poolCost ? amountOf(o.it.poolCost, o.vars) : o.it.pool ? 1 : 0;
   if (hit.takesDice) parts.push(`-${hit.takesDice.dice}d6`);
+  if (hit.slotDice) parts.push(slotDiceAt(hit.slotDice, hit.slotLevel || 1));
   const name = label(o.it.name, parts.filter((p) => !p.startsWith('-')).join('+'));
-  const paid = [cost ? `${cost} ${cost === 1 ? 'use' : 'points'}` : '', hit.slotDice ? 'spell slot' : '', ...parts.filter((p) => p.startsWith('-'))].filter(Boolean);
+  const paid = [cost ? `${cost} ${cost === 1 ? 'use' : 'points'}` : '', hit.slotLevel ? `level ${hit.slotLevel} slot` : '', hit.usesBonus ? 'Bonus Action' : '', ...parts.filter((p) => p.startsWith('-'))].filter(Boolean);
   return paid.length > 0 ? `${name} • ${paid.join(', ')}` : name;
 }
 
@@ -361,7 +403,8 @@ export function featureActions(actor: ActorSheet): MonsterAction[] {
       healDice: b.heal ? diceOf(b.heal, vars) : undefined,
       tempHpDice: b.tempHp ? diceOf(b.tempHp, vars) : undefined,
       damageDice: b.save?.dice ? diceOf(b.save.dice, vars) : b.roll ? diceOf(b.roll, vars) : undefined,
-      damageType: b.save?.type === '$choice' ? (chosen as DamageType) : (b.save?.type as DamageType | undefined),
+      damageTypes: b.types,
+      damageType: b.types ? b.types[0] : b.save?.type === '$choice' ? (chosen as DamageType) : (b.save?.type as DamageType | undefined),
       saveAbility: b.save?.ability,
       saveDc: b.save ? amountOf(b.save.dc, vars) : undefined,
       halfOnSave: b.save?.half,
@@ -371,8 +414,10 @@ export function featureActions(actor: ActorSheet): MonsterAction[] {
       rule: {
         id: b.id,
         poolCost,
+        alsoPool: b.alsoPool,
         slotLevel: b.slotLevel,
-        target: b.target ?? (b.save ? 'many' : 'self'),
+        anySlot: b.anySlot,
+        target: b.target ?? (b.save || b.strikeEach ? 'many' : 'self'),
         maxTargets: b.maxTargets ? Math.max(1, amountOf(b.maxTargets, vars)) : undefined,
         rangeFt: b.rangeFt,
         askAmount: b.askAmount,
@@ -384,11 +429,18 @@ export function featureActions(actor: ActorSheet): MonsterAction[] {
         endEffect: b.endEffect,
         regain: b.regain && { poolId: b.regain.pool, amount: amountOf(b.regain.amount, vars) },
         regainSlot: b.regainSlot,
+        overMax: b.overMax,
+        regainPact: b.regainPact === undefined ? undefined : amountOf(b.regainPact, vars),
         extraAction: b.extraAction,
+        extraAttack: b.extraAttack,
+        strikeEach: b.strikeEach,
+        opensForms: b.opensForms,
+        hits: b.damage && { dice: diceOf(b.damage.dice, vars), type: b.damage.type },
+        alsoConditions: b.save?.also,
+        destroysCr: b.save?.destroysCr === undefined ? undefined : amountOf(b.save.destroysCr, vars),
         attacks: strikes ? { count: strikes, action: { ...unarmedStrike(actor, scores), name: `${b.name} (Unarmed Strike)` } } : undefined,
         onlyTypes: b.onlyTypes,
         sparesAllies: b.sparesAllies,
-        alsoHeals: b.alsoHeals ? diceOf(b.alsoHeals, vars) : undefined,
         note: b.note,
         addsTag: b.addsTag,
         fromSelf: b.fromSelf,

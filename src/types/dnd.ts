@@ -178,8 +178,12 @@ export interface MonsterAction {
 export interface FeatureButtonRule {
   id: string;
   poolCost?: number;
+  /** A second use that is spent as well, such as one that comes back on a Long Rest. */
+  alsoPool?: string;
   /** Spends a spell slot of this level instead of, or besides, the pool. */
   slotLevel?: number;
+  /** Spends the lowest spell slot that is left; a Pact Magic slot with "pact". */
+  anySlot?: boolean | 'pact';
   target?: 'self' | 'one' | 'many';
   maxTargets?: number;
   rangeFt?: number;
@@ -195,7 +199,16 @@ export interface FeatureButtonRule {
   endEffect?: string;
   regain?: { poolId: string; amount: number };
   regainSlot?: number;
+  overMax?: boolean;
+  regainPact?: number;
   extraAction?: boolean;
+  extraAttack?: boolean;
+  /** One attack with the best weapon of this kind against every target. */
+  strikeEach?: 'melee' | 'ranged';
+  /** Opens the window for choosing a form. */
+  opensForms?: boolean;
+  alsoConditions?: string[];
+  destroysCr?: number;
   attacks?: { action: MonsterAction; count: number };
   onlyTypes?: string[];
   /** Friendly creatures are left out of the area. */
@@ -208,7 +221,6 @@ export interface FeatureButtonRule {
   pushFt?: number;
   untilTurnOf?: AppliedCondition['untilTurnOf'];
   endsOnDamage?: boolean;
-  alsoHeals?: string;
   /** Damage the target takes with no roll. */
   hits?: { dice: string; type: DamageType };
   /** The app cannot check this; it is shown as a reminder. */
@@ -877,6 +889,9 @@ export interface ActorSpellEntry extends SpellExtras {
   grantedByDm?: boolean;
   freeUsesMax?: number;
   freeUsesCurrent?: number;
+  freeUsesReset?: 'short_rest';
+  /** Its free casts come from a class feature, and go when the feature does. */
+  featureUses?: boolean;
   /** The class feature that keeps this spell prepared. */
   fromFeature?: string;
   /** Cast without spending a slot (monster "At Will" spells). */
@@ -1142,6 +1157,10 @@ export interface PendingCheckPrompt {
   hideDc?: boolean;
   blindRoll?: boolean;
   conditionEndsOnDamage?: boolean;
+  /** Conditions that come with conditionOnFail. */
+  alsoOnFail?: string[];
+  /** Creatures up to this Challenge Rating are destroyed by a failed save. */
+  destroysCr?: number;
   conditionUntilTurnOf?: AppliedCondition['untilTurnOf'];
   /** Effects a failed save leaves on the target. */
   effectOnFail?: ActiveEffect;

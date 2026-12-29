@@ -2,7 +2,7 @@ import { recalculateActorAc } from '../rules/inventoryEngine';
 import type { ActorSheet, ActorSpellEntry, ResourcePool } from '../types/dnd';
 import { RULEBOOK } from '../data/rulebook';
 import { armedRules } from './attackRules';
-import { compileFeatures, resolveAmount } from './compileFeatures';
+import { compileFeatures, resolveAmount, type PreparedSpell } from './compileFeatures';
 import type { RuleParts } from './featureTypes';
 
 /** Switches made by older versions for things the feature engine now does. */
@@ -58,15 +58,22 @@ function syncPools(actor: ActorSheet): ResourcePool[] {
   return [...kept, ...[...wanted.values()].map((p): ResourcePool => ({ ...p, current: p.max }))];
 }
 
+const definedOf = (p: PreparedSpell): PreparedSpell => Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) as unknown as PreparedSpell;
+
 export type SpellLookup = (name: string) => ActorSpellEntry | undefined;
 
 function syncSpells(actor: ActorSheet, lookup: SpellLookup): ActorSpellEntry[] {
-  const wanted = new Map(compileFeatures(actor).prepared.map((p) => [p.spell.toLowerCase(), p]));
+  const wanted = new Map<string, PreparedSpell>();
+  // Free casts from one feature stay when another feature also prepares the spell.
+  for (const p of compileFeatures(actor).prepared) wanted.set(p.spell.toLowerCase(), { ...wanted.get(p.spell.toLowerCase()), ...definedOf(p) });
   const out: ActorSpellEntry[] = [];
   for (const spell of actor.spells) {
     const rule = wanted.get(spell.name.toLowerCase());
     if (!rule) {
-      if (!spell.fromFeature) out.push(spell);
+      if (!spell.fromFeature) {
+        const { featureUses, atWill: _a, freeUsesMax: _m, freeUsesCurrent: _c, freeUsesReset: _r, ...plain } = spell;
+        out.push(featureUses ? plain : spell);
+      }
       continue;
     }
     wanted.delete(spell.name.toLowerCase());
@@ -79,10 +86,11 @@ function syncSpells(actor: ActorSheet, lookup: SpellLookup): ActorSpellEntry[] {
   return out;
 }
 
-const withFeature = (spell: ActorSpellEntry, rule: { freeCasts?: number }): ActorSpellEntry => {
+const withFeature = (spell: ActorSpellEntry, rule: PreparedSpell): ActorSpellEntry => {
+  if (rule.atWill) return { ...spell, prepared: true, atWill: true, featureUses: true };
   if (rule.freeCasts === undefined) return spell.prepared ? spell : { ...spell, prepared: true };
   const spent = (spell.freeUsesMax ?? rule.freeCasts) - (spell.freeUsesCurrent ?? rule.freeCasts);
-  return { ...spell, prepared: true, freeUsesMax: rule.freeCasts, freeUsesCurrent: Math.max(0, rule.freeCasts - spent) };
+  return { ...spell, prepared: true, featureUses: true, freeUsesMax: rule.freeCasts, freeUsesCurrent: Math.max(0, rule.freeCasts - spent), ...(rule.reset ? { freeUsesReset: rule.reset } : {}) };
 };
 
 /** Always-prepared spells that no installed book has. */

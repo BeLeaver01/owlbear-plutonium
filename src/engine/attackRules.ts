@@ -1,5 +1,5 @@
 import type { ActiveEffect, ActorSheet, DamageType, MonsterAction, PendingCheckPrompt } from '../types/dnd';
-import { armedLabel, buildEffect, compileFeatures, meets, resolveAmount, resolveDice, saveTrigger, turnLimit, type Owned } from './compileFeatures';
+import { armedLabel, buildEffect, compileFeatures, meets, resolveAmount, resolveDice, saveTrigger, slotDiceAt, turnLimit, type Owned } from './compileFeatures';
 import type { HitRule, RuleCondition } from './featureTypes';
 
 /** What the attack engine knows about the moment of an attack. */
@@ -12,9 +12,10 @@ export interface AttackMoment {
   gapFt?: number;
   /** The extra attack of a Light weapon. */
   offhand?: boolean;
+  opportunity?: boolean;
 }
 
-export function attackTags(action: MonsterAction, moment: AttackMoment = {}): Set<string> {
+export function attackTags(action: MonsterAction, moment: AttackMoment = {}, who?: { attacker: ActorSheet; target: ActorSheet }): Set<string> {
   const type = action.attackType || 'melee';
   const tags = new Set(action.tags || [type, ...(type === 'spell' ? [] : ['weapon'])]);
   tags.add(type);
@@ -23,6 +24,12 @@ export function attackTags(action: MonsterAction, moment: AttackMoment = {}): Se
   // Outside combat every attack counts as made on the creature's own turn.
   if (moment.ownTurn !== false) tags.add('own-turn');
   if (moment.offhand) tags.add('offhand');
+  if (moment.opportunity) tags.add('opportunity');
+  if (who) {
+    if (markedBy(who.attacker, who.target)) tags.add('marked');
+    // Lets protections name the attackers they work against, e.g. "by:fiend".
+    (who.attacker.type || '').toLowerCase().match(/[a-z]+/g)?.forEach((word) => tags.add(`by:${word}`));
+  }
   return tags;
 }
 
@@ -38,7 +45,7 @@ export interface AttackState {
   moment: AttackMoment;
 }
 
-function conditionHolds(c: RuleCondition, a: AttackState): boolean {
+function conditionHolds(c: RuleCondition, a: AttackState, picks: string[] = []): boolean {
   if (c.startsWith('target:')) {
     const types = c.slice(7).split(',');
     return types.some((t) => (a.target.type || '').toLowerCase().includes(t));
@@ -49,6 +56,7 @@ function conditionHolds(c: RuleCondition, a: AttackState): boolean {
     case 'advantage-or-ally': return a.hasAdvantage || (Boolean(a.moment.allyByTarget) && !a.hasDisadvantage);
     case 'target-hurt': return a.target.hp < a.target.maxHp;
     case 'finesse-or-ranged': return a.tags.has('finesse') || a.tags.has('ranged');
+    case 'target-chosen': return picks.some((t) => (a.target.type || '').toLowerCase().includes(t.toLowerCase()));
     case 'target-marked': return markedBy(a.attacker, a.target);
     default: return meets(a.attacker, c);
   }
@@ -58,6 +66,8 @@ function conditionHolds(c: RuleCondition, a: AttackState): boolean {
 export const markedBy = (attacker: ActorSheet, target: ActorSheet): boolean =>
   target.activeEffects.some((e) => e.enabled && /hunter.s mark/i.test(e.source) && e.source.endsWith(`|${attacker.id}`));
 
+const SIZES = ['T', 'S', 'M', 'L', 'H', 'G'];
+
 const isArmed = (actor: ActorSheet, rule: HitRule) =>
   (actor.combatToggles || []).some((t) => t.enabled && t.id === hitRuleToggleId(rule.id));
 
@@ -65,7 +75,8 @@ const usedThisTurn = (actor: ActorSheet, ruleId: string, stamp?: string) =>
   Boolean(stamp) && actor.turnUsage?.ruleTurns?.[ruleId] === stamp;
 
 const canPay = (actor: ActorSheet, o: Owned<HitRule>): boolean => {
-  if (o.it.slotDice) return actor.spellSlots.some((p) => p.current > 0);
+  if (o.it.usesBonus && actor.turnUsage?.bonusUsed) return false;
+  if (o.it.slotDice) return actor.spellSlots.some((p) => p.level === o.it.slotLevel && p.current > 0 && (!o.it.slotDice!.pact || p.isPact));
   if (!o.it.pool) return true;
   const pool = (actor.resources || []).find((r) => r.id === o.it.pool);
   return Boolean(pool && pool.current >= resolveAmount(o.it.poolCost ?? 1, o));
@@ -79,7 +90,8 @@ export function rulesForAttack(a: AttackState, on: 'hit' | 'miss' = 'hit'): Owne
     const { it } = o;
     if (it.armed && !isArmed(a.attacker, it)) return false;
     if (!(it.attack || []).every((t) => a.tags.has(t))) return false;
-    if (!(it.when || []).every((c) => conditionHolds(c, a))) return false;
+    if (!(it.when || []).every((c) => conditionHolds(c, a, o.picks))) return false;
+    if (it.maxSize && SIZES.indexOf(a.target.size) > SIZES.indexOf(it.maxSize)) return false;
     if (it.oncePerTurn && usedThisTurn(a.attacker, it.group?.id || it.id, a.moment.turnStamp)) return false;
     if (!canPay(a.attacker, o)) return false;
     if (it.group) {
@@ -89,7 +101,7 @@ export function rulesForAttack(a: AttackState, on: 'hit' | 'miss' = 'hit'): Owne
     }
     return true;
   });
-  const ids = new Set(usable.map((o) => o.it.id));
+  const ids = new Set(usable.flatMap((o) => (o.it.group ? [o.it.id, o.it.group.id] : [o.it.id])));
   return usable.filter((o) => (!o.it.needs || ids.has(o.it.needs)) && (!o.it.takesDice || ids.has(o.it.takesDice.from)));
 }
 
@@ -105,7 +117,7 @@ export interface HitOutcome {
   condition?: { name: string; rounds?: number };
   selfTempHp?: string;
   /** Paid by the attacker once the attack has been resolved. */
-  spent: { pools: Record<string, number>; slotLevel?: number; onceIds: string[]; toggles: string[] };
+  spent: { pools: Record<string, number>; slotLevel?: number; bonus?: boolean; onceIds: string[]; toggles: string[] };
 }
 
 const lessDice = (expr: string, dice: number) =>
@@ -140,13 +152,10 @@ export function applyHitRules(
       out.damage.push({ expr: resolveDice(it.group.dice, o), label: it.name });
     }
     if (it.slotDice) {
-      const slot = [...a.attacker.spellSlots].filter((p) => p.current > 0).sort((x, y) => x.level - y.level)[0];
-      const [, base, sides] = it.slotDice.base.match(/^(\d+)d(\d+)$/)!;
-      const per = Number(it.slotDice.perLevel.match(/^\d+/)![0]);
-      const max = Number(it.slotDice.max.match(/^\d+/)![0]);
-      out.damage.push({ expr: `${Math.min(max, Number(base) + per * (slot.level - 1))}d${sides}`, type, label: it.name });
-      out.spent.slotLevel = slot.level;
+      out.damage.push({ expr: slotDiceAt(it.slotDice, it.slotLevel!), type, label: it.name });
+      out.spent.slotLevel = it.slotLevel;
     }
+    if (it.usesBonus) out.spent.bonus = true;
     if (it.bonusVs?.types.some((t) => (a.target.type || '').toLowerCase().includes(t))) {
       out.damage.push({ expr: it.bonusVs.dice, type, label: `${it.name} vs ${a.target.type}` });
     }
@@ -155,6 +164,7 @@ export function applyHitRules(
       prompt.conditionUntilTurnOf = turnLimit(a.attacker.id, it.save.untilMyTurn);
       prompt.conditionEndsOnDamage = it.save.endsOnDamage;
       prompt.pushOnFailFt = it.save.pushFt;
+      prompt.alsoOnFail = it.save.also;
       const effect = (e: typeof it.effect) => e && buildEffect(e, { actor: a.attacker, vars: o.vars, chosen: o.chosen, name: it.name });
       prompt.effectOnFail = effect(it.save.effect);
       prompt.effectOnPass = effect(it.save.passEffect);
@@ -171,7 +181,7 @@ export function applyHitRules(
     if (it.pool) out.spent.pools[it.pool] = (out.spent.pools[it.pool] || 0) + resolveAmount(it.poolCost ?? 1, o);
     if (it.oncePerTurn) out.spent.onceIds.push(it.group?.id || it.id);
     // Free options stay switched on until the player changes them.
-    if (it.armed && (it.pool || it.slotDice || it.takesDice || it.group || it.save)) out.spent.toggles.push(hitRuleToggleId(it.id));
+    if (it.armed && !it.staysOn && (it.pool || it.slotDice || it.takesDice || it.group || it.save)) out.spent.toggles.push(hitRuleToggleId(it.id));
     if (it.armed || it.dice || it.flat) out.notes.push(it.name);
   }
   return out;

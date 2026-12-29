@@ -26,6 +26,11 @@ export interface CastPlan {
   selfEffects: ActiveEffect[];
   pools: Record<string, number>;
   toggles: string[];
+  /** The cast costs no spell slot. */
+  free?: boolean;
+  extraTargets: number;
+  /** Rules that have now been used this turn. */
+  onceIds: string[];
   notes: string[];
 }
 
@@ -41,6 +46,11 @@ function applies({ it }: Owned<SpellRule>, actor: ActorSheet, spell: ActorSpellE
     (on.maxSlot === undefined || slotLevel <= on.maxSlot) &&
     (!on.heals || Boolean(spell.healDice)) &&
     (!on.type || spell.damageType === on.type) &&
+    (!on.types || on.types.includes(spell.damageType || '')) &&
+    (on.minRangeFt === undefined || (Number(spell.range.match(/^\d+/)?.[0]) || 0) >= on.minRangeFt) &&
+    (!on.fromFeature || compileFeatures(actor).prepared.some((p) => p.featureId === on.fromFeature && p.spell.toLowerCase() === spell.name.toLowerCase())) &&
+    // A cast without a slot is at the spell's own level.
+    (!it.free || slotLevel === spell.level) &&
     (!on.damage || damages) &&
     (!on.name || spell.name.toLowerCase() === on.name.toLowerCase()) &&
     (!on.attack || Boolean(spell.attackType)) &&
@@ -53,19 +63,38 @@ const doubled = (range: string): string => {
   return range.replace(/^(\d+)/, (n) => String(Number(n) * 2));
 };
 
-export function planCast(actor: ActorSheet, cast: ActorSpellEntry, slotLevel: number): CastPlan {
-  const plan: CastPlan = { spell: cast, healBonus: 0, healSelf: 0, damageBonus: 0, spare: 0, rerollLowDice: 0, selfEffects: [], pools: {}, toggles: [], notes: [] };
+export function planCast(actor: ActorSheet, cast: ActorSpellEntry, slotLevel: number, turnStamp?: string): CastPlan {
+  const plan: CastPlan = { spell: cast, healBonus: 0, healSelf: 0, damageBonus: 0, spare: 0, rerollLowDice: 0, selfEffects: [], pools: {}, toggles: [], extraTargets: 0, onceIds: [], notes: [] };
   const all = compileFeatures(actor).spells;
   if (all.length === 0) return plan;
   // A change of damage type comes first, because other features look at the type.
   const order = [...all].sort((a, b) => Number(Boolean(b.it.changeType)) - Number(Boolean(a.it.changeType)));
+  const groupCount = new Map<string, number>();
+  const waiver = order.find(
+    (o) => o.it.waives && (o.it.when || []).every((w) => meets(actor, w)) && (!turnStamp || actor.turnUsage?.ruleTurns?.[o.it.id] !== turnStamp)
+  );
+  let waived = false;
   for (const o of order) {
     const { it } = o;
     // A damage type chosen for the feature stands in for "$choice".
     const rule = it.on?.type === '$choice' ? { ...o, it: { ...it, on: { ...it.on, type: o.chosen || 'none' } } } : o;
     if (!applies(rule, actor, plan.spell, slotLevel)) continue;
+    if (it.waives) continue;
+    if (it.group) {
+      const used = groupCount.get(it.group.id) || 0;
+      const max = it.group.more && meets(actor, it.group.more.when) ? it.group.more.max : it.group.max;
+      if (used >= max) continue;
+      groupCount.set(it.group.id, used + 1);
+    }
     const extra = { slot: slotLevel };
-    if (it.changeType && o.chosen) plan.spell = { ...plan.spell, damageType: o.chosen as DamageType, damageTypes: undefined };
+    const newType = it.changeType === '$choice' ? (o.chosen as DamageType | undefined) : it.changeType;
+    if (newType) plan.spell = { ...plan.spell, damageType: newType, damageTypes: undefined };
+    if (it.rangeBonus) {
+      const bonus = resolveAmount(it.rangeBonus, o, extra);
+      plan.spell = { ...plan.spell, range: plan.spell.range.replace(/^\d+/, (n) => String(Number(n) + bonus)) };
+    }
+    if (it.extraTargets) plan.extraTargets += it.extraTargets;
+    plan.free ||= it.free;
     if (it.doubleRange) plan.spell = { ...plan.spell, range: doubled(plan.spell.range) };
     if (it.healBonus) plan.healBonus += resolveAmount(it.healBonus, o, extra);
     if (it.healSelf) plan.healSelf += resolveAmount(it.healSelf, o, extra);
@@ -81,7 +110,11 @@ export function planCast(actor: ActorSheet, cast: ActorSpellEntry, slotLevel: nu
     plan.noCounterspell ||= it.noCounterspell;
     plan.doubleDuration ||= it.doubleDuration;
     if (it.selfEffect) plan.selfEffects.push(buildEffect(it.selfEffect, { actor, vars: { ...o.vars, ...extra }, chosen: o.chosen, name: it.name }));
-    if (it.pool) plan.pools[it.pool] = (plan.pools[it.pool] || 0) + resolveAmount(it.poolCost ?? 1, o, extra);
+    if (it.pool && it.armed && !waived && waiver?.it.waives === it.pool) {
+      waived = true;
+      plan.onceIds.push(waiver.it.id);
+      plan.notes.push(waiver.it.name);
+    } else if (it.pool) plan.pools[it.pool] = (plan.pools[it.pool] || 0) + resolveAmount(it.poolCost ?? 1, o, extra);
     if (it.armed) plan.toggles.push(hitRuleToggleId(it.id));
     if (it.armed || it.healBonus || it.damageBonus || it.maxHeal || it.halfOnMiss || it.spareAllies) plan.notes.push(it.name);
   }

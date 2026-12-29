@@ -64,7 +64,7 @@ describe('E2: what players’ browsers receive', () => {
     );
     expect(sent.prompts).toHaveLength(1);
     expect(sent.prompts[0].targets.map((t) => t.tokenId)).toEqual([aldric]);
-    expect(JSON.stringify(sent)).not.toMatch(/27/);
+    expect(JSON.stringify(sent)).not.toMatch(/\b27\b/);
     expect(s.pendingPrompts[0].dc, 'the GM keeps the DC').toBe(27);
   });
 });

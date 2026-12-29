@@ -2,6 +2,8 @@ import type { ClassRules } from '../../engine/featureTypes';
 import { barbarian2014, barbarian2024 } from './barbarian';
 import { fighter2014, fighter2024 } from './fighter';
 import { monk2014, monk2024 } from './monk';
+import { paladin2014, paladin2024 } from './paladin';
+import { ranger2014, ranger2024 } from './ranger';
 import { rogue2014, rogue2024 } from './rogue';
 
 /**
@@ -12,6 +14,8 @@ export const RULEBOOK: ClassRules[] = [
   barbarian2014, barbarian2024,
   fighter2014, fighter2024,
   monk2014, monk2024,
+  paladin2014, paladin2024,
+  ranger2014, ranger2024,
   rogue2014, rogue2024,
 ];
 

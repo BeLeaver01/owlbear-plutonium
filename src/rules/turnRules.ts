@@ -205,13 +205,15 @@ export function missingSlotReason(actor: ActorSheet, spell: ActorSpellEntry, slo
 }
 
 /** The attack a creature makes when something leaves its reach: its best melee attack. */
-export function bestMeleeAttack(actor: ActorSheet): MonsterAction | undefined {
+export const bestMeleeAttack = (actor: ActorSheet): MonsterAction | undefined => strongestAttack(actor, 'melee');
+
+export function strongestAttack(actor: ActorSheet, kind: 'melee' | 'ranged'): MonsterAction | undefined {
   const averageDamage = (a: MonsterAction) => {
     const m = (a.damageDice || '').match(/(\d+)d(\d+)(?:\+(\d+))?/);
     return m ? (Number(m[1]) * (Number(m[2]) + 1)) / 2 + Number(m[3] || 0) : Number(a.damageDice) || 0;
   };
   return [...actor.actions, ...buildWeaponActionsFromInventory(actor)]
-    .filter((a) => a.attackBonus !== undefined && a.attackType === 'melee' && !a.multiattackRefs && a.category !== 'legendary')
+    .filter((a) => a.attackBonus !== undefined && a.attackType === kind && !a.multiattackRefs && a.category !== 'legendary')
     .sort((a, b) => averageDamage(b) - averageDamage(a))[0];
 }
 

@@ -482,7 +482,7 @@ export function resolveAttackAction(
     (e) => e.enabled && e.name.toLowerCase().includes('sapped')
   );
   const moment = options.moment || {};
-  const tags = attackTags(action, moment);
+  const tags = attackTags(action, moment, { attacker, target });
   let mode: 'normal' | 'adv' | 'dis' | 'ea' = getAttackRollMode(attacker, target, action.attackType, options.mode, tags);
   const stateFor = (): AttackState => ({
     attacker, target, action, tags, moment, hasAdvantage: mode === 'adv' || mode === 'ea', hasDisadvantage: mode === 'dis',
@@ -668,7 +668,9 @@ export function resolveAttackAction(
 
   const piercesCover = action.ignoresCover || modifiersFor(attacker, 'spell_pierces_cover', tags).length > 0;
   const coverBonus = piercesCover ? 0 : getCoverBonus(target);
-  const effectiveTargetAc = target.ac + coverBonus;
+  // Some defenses raise the AC against one attacker only.
+  const guarded = modifiersFor(target, 'ac', tags, attacker.id).reduce((sum, m) => (m.vs ? sum + (Number(m.value) || 0) : sum), 0);
+  const effectiveTargetAc = target.ac + coverBonus + guarded;
   if (coverBonus > 0) {
     toggleNotes.push(coverBonus === 2 ? 'Half Cover +2 AC' : '3/4 Cover +5 AC');
   }

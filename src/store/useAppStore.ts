@@ -82,6 +82,7 @@ import {
   endAtTurn,
   getD20Rules,
   getSpellSaveDc,
+  crValue,
   resetActorResources,
   tickActiveEffectsRound,
   usedUpEffects,
@@ -95,6 +96,7 @@ import { applyLevelUpToActor, type LevelUpInput } from '../rules/levelUpEngine';
 import {
   areLimitsEnforced,
   bestMeleeAttack,
+  strongestAttack,
   canReact,
   cannotActReason,
   checkAttackRange,
@@ -112,8 +114,8 @@ import {
 } from '../rules/turnRules';
 import { armedRules } from '../engine/attackRules';
 import { featureAuras, withAuras, withoutAuras } from '../engine/auraRules';
-import { compileFeatures, meets, resolveAmount, unarmedStrike } from '../engine/compileFeatures';
-import { checkReactionTrigger, failureOffers, reactionPrompt, reactionRule, reactionsFor } from '../engine/reactionRules';
+import { compileFeatures, meets, resolveAmount, resolveModifier, unarmedStrike } from '../engine/compileFeatures';
+import { checkReactionTrigger, failureOffers, helperOffers, reactionPrompt, reactionRule, reactionsFor } from '../engine/reactionRules';
 import { missingPreparedSpells, syncFeatures } from '../engine/syncFeatures';
 import {
   addEffectPools, endSpentEffects, markOn, slotSteps, spellAttackAction, spellAttackCount, spreadAttacks, upcastDice,
@@ -929,6 +931,7 @@ export interface ActOptions {
   originOverride?: { x: number; y: number };
   /** An opportunity attack: it was already paid for with the reaction. */
   asReaction?: boolean;
+  opportunity?: boolean;
   /** Which of the offered damage types to use. */
   damageType?: DamageType;
   /** How much of a pool to spend, for features that let the player choose. */
@@ -1268,6 +1271,21 @@ function damageCommandFor(log: CombatLogEntry, factor = 1): Extract<GmCommand, {
 
 const damagesAtOnce = (settings: RoomSettings) => settings.damageMode !== 'confirm';
 
+/** Damage lowered by a flat amount, taken from its parts in order. */
+function lessDamage(hit: { amount: number; parts?: DamagePart[] }, by: number): { amount: number; parts?: DamagePart[] } {
+  let left = by;
+  const parts = hit.parts?.map((p) => {
+    const cut = Math.min(left, p.amount);
+    left -= cut;
+    return { ...p, amount: p.amount - cut };
+  });
+  return { amount: Math.max(0, hit.amount - by), parts };
+}
+
+/** Whose turn it is. */
+const turnOwner = (s: AppState): ActorSheet | undefined =>
+  s.combat.active ? actorOfToken(s, s.combat.order[s.combat.turnIndex]?.tokenId || '') : undefined;
+
 /** Whether an unanswered reaction could still change this creature's result. */
 /** Which turn it is, so a rule can be used once per turn. Undefined outside combat. */
 const turnStamp = (s: AppState): string | undefined => (s.combat.active ? `${s.combat.round}-${s.combat.turnIndex}` : undefined);
@@ -1378,6 +1396,16 @@ export const useAppStore = create<AppState>((set, get) => {
         reactions.push(...failureOffers(actor, tokenId, trigger, what, { promptId: prompt.id, promptTargetTokenId: tokenId }, {
           conditions: [prompt.conditionOnFail, result.endsConditionOnPass],
         }));
+        for (const helper of trigger === 'save-failed' ? creaturesFor(s.tokens.map((t) => t.id)) : []) {
+          if (helper.actor.kind !== actor.kind) continue;
+          const [self] = creaturesFor([tokenId]);
+          const gap = gapFtBetween(
+            { position: helper.token.position, size: helper.actor.size }, { position: self.token.position, size: actor.size }, s.sceneGridDpi
+          );
+          reactions.push(...failureOffers(helper.actor, helper.tokenId, 'ally-save-failed', `${actor.name}: ${what}`, { promptId: prompt.id, promptTargetTokenId: tokenId }, {
+            conditions: [prompt.conditionOnFail, result.endsConditionOnPass],
+          }).filter((x) => gap <= (reactionRule(helper.actor, x.ruleId)?.it.rangeFt ?? 0)));
+        }
       }
       const resistance = (actor.resources || []).find((x) => /legendary_resistance/i.test(x.id) && x.current > 0);
       if (prompt.checkType === 'save' && result && !result.passed && resistance) {
@@ -1519,13 +1547,22 @@ export const useAppStore = create<AppState>((set, get) => {
       return;
     }
     if (t.damageToApply && t.damageType) get().adjustTokenHp(t.tokenId, -t.damageToApply, t.damageType, { sourceTokenId: prompt.sourceTokenId });
+    if (prompt.destroysCr !== undefined && !t.passed && before.cr && crValue(before.cr) <= prompt.destroysCr) {
+      get().pushToast(t.tokenId, 'Destroyed!', 'red');
+      get().updateActor(before.id, (a) => ({ ...a, hp: 0, tempHp: 0, updatedAt: Date.now() }));
+      get().addLog({
+        id: newId('log-destroyed'), timestamp: Date.now(), actorName: before.name, actorTokenId: t.tokenId, kind: 'damage',
+        title: `${before.name} is destroyed`, body: prompt.sourceName, undoSnapshot: undoSnapshotFor(t.tokenId, before, get().actors[before.id]),
+      });
+      return;
+    }
     if (t.conditionToApply && !t.passed) {
       const timing = prompt.repeatSaveTiming ?? (prompt.requestedByDm ? 'end_of_turn' : undefined);
-      get().executeGmCommand({
+      for (const name of [t.conditionToApply, ...(prompt.alsoOnFail || [])]) get().executeGmCommand({
         op: 'condition',
         tokenId: t.tokenId,
         condition: {
-          name: t.conditionToApply,
+          name,
           roundsRemaining: t.conditionDuration,
           sourceName: prompt.sourceName,
           repeatSave: timing && prompt.checkType === 'save' ? { ability: t.ability, dc: t.dc, timing } : undefined,
@@ -1670,6 +1707,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     }
     let targets = creaturesFor(targetIds);
+    const strikes = rule.strikeEach && strongestAttack(actor, rule.strikeEach);
     if (rule.sparesAllies) targets = targets.filter((t) => t.actor.kind !== actor.kind);
     if (rule.onlyTypes) {
       targets = targets.filter((t) => rule.onlyTypes!.some((type) => t.actor.type.toLowerCase().includes(type)));
@@ -1688,11 +1726,20 @@ export const useAppStore = create<AppState>((set, get) => {
       const left = pool?.current ?? 0;
       reasons.push(left === 0 ? `${pool?.name || label} is used up` : `${label} needs ${poolCost}, and only ${left} ${pool!.name} left`);
     }
-    const slot = rule.slotLevel === undefined ? undefined : actor.spellSlots.find((p) => p.level === rule.slotLevel && p.current > 0);
+    const slot = rule.anySlot
+      ? [...actor.spellSlots].sort((a, b) => a.level - b.level).find((p) => p.current > 0 && (rule.anySlot !== 'pact' || p.isPact))
+      : rule.slotLevel === undefined ? undefined : actor.spellSlots.find((p) => p.level === rule.slotLevel && p.current > 0);
+    if (rule.anySlot && !slot) reasons.push('No spell slot left');
     if (rule.slotLevel !== undefined && !slot) reasons.push(`No level ${rule.slotLevel} spell slot left`);
+    const second = rule.alsoPool ? (actor.resources || []).find((x) => x.id === rule.alsoPool) : undefined;
+    if (rule.alsoPool && !second?.current) reasons.push(`${second?.name || label} is used up`);
+    if (rule.strikeEach && !strikes) reasons.push(`No ${rule.strikeEach} weapon is ready`);
+    if (rule.endConditions && !rule.effect && !action.healDice && !targets.some((t) => t.actor.conditions.some((c) => rule.endConditions!.includes(c.name)))) {
+      reasons.push(`No target has one of these conditions: ${rule.endConditions.join(', ')}`);
+    }
     if (rule.oncePerTurn && stamp && actor.turnUsage?.ruleTurns?.[rule.id] === stamp) reasons.push(`${label} was already used this turn`);
     if (rule.maxTargets && targets.length > rule.maxTargets) reasons.push(`${label} affects at most ${rule.maxTargets} creatures`);
-    const reach = rule.rangeFt ?? (rule.attacks ? 5 : undefined);
+    const reach = rule.rangeFt ?? (rule.attacks || rule.strikeEach === 'melee' ? 5 : undefined);
     if (reach !== undefined && !action.aoe) {
       for (const t of targets) {
         if (t.tokenId === tokenId) continue;
@@ -1706,7 +1753,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const refilled = (actor.resources || []).find((x) => x.id === rule.regain!.poolId);
       if (refilled && refilled.current >= refilled.max) reasons.push(`${refilled.name} is already full`);
     }
-    if (rule.regainSlot && !actor.spellSlots.some((p) => p.level === rule.regainSlot && !p.isPact && p.current < p.max)) {
+    if (rule.regainSlot && !rule.overMax && !actor.spellSlots.some((p) => p.level === rule.regainSlot && !p.isPact && p.current < p.max)) {
       reasons.push(`No spent level ${rule.regainSlot} spell slot`);
     }
     const paid = payFor(tokenId, actor, options, reasons, {
@@ -1723,7 +1770,7 @@ export const useAppStore = create<AppState>((set, get) => {
         ...a,
         resources: (a.resources || []).map((x) => {
           const gain = x.id === rule.regain?.poolId ? rule.regain.amount : 0;
-          const cost = x.id === pool?.id ? poolCost : 0;
+          const cost = (x.id === pool?.id ? poolCost : 0) + (x.id === rule.alsoPool ? 1 : 0);
           return gain || cost ? { ...x, current: Math.max(0, Math.min(x.max, x.current - cost + gain)) } : x;
         }),
         spellSlots: a.spellSlots.map((p) => {
@@ -1731,13 +1778,15 @@ export const useAppStore = create<AppState>((set, get) => {
             slotPaid = true;
             return { ...p, current: p.current - 1 };
           }
-          return p.level === rule.regainSlot && !p.isPact ? { ...p, current: Math.min(p.max, p.current + 1) } : p;
+          if (rule.regainPact && p.isPact) return { ...p, current: Math.min(p.max, p.current + rule.regainPact) };
+          return p.level === rule.regainSlot && !p.isPact ? { ...p, current: rule.overMax ? p.current + 1 : Math.min(p.max, p.current + 1) } : p;
         }),
         turnUsage:
-          (rule.extraAction && isTrackedInCombat(s.combat, tokenId)) || (rule.oncePerTurn && stamp)
+          ((rule.extraAction || rule.extraAttack) && isTrackedInCombat(s.combat, tokenId)) || (rule.oncePerTurn && stamp)
             ? {
                 ...usage,
                 extraActions: usage.extraActions + (rule.extraAction ? 1 : 0),
+                attacksLeft: usage.attacksLeft + (rule.extraAttack ? 1 : 0),
                 ruleTurns: rule.oncePerTurn && stamp ? { ...usage.ruleTurns, [rule.id]: stamp } : usage.ruleTurns,
               }
             : a.turnUsage,
@@ -1802,7 +1851,9 @@ export const useAppStore = create<AppState>((set, get) => {
     }
     if (rule.regain) notes.push(`${(actor.resources || []).find((x) => x.id === rule.regain!.poolId)?.name || 'Uses'} +${rule.regain.amount >= 99 ? 'all' : rule.regain.amount}`);
     if (rule.regainSlot) notes.push(`a level ${rule.regainSlot} spell slot is back`);
+    if (rule.regainPact) notes.push(`Pact Magic slots +${rule.regainPact >= 99 ? 'all' : rule.regainPact}`);
     if (rule.extraAction) notes.push('one more action this turn');
+    if (rule.extraAttack) notes.push('one more attack this turn');
 
     if (action.saveAbility) {
       if (action.aoe) get().placeAoeTemplate(action.aoe.shape, action.aoe.sizeFt, label, options.originOverride || self.token.position);
@@ -1814,7 +1865,7 @@ export const useAppStore = create<AppState>((set, get) => {
         checkType: 'save', dc, ability: action.saveAbility, damageDice: action.damageDice, rolledDamage, damageType: type,
         halfOnSuccess: action.halfOnSave, conditionOnFail: trigger?.conditionOnFail, conditionDuration: trigger?.conditionDuration,
         repeatSaveTiming: trigger?.repeatSaveEndOfTurn ? 'end_of_turn' : undefined, conditionUntilTurnOf: rule.untilTurnOf,
-        conditionEndsOnDamage: rule.endsOnDamage, effectOnFail: rule.onFail, effectOnPass: rule.onPass, pushOnFailFt: rule.pushFt,
+        alsoOnFail: rule.alsoConditions, destroysCr: rule.destroysCr, conditionEndsOnDamage: rule.endsOnDamage, effectOnFail: rule.onFail, effectOnPass: rule.onPass, pushOnFailFt: rule.pushFt,
         targets: targets.map((t) => ({
           tokenId: t.tokenId, tokenName: t.actor.name, ability: action.saveAbility!, dc, damageType: type,
           conditionToApply: trigger?.conditionOnFail, conditionDuration: trigger?.conditionDuration,
@@ -1844,6 +1895,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const strike = { ...rule.attacks.action, damageType: type || rule.attacks.action.damageType, tags: [...(rule.attacks.action.tags || []), ...(rule.addsTag ? [rule.addsTag] : [])] };
       for (let i = 0; i < rule.attacks.count; i++) makeAttack(tokenId, strike, targets[i % targets.length].tokenId, 'normal');
     }
+    if (strikes) targets.forEach((t) => makeAttack(tokenId, strikes, t.tokenId, 'normal'));
   };
 
   /** Ends an effect of a character early, and its spell with it. */
@@ -1910,6 +1962,7 @@ export const useAppStore = create<AppState>((set, get) => {
       offhand?: boolean;
       settled?: { d20: number; bonus: number };
       rng?: (sides: number) => number;
+      opportunity?: boolean;
       /** Half of the damage lands even on a miss. */
       halfOnMiss?: boolean;
       /** Several attacks of one spell: their results are held together until everyone has answered. */
@@ -1944,6 +1997,7 @@ export const useAppStore = create<AppState>((set, get) => {
         ),
         gapFt,
         offhand: options.offhand,
+        opportunity: options.opportunity,
       },
     });
     const dropVex = Boolean(masteryEffects?.consumeVexOnAttacker);
@@ -1952,7 +2006,7 @@ export const useAppStore = create<AppState>((set, get) => {
     const { spent } = features;
     const usedUp = options.settled ? [] : usedUpEffects(attacker, 'attack', target.id);
     const selfNames = new Set(features.selfEffects.map((e) => e.name));
-    const poolsSpent = Object.keys(spent.pools).length > 0 || spent.slotLevel !== undefined || spent.onceIds.length > 0;
+    const poolsSpent = Object.keys(spent.pools).length > 0 || spent.slotLevel !== undefined || spent.bonus || spent.onceIds.length > 0;
     if (
       consumedResourceIds.length > 0 || resetToggleIds.length > 0 || dropVex || dropSap || addVex ||
       usedUp.length > 0 || selfNames.size > 0 || poolsSpent || spent.toggles.length > 0
@@ -1961,8 +2015,8 @@ export const useAppStore = create<AppState>((set, get) => {
       get().updateActor(attacker.id, (a) => ({
         ...a,
         turnUsage:
-          stamp && spent.onceIds.length > 0
-            ? { ...getTurnUsage(a), ruleTurns: { ...a.turnUsage?.ruleTurns, ...Object.fromEntries(spent.onceIds.map((id) => [id, stamp])) } }
+          stamp && (spent.onceIds.length > 0 || spent.bonus)
+            ? { ...getTurnUsage(a), ...(spent.bonus && isTrackedInCombat(s.combat, attackerTokenId) ? { bonusUsed: true } : {}), ruleTurns: { ...a.turnUsage?.ruleTurns, ...Object.fromEntries(spent.onceIds.map((id) => [id, stamp])) } }
             : a.turnUsage,
         spellSlots: a.spellSlots.map((p) => {
           if (slotPaid || p.level !== spent.slotLevel || p.current <= 0) return p;
@@ -2044,6 +2098,16 @@ export const useAppStore = create<AppState>((set, get) => {
         modifiers: [{ target: 'speed', value: -10 }],
       });
     }
+    const turnActorId = turnOwner(s)?.id || attacker.id;
+    if (log.attackSummary?.hit) {
+      // Some defenses work against a creature once it has hit.
+      for (const o of compileFeatures(target).whenHit) {
+        marks.push({
+          id: newId('eff-guard'), name: `${o.it.name}: ${attacker.name}`, source: o.it.name, enabled: true,
+          modifiers: o.it.mods.map((m) => ({ ...resolveModifier(m, o.vars, o.chosen), vs: attacker.id })), untilTurnOf: { actorId: turnActorId, at: 'end' },
+        });
+      }
+    }
     if (marks.length > 0) commands.push({ op: 'effects', tokenId: targetId, effects: marks });
     if (features.condition) {
       commands.push({
@@ -2079,7 +2143,7 @@ export const useAppStore = create<AppState>((set, get) => {
       get().pushToast(targetId, `💨 Push ${pushFt} ft!`, 'cyan');
     }
     const shield = reactionPrompts.find((x) => x.kind === 'shield_spell');
-    if (shield) shield.heldCommands = commands;
+    if (shield) Object.assign(shield, { heldCommands: commands, castId: log.id });
 
     const saves = autoPrompts.map((p) => rollForNpcs(p));
     const hit = log.attackSummary;
@@ -2102,6 +2166,22 @@ export const useAppStore = create<AppState>((set, get) => {
             },
           }, { tags: [...tags] })
         : [];
+    const helpers =
+      hit?.hit && !options.settled
+        ? creaturesFor(s.tokens.map((t) => t.id))
+            .filter((c) => c.actor.kind !== attacker.kind)
+            .flatMap((c) =>
+              helperOffers(c.actor, c.tokenId, {
+                attacker: attacker.name, target: target.name, total: hit.attackTotal, ac: hit.targetAc, damage: hit.damageTotal, isCrit: hit.isCrit,
+                gapToAttackerFt: gapFtBetween(
+                  { position: c.token.position, size: c.actor.size }, { position: atkTok.position, size: attacker.size }, s.sceneGridDpi
+                ),
+              }, { castId: log.id, heldCommands: commands, attackLogId: log.id })
+            )
+        : [];
+    const strikeBacks = reactionsFor(target, 'attacked')
+      .filter((o) => gapFt <= (o.it.rangeFt ?? 5) && (!o.it.sizes || o.it.sizes.includes(attacker.size)))
+      .map((o) => reactionPrompt(target, targetId, o, `${attacker.name} attacked: strike back.`, { sourceTokenId: attackerTokenId }));
     get().pushToast(
       targetId,
       hit?.isCrit ? 'CRIT!' : hit?.hit ? `HIT (${hit.damageTotal})` : hit?.grazeApplied ? `GRAZE (${hit.damageTotal})` : 'MISS',
@@ -2111,9 +2191,9 @@ export const useAppStore = create<AppState>((set, get) => {
       logs: [log, ...extraLogs],
       roll: log.roll,
       prompts: saves.flatMap((x) => x.prompts),
-      reactions: [...reactionPrompts, ...again, ...saves.flatMap((x) => x.reactions)],
+      reactions: [...reactionPrompts, ...helpers, ...strikeBacks, ...again, ...saves.flatMap((x) => x.reactions)],
     });
-    if (shield || again.length > 0) return;
+    if (shield || helpers.length > 0 || again.length > 0) return;
     if (options.cast?.held) options.cast.commands.push(...commands);
     else commands.forEach((c) => get().requestGmCommand(c));
   };
@@ -2903,8 +2983,11 @@ export const useAppStore = create<AppState>((set, get) => {
       attackTags: options?.attackTags,
       sourceTokenId: options?.sourceTokenId,
     };
-    const { calc, concentrationPrompt, reactionPrompts: offered } = applyDamageToActor(inAuras(s, actor, tokenId), Math.abs(delta), dmgType, damageOptions);
+    const { calc, concentrationPrompt: concentrationCheck, reactionPrompts: offered } = applyDamageToActor(inAuras(s, actor, tokenId), Math.abs(delta), dmgType, damageOptions);
     get().updateActor(actor.id, (a) => withoutAuras(applyDamageToActor(inAuras(get(), a, tokenId), Math.abs(delta), dmgType, damageOptions).actor));
+    // Damage cannot break the concentration on some spells.
+    const steady = compileFeatures(actor).steadySpells.some((n) => n.toLowerCase() === actor.concentratingOn?.spellName.toLowerCase());
+    const concentrationPrompt = steady ? undefined : concentrationCheck;
     const [hurtBy] = options?.sourceTokenId ? creaturesFor([options.sourceTokenId]) : [];
     const ownToken = s.tokens.find((t) => t.id === tokenId)!;
     // A reaction against whoever dealt the damage needs that creature within its distance.
@@ -3529,7 +3612,7 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       for (const t of targets) {
         const far = isFar.has(`${t.tokenId}|${strike.id}`);
-        makeAttack(attackerTokenId, strike, t.tokenId, !far ? mode : mode === 'adv' ? 'normal' : 'dis', { offhand: isExtraLight(strike) });
+        makeAttack(attackerTokenId, strike, t.tokenId, !far ? mode : mode === 'adv' ? 'normal' : 'dis', { offhand: isExtraLight(strike), opportunity: options.opportunity });
       }
     }
   },
@@ -3555,7 +3638,8 @@ export const useAppStore = create<AppState>((set, get) => {
     const plan = planCast(
       caster,
       options.damageType && spell.damageTypes?.includes(options.damageType) ? { ...spell, damageType: options.damageType } : spell,
-      useLevel
+      useLevel,
+      turnStamp(s)
     );
     spell = plan.spell;
     const zone = spell.grantsAuraOrZone;
@@ -3599,7 +3683,7 @@ export const useAppStore = create<AppState>((set, get) => {
     }
 
     const reasons: string[] = [];
-    const missingSlot = missingSlotReason(caster, spell, useLevel);
+    const missingSlot = plan.free ? undefined : missingSlotReason(caster, spell, useLevel);
     if (missingSlot) reasons.push(missingSlot);
     const casterPlace = { position: cTok.position, size: caster.size };
     if (origin && !fromSelf) {
@@ -3618,7 +3702,8 @@ export const useAppStore = create<AppState>((set, get) => {
       const pool = (caster.resources || []).find((r) => r.id === id);
       if (!pool || pool.current < cost) reasons.push(`Needs ${cost} ${pool?.name || 'uses'}, only ${pool?.current ?? 0} left`);
     }
-    const shots = spellAttackCount(caster, spell, useLevel);
+    let shots = spellAttackCount(caster, spell, useLevel);
+    if (shots !== undefined && targets.length > shots) shots += Math.min(plan.extraTargets, targets.length - shots);
     if (spell.attackType && shots !== undefined && targets.length > shots) {
       reasons.push(`${spell.name} makes ${shots} attack${shots === 1 ? '' : 's'}, and ${targets.length} targets are marked`);
     }
@@ -3634,6 +3719,11 @@ export const useAppStore = create<AppState>((set, get) => {
     if (spell.concentration && caster.concentratingOn) get().clearActorConcentration(caster.id);
     get().updateActor(caster.id, (a) => {
       let next: ActorSheet = spell.concentration ? { ...a, concentratingOn: { spellName: spell.name } } : a;
+      const stamp = turnStamp(s);
+      if (plan.onceIds.length > 0 && stamp) {
+        const usage = getTurnUsage(a);
+        next = { ...next, turnUsage: { ...usage, ruleTurns: { ...usage.ruleTurns, ...Object.fromEntries(plan.onceIds.map((id) => [id, stamp])) } } };
+      }
       if (Object.keys(plan.pools).length > 0 || plan.toggles.length > 0) {
         next = {
           ...next,
@@ -3642,7 +3732,7 @@ export const useAppStore = create<AppState>((set, get) => {
         };
       }
       if (spell.paidByItemId) return spendChargeOrConsume(next, spell.paidByItemId, 1).actor;
-      if (spell.level === 0 || spell.atWill) return next;
+      if (spell.level === 0 || spell.atWill || plan.free) return next;
       if (paysWithFreeUse) {
         return {
           ...next,
@@ -4254,6 +4344,7 @@ export const useAppStore = create<AppState>((set, get) => {
           spellSlots: a.spellSlots.map((p) =>
             p.isPact || isPureWarlock ? { ...p, current: p.max } : p
           ),
+          spells: a.spells.map((sp) => (sp.freeUsesReset === 'short_rest' ? { ...sp, freeUsesCurrent: sp.freeUsesMax } : sp)),
         };
       }
       return { actors: nextActors };
@@ -4522,13 +4613,31 @@ export const useAppStore = create<AppState>((set, get) => {
     set((st) => ({
       pendingReactions: st.pendingReactions.map((r) => (r.id === promptId ? { ...r, resolved: true } : r)),
     }));
+    const closeOffers = (isSame: (x: ReactionPrompt) => boolean) => {
+      const ids = new Set(get().pendingReactions.filter((x) => !x.resolved && x.id !== rxn.id && isSame(x)).map((x) => x.id));
+      if (ids.size === 0) return;
+      set((st) => ({ pendingReactions: st.pendingReactions.map((x) => (ids.has(x.id) ? { ...x, resolved: true } : x)) }));
+      if (s.liveObrMode) ids.forEach((id) => liveBroadcastEvent({ type: 'reaction_resolve', promptId: id, accept: false }));
+    };
+    const changeLog = (logId: string | undefined, change: (hit: NonNullable<CombatLogEntry['attackSummary']>) => Partial<CombatLogEntry['attackSummary']>, note: string) => {
+      if (!logId) return;
+      set((st) => ({
+        logs: st.logs.map((l) =>
+          l.id === logId && l.attackSummary ? { ...l, body: `${l.body} • ${note}`, attackSummary: { ...l.attackSummary, ...change(l.attackSummary) } } : l
+        ),
+      }));
+      shareLiveLog(get(), logId);
+    };
     /** Tells the other windows, once the reaction has taken effect, and lets go of what was waiting for it. */
     const finish = (stopped: boolean) => {
       if (s.liveObrMode) liveBroadcastEvent({ type: 'reaction_resolve', promptId, accept });
       const waiting =
         Boolean(rxn.castId && rxn.heldCommands) &&
-        get().pendingReactions.some((x) => x.heldCommands && x.castId === rxn.castId && x.kind === rxn.kind && !x.resolved);
-      if (!stopped && !waiting) rxn.heldCommands?.forEach((c) => get().requestGmCommand(c));
+        get().pendingReactions.some((x) => x.heldCommands && x.castId === rxn.castId && !x.resolved);
+      if (stopped && waiting) closeOffers((x) => Boolean(x.heldCommands) && x.castId === rxn.castId);
+      // An answer may have changed what is waiting, such as less damage.
+      const held = get().pendingReactions.find((x) => x.id === promptId)?.heldCommands;
+      if (!stopped && !waiting) held?.forEach((c) => get().requestGmCommand(c));
       if (isAuthority(get())) {
         for (const id of [rxn.promptId, rxn.spellPromptId]) if (id) get().settlePrompt(id);
       }
@@ -4575,13 +4684,23 @@ export const useAppStore = create<AppState>((set, get) => {
           shareLivePrompt(get(), id);
         },
         endEffect: (id, name) => endEffectNamed(id, name),
-        closeOffers: (isSame) => {
-          const closing = get().pendingReactions.filter((x) => !x.resolved && x.id !== rxn.id && x.ruleId && isSame(x));
-          if (closing.length === 0) return;
-          const ids = new Set(closing.map((x) => x.id));
-          set((st) => ({ pendingReactions: st.pendingReactions.map((x) => (ids.has(x.id) ? { ...x, resolved: true } : x)) }));
-          if (s.liveObrMode) ids.forEach((id) => liveBroadcastEvent({ type: 'reaction_resolve', promptId: id, accept: false }));
+        closeOffers: (isSame) => closeOffers((x) => Boolean(x.ruleId) && isSame(x)),
+        creature: (tokenId) => actorOfToken(get(), tokenId),
+        turnOf: () => turnOwner(get())?.id,
+        reduceHeld: ({ castId, attackLogId }, amount) => {
+          set((st) => ({
+            pendingReactions: st.pendingReactions.map((x) =>
+              x.castId === castId && x.heldCommands
+                ? { ...x, heldCommands: x.heldCommands.map((c) => (c.op === 'damage' ? { ...c, ...lessDamage(c, amount) } : c)) }
+                : x
+            ),
+          }));
+          changeLog(attackLogId, (hit) => {
+            const less = lessDamage({ amount: hit.damageTotal, parts: hit.parts }, amount);
+            return { damageTotal: less.amount, parts: less.parts };
+          }, `${amount} less damage`);
         },
+        markMissed: ({ attackLogId }) => changeLog(attackLogId, () => ({ hit: false, applied: true, blockedByShield: true }), 'turned into a MISS'),
       });
     } else if (rxn.kind === 'relentless_endurance') {
       if (rxn.resourceId) get().adjustActorResource(actor.id, rxn.resourceId, -1);
@@ -4859,7 +4978,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const attack = bestMeleeAttack(actor);
       get().pushToast(rxn.tokenId, '⚔️ Opportunity Attack!', 'amber');
       if (attack && rxn.targetTokenId) {
-        get().rollTokenAttack(rxn.tokenId, attack, 'normal', { asReaction: true, targetIds: [rxn.targetTokenId] });
+        get().rollTokenAttack(rxn.tokenId, attack, 'normal', { asReaction: true, opportunity: true, targetIds: [rxn.targetTokenId] });
       }
     }
     finish(stopped);

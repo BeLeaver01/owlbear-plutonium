@@ -21,7 +21,12 @@ export function featureAuras(tokens: SceneTokenItem[], actors: Record<string, Ac
         color: '#fbbf24',
         affects: o.it.affects,
         passiveModifiers: (o.it.mods || []).map((m) => resolveModifier(m, o.vars, o.chosen)),
-        turnTrigger: o.it.turnDamage && {
+        turnTrigger: o.it.turnSave ? {
+          timing: 'start_of_turn',
+          saveAbility: o.it.turnSave.ability,
+          saveDc: resolveAmount(o.it.turnSave.dc, o),
+          conditionOnFail: o.it.turnSave.condition,
+        } : o.it.turnDamage && {
           timing: 'start_of_turn',
           saveDc: 0,
           damageDice: resolveDice(o.it.turnDamage.dice, o),

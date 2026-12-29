@@ -19,9 +19,16 @@ export interface ReactionTools {
   strike: (tokenId: string, action: MonsterAction, targetTokenId: string) => void;
   findPrompt: (promptId: string) => PendingCheckPrompt | undefined;
   changeTarget: (promptId: string, tokenId: string, change: (t: PendingCheckTarget) => PendingCheckTarget) => void;
-  /** Closes the other offers about the same roll. */
+  creature: (tokenId: string) => ActorSheet | undefined;
+  /** Whose turn it is. */
+  turnOf: () => string | undefined;
+  /** Takes this much off the damage that is waiting for the answer. */
+  reduceHeld: (rxn: ReactionPrompt, amount: number) => void;
+  /** Marks the attack in the log as a miss after all. */
+  markMissed: (rxn: ReactionPrompt) => void;
   /** Ends an effect of the character, and the spell it belongs to. */
   endEffect: (actorId: string, name: string) => void;
+  /** Closes the other offers about the same roll. */
   closeOffers: (isSame: (rxn: ReactionPrompt) => boolean) => void;
 }
 
@@ -72,7 +79,7 @@ export function runFeatureReaction(rxn: ReactionPrompt, actor: ActorSheet, tools
       d20: better.d20,
       total: better.total,
       passed,
-      damageToApply: damageAfterSave(prompt, actor, t.ability, passed),
+      damageToApply: damageAfterSave(prompt, tools.creature(target.tokenId) || actor, t.ability, passed),
       conditionToApply: passed ? undefined : t.conditionToApply,
     }));
     if (passed) tools.closeOffers((x) => x.promptId === rxn.promptId && x.promptTargetTokenId === rxn.promptTargetTokenId);
@@ -83,6 +90,23 @@ export function runFeatureReaction(rxn: ReactionPrompt, actor: ActorSheet, tools
 
   if (!rule) return false;
   const { it } = rule;
+
+  if (it.subtractDie) {
+    pay();
+    const taken = roll(resolveDice(it.subtractDie, rule));
+    if (it.subtractFrom === 'attack') {
+      const total = (rxn.attackTotal || 0) - taken.total;
+      const missed = total < (rxn.targetAc || 0);
+      if (missed) tools.markMissed(rxn);
+      tools.toast(tokenId, `${name}: ${missed ? 'MISS' : 'still hits'}`, missed ? 'green' : 'red');
+      tools.log(tokenId, actor, 'system', `${actor.name} uses ${name}`, `Attack ${rxn.attackTotal} → ${total} vs AC ${rxn.targetAc}: ${missed ? 'MISS' : 'still hits'}`, taken);
+      return missed;
+    }
+    tools.reduceHeld(rxn, taken.total);
+    tools.toast(tokenId, `${name}: -${taken.total} damage`, 'green');
+    tools.log(tokenId, actor, 'system', `${actor.name} uses ${name}`, `Damage reduced by ${taken.total}`, taken);
+    return false;
+  }
 
   if (it.stayUp) {
     const dc = stayUpDc(actor, rule);
@@ -111,7 +135,7 @@ export function runFeatureReaction(rxn: ReactionPrompt, actor: ActorSheet, tools
     if (it.resistType && rxn.damageType) {
       const resists: ActiveEffect = {
         id: `eff-resist-${rxn.damageType}`, name: `${name}: ${rxn.damageType}`, source: name, enabled: true,
-        modifiers: [{ target: 'resist_add', value: rxn.damageType }], untilTurnOf: { actorId: actor.id, at: 'start' },
+        modifiers: [{ target: 'resist_add', value: rxn.damageType }], untilTurnOf: it.resistUntil ? { actorId: tools.turnOf() || actor.id, at: 'end' } : { actorId: actor.id, at: 'start' },
       };
       tools.update(actor.id, (a) => ({ ...a, activeEffects: [...a.activeEffects.filter((e) => e.id !== resists.id), resists] }));
     }

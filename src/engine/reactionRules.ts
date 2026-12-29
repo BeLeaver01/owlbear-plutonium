@@ -78,7 +78,7 @@ export function damageReactions(
   for (const o of reactionsFor(before, 'damaged')) {
     if (o.it.types && !o.it.types.includes(damageType)) continue;
     if (o.it.resistType) {
-      out.push(reactionPrompt(before, tokenId, o, `Took ${calc.final} ${damageType} damage: halve it to ${Math.floor(calc.final / 2)} and resist ${damageType} until your next turn.`, shared));
+      out.push(reactionPrompt(before, tokenId, o, `Took ${calc.final} ${damageType} damage: halve it to ${Math.floor(calc.final / 2)} and resist ${damageType} ${o.it.resistUntil ? 'for the rest of this turn' : 'until your next turn'}.`, shared));
     } else if (o.it.strikeBack && !calc.droppedToZero && options.sourceTokenId) {
       out.push(reactionPrompt(before, tokenId, o, `Took ${calc.final} ${damageType} damage: strike back.`, shared));
     }
@@ -94,6 +94,25 @@ export function damageReactions(
   return out;
 }
 
+/** What nearby creatures may do about an attack that hit: take a die off the roll or off the damage. */
+export function helperOffers(
+  helper: ActorSheet,
+  tokenId: string,
+  hit: { attacker: string; target: string; total: number; ac: number; damage: number; isCrit: boolean; gapToAttackerFt: number },
+  extra: Partial<ReactionPrompt>
+): ReactionPrompt[] {
+  return reactionsFor(helper, 'enemy-hits-ally').flatMap((o) => {
+    if (o.it.rangeFt !== undefined && hit.gapToAttackerFt > o.it.rangeFt) return [];
+    const die = resolveDice(o.it.subtractDie || '', o);
+    if (o.it.subtractFrom === 'attack') {
+      const most = Number(die.match(/d(\d+)/)?.[1] || 0);
+      if (hit.isCrit || hit.total - most >= hit.ac) return [];
+      return [reactionPrompt(helper, tokenId, o, `${hit.attacker} hits ${hit.target} (${hit.total} vs AC ${hit.ac}): take ${die} off the attack roll.`, { ...extra, attackTotal: hit.total, targetAc: hit.ac })];
+    }
+    return hit.damage > 0 ? [reactionPrompt(helper, tokenId, o, `${hit.attacker} hits ${hit.target} for ${hit.damage}: take ${die} off the damage.`, extra)] : [];
+  });
+}
+
 /** DC 10, and 5 more for each use since the last rest. */
 export const stayUpDc = (actor: ActorSheet, o: Owned<ReactionRule>): number => {
   const pool = (actor.resources || []).find((r) => r.id === o.it.stayUp?.pool);
@@ -107,7 +126,7 @@ export const inspirationDie = (actor: ActorSheet): string | undefined =>
 export function failureOffers(
   actor: ActorSheet,
   tokenId: string,
-  on: 'save-failed' | 'check-failed' | 'attack-missed',
+  on: 'save-failed' | 'check-failed' | 'attack-missed' | 'ally-save-failed',
   what: string,
   extra: Partial<ReactionPrompt>,
   about: { conditions?: (string | undefined)[]; tags?: string[] } = {}
@@ -119,7 +138,7 @@ export function failureOffers(
     const does = o.it.succeed ? 'succeed instead' : o.it.addDie ? `add ${resolveDice(o.it.addDie, o)}` : 'roll again';
     return reactionPrompt(actor, tokenId, o, `${what}: ${does}.`, extra);
   });
-  const die = inspirationDie(actor);
+  const die = on === 'ally-save-failed' ? undefined : inspirationDie(actor);
   if (die) {
     offers.push({
       id: newId(), kind: 'feature', ruleId: INSPIRATION_RULE, tokenId, actorId: actor.id, actorName: actor.name,

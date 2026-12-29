@@ -1,38 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { featureActions } from '../engine/compileFeatures';
-import { hitRuleToggleId } from '../engine/attackRules';
 import { getSaveProficiencies, getSpeedText } from '../rules/actorMath';
-import type { ActorSheet, MonsterAction } from '../types/dnd';
-import { actor, character, monster, roll, room, store, target, weapon } from './room';
-
-const press = (id: string, name: string, options = {}) => {
-  const action = featureActions(actor(id)).find((b) => b.name === name);
-  if (!action) throw new Error(`No button "${name}": ${featureActions(actor(id)).map((b) => b.name).join(', ')}`);
-  store().useActorResourceAction(`t-${id}`, action, options);
-};
-const arm = (id: string, rule: string) => store().updateActor(id, (a) => ({
-  ...a, combatToggles: a.combatToggles!.map((t) => (t.id === hitRuleToggleId(rule) ? { ...t, enabled: true } : t)),
-}));
-const uses = (id: string, pool: string) => actor(id).resources!.find((r) => r.id === pool)!.current;
-const swing = (id: string, targetId: string, action: MonsterAction = weapon(), mode: 'normal' | 'adv' | 'dis' = 'normal') => {
-  const before = actor(targetId).hp;
-  store().rollTokenAttack(`t-${id}`, action, mode, { override: true, targetIds: [`t-${targetId}`] });
-  return before - actor(targetId).hp;
-};
-const lastAttack = () => store().logs.find((l) => l.attackSummary)!.attackSummary!;
-const accept = (ruleId: string) => {
-  const offer = store().pendingReactions.find((r) => r.ruleId === ruleId && !r.resolved);
-  if (!offer) throw new Error(`No offer "${ruleId}": ${store().pendingReactions.map((r) => r.ruleId || r.kind).join(', ')}`);
-  store().resolveReactionPrompt(offer.id, true);
-};
-const forceSave = (id: string, extra: object = {}) => {
-  const prompt = store().createDmRollPrompt({ targetTokenIds: [`t-${id}`], checkType: 'save', ability: 'wis', dc: 15, ...extra } as never)!;
-  store().rollAllPromptTargets(prompt.id);
-  return () => store().pendingPrompts.find((p) => p.id === prompt.id)!.targets[0];
-};
-const start = (hero: ActorSheet, ...others: ActorSheet[]) => room([hero, monster('foe'), ...others]);
-const dagger = weapon({ tags: ['weapon', 'melee', 'finesse', 'dex'] });
-const fist = weapon({ name: 'Fist', tags: ['unarmed', 'melee', 'str', 'monk'] });
+import { accept, actor, arm, character, dagger, fist, forceSave, lastAttack, monster, press, roll, room, start, store, swing, target, uses, weapon } from './room';
 
 beforeEach(() => { roll(11); });
 afterEach(() => { vi.restoreAllMocks(); });

@@ -1,4 +1,4 @@
-import type { AbilityKey, ActiveEffect, ActiveEffectModifier, AoeShape, DamageType } from '../types/dnd';
+import type { AbilityKey, ActiveEffect, ActiveEffectModifier, AoeShape, CreatureSize, DamageType } from '../types/dnd';
 import type { Amount, DiceText } from './formula';
 
 /** auto: happens by itself. ask: a button, switch or question. manual: shown as text, with the reason. */
@@ -13,6 +13,13 @@ export type RuleCondition =
   | 'bloodied'
   | 'above-0'
   | 'can-act'
+  | 'conscious'
+  /** A pool with no uses left, or with at least this many: "pool:res-x:3". */
+  | `empty:${string}`
+  | `pool:${string}`
+  /** A spell slot of this level that is spent, or one that is left. */
+  | `slot-spent:${number}`
+  | `slot:${number}`
   | `effect:${string}`
   | `no-effect:${string}`
   // Only for attacks
@@ -22,6 +29,8 @@ export type RuleCondition =
   | 'target-hurt'
   | 'finesse-or-ranged'
   | 'target-marked'
+  /** The target is of a type chosen for this feature. */
+  | 'target-chosen'
   | `target:${string}`;
 
 export interface RuleModifier extends Omit<ActiveEffectModifier, 'value'> {
@@ -57,6 +66,8 @@ export interface RuleSave {
   type?: DamageType | '$choice' | 'weapon';
   half?: boolean;
   condition?: string;
+  /** More conditions that come and go with the first one. */
+  also?: string[];
   rounds?: number;
   repeat?: boolean;
   endsOnDamage?: boolean;
@@ -66,6 +77,8 @@ export interface RuleSave {
   /** Left on a creature that succeeds. */
   passEffect?: RuleEffect;
   pushFt?: number;
+  /** Creatures up to this Challenge Rating are destroyed by a failed save. */
+  destroysCr?: Amount;
 }
 
 /** A button on the sheet. */
@@ -75,7 +88,11 @@ export interface RuleButton {
   cost: 'action' | 'bonus' | 'reaction' | 'none';
   pool?: string;
   poolCost?: Amount;
+  /** Another use that is spent as well, such as "once each Long Rest". */
+  alsoPool?: string;
   slotLevel?: number;
+  /** Spends the lowest spell slot that is left; a Pact Magic slot with "pact". */
+  anySlot?: boolean | 'pact';
   target?: 'self' | 'one' | 'many';
   maxTargets?: Amount;
   rangeFt?: number;
@@ -92,14 +109,26 @@ export interface RuleButton {
   oncePerTurn?: boolean;
   onlyTypes?: string[];
   sparesAllies?: boolean;
-  alsoHeals?: DiceText;
+  /** Damage the target takes with no roll to avoid it. */
+  damage?: { dice: DiceText; type: DamageType };
+  /** The player picks one of these damage types. */
+  types?: DamageType[];
   roll?: DiceText;
   endConditions?: string[];
   endOne?: boolean;
   endEffect?: string;
   regain?: { pool: string; amount: Amount };
   regainSlot?: number;
+  /** The slot may go above the usual number, until the next Long Rest. */
+  overMax?: boolean;
+  regainPact?: Amount;
   extraAction?: boolean;
+  /** One more attack this turn. */
+  extraAttack?: boolean;
+  /** One weapon attack against every target. */
+  strikeEach?: 'melee' | 'ranged';
+  /** Opens the window for choosing a form. */
+  opensForms?: boolean;
   unarmedStrikes?: Amount;
   when?: RuleCondition[];
   note?: string;
@@ -117,8 +146,15 @@ export interface HitRule {
   armed?: boolean;
   pool?: string;
   poolCost?: Amount;
-  /** Spends the lowest spell slot, and adds this much for each level above 1. */
-  slotDice?: { base: string; perLevel: string; max: string };
+  /** Spends a spell slot for these dice, more for each level above 1. There is one switch for each slot level. */
+  slotDice?: { base: string; perLevel: string; max?: string; pact?: boolean };
+  slotLevel?: number;
+  /** Also takes the Bonus Action. */
+  usesBonus?: boolean;
+  /** Largest creature it works on. */
+  maxSize?: CreatureSize;
+  /** The switch stays on after use. */
+  staysOn?: boolean;
   dice?: DiceText;
   flat?: Amount;
   type?: DamageType | '$choice';
@@ -148,7 +184,7 @@ export interface SpellRule {
   armed?: boolean;
   pool?: string;
   poolCost?: Amount;
-  on?: { school?: string; cantrip?: boolean; slot?: boolean; maxSlot?: number; heals?: boolean; type?: string; damage?: boolean; name?: string; attack?: boolean; save?: boolean };
+  on?: { school?: string; cantrip?: boolean; slot?: boolean; maxSlot?: number; heals?: boolean; type?: string; types?: string[]; damage?: boolean; name?: string; attack?: boolean; save?: boolean; minRangeFt?: number; fromFeature?: string };
   when?: RuleCondition[];
   /** May use "slot" for the slot level. */
   healBonus?: Amount;
@@ -167,7 +203,16 @@ export interface SpellRule {
   doubleRange?: boolean;
   doubleDuration?: boolean;
   rerollLowDice?: Amount;
-  changeType?: '$choice';
+  changeType?: DamageType | '$choice';
+  /** The cast costs no spell slot. */
+  free?: boolean;
+  rangeBonus?: Amount;
+  /** One more target for a spell that has a single one. */
+  extraTargets?: number;
+  /** At most this many armed rules of the same group on one cast; more while the condition holds. */
+  group?: { id: string; max: number; more?: { when: RuleCondition; max: number } };
+  /** Once per turn, one armed rule costs nothing from this pool. */
+  waives?: string;
   selfEffect?: RuleEffect;
 }
 
@@ -175,7 +220,7 @@ export interface SpellRule {
 export interface ReactionRule {
   id: string;
   name: string;
-  on: 'hit' | 'damaged' | 'dropped' | 'save-failed' | 'check-failed' | 'attack-missed' | 'ally-save-failed' | 'enemy-hits-ally' | 'initiative' | 'fall';
+  on: 'hit' | 'damaged' | 'dropped' | 'save-failed' | 'check-failed' | 'attack-missed' | 'ally-save-failed' | 'enemy-hits-ally' | 'attacked' | 'initiative';
   usesReaction?: boolean;
   pool?: string;
   poolCost?: Amount;
@@ -187,10 +232,16 @@ export interface ReactionRule {
   halve?: boolean;
   reduce?: DiceText;
   resistType?: boolean;
+  /** How long the resistance lasts; until the start of the next turn by default. */
+  resistUntil?: 'turn-end';
+  /** Only for attackers of these sizes. */
+  sizes?: CreatureSize[];
   strikeBack?: boolean;
   reroll?: { bonus?: Amount; advantage?: boolean };
   addDie?: DiceText;
+  /** Taken off the enemy's attack roll, or off its damage. */
   subtractDie?: DiceText;
+  subtractFrom?: 'attack' | 'damage';
   succeed?: boolean;
   /** Stay up at this many HP after a save whose DC grows by 5 each use. */
   stayUp?: { hp: Amount; pool: string };
@@ -218,6 +269,7 @@ export interface AuraRule {
   mods?: RuleModifier[];
   when?: RuleCondition[];
   turnDamage?: { dice: DiceText; type: DamageType };
+  turnSave?: { ability: AbilityKey; dc: Amount; condition: string };
 }
 
 export interface RuleParts {
@@ -229,6 +281,8 @@ export interface RuleParts {
   reactions?: ReactionRule[];
   turns?: TurnRule[];
   auras?: AuraRule[];
+  /** Counts against a creature that has hit this character, until the end of that turn. */
+  whenHit?: { name: string; mods: RuleModifier[] };
   /** Regained when initiative is rolled: the pool is filled up to this many uses. */
   initiative?: { pool: string; upTo: Amount; onlyWhenEmpty?: boolean }[];
   /** Temp HP when an enemy drops to 0 HP: by this character, or by anyone within the distance. */
@@ -239,6 +293,10 @@ export interface RuleParts {
   prepared?: Record<number, string[]>;
   /** Casts without a slot each Long Rest, by spell name. */
   freeCasts?: Record<string, Amount>;
+  /** Spells cast without a slot as often as the character likes. */
+  atWill?: string[];
+  /** What the spells chosen for this feature may do. */
+  chosenSpells?: { freeCasts?: number; atWill?: boolean; reset?: 'short_rest' };
   /** HP added for each class level. */
   hpPerLevel?: number;
   /** Added to the damage die or bonus of a spell the class improves, e.g. a larger die for one spell. */
@@ -262,7 +320,9 @@ export interface RuleChoice {
   count: Amount;
   options?: RuleOption[];
   /** Options come from a list the app already has. */
-  from?: 'skills' | 'my-skills' | 'damage-types';
+  from?: 'skills' | 'my-skills' | 'damage-types' | 'my-spells';
+  /** Only spells of this level, for "my-spells". */
+  spellLevel?: number;
   list?: string[];
 }
 

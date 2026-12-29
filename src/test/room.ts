@@ -1,5 +1,8 @@
 import { vi } from 'vitest';
 import { SRD_MONSTERS } from '../data/srd';
+import { hitRuleToggleId } from '../engine/attackRules';
+import { featureActions } from '../engine/compileFeatures';
+import { effectButtons } from '../engine/spellEffects';
 import { syncFeatures } from '../engine/syncFeatures';
 import { DEFAULT_ROOM_SETTINGS } from '../obr/metadata';
 import { monsterToActorSheet } from '../rules/characterBuilders';
@@ -63,3 +66,33 @@ export function room(creatures: ActorSheet[], squares: Record<string, [number, n
     logs: [], pendingPrompts: [], pendingReactions: [], overrideRequests: [], mapAuras: [], pendingMapPlacement: null, alertBanner: null,
   });
 }
+
+export const press = (id: string, name: string, options = {}) => {
+  const all = [...featureActions(actor(id)), ...effectButtons(actor(id))];
+  const action = all.find((b) => b.name === name);
+  if (!action) throw new Error(`No button "${name}": ${all.map((b) => b.name).join(', ')}`);
+  store().useActorResourceAction(`t-${id}`, action, options);
+};
+export const arm = (id: string, rule: string) => store().updateActor(id, (a) => ({
+  ...a, combatToggles: a.combatToggles!.map((t) => (t.id === hitRuleToggleId(rule) ? { ...t, enabled: true } : t)),
+}));
+export const uses = (id: string, pool: string) => actor(id).resources!.find((r) => r.id === pool)!.current;
+export const swing = (id: string, targetId: string, action: MonsterAction = weapon(), mode: 'normal' | 'adv' | 'dis' = 'normal') => {
+  const before = actor(targetId).hp;
+  store().rollTokenAttack(`t-${id}`, action, mode, { override: true, targetIds: [`t-${targetId}`] });
+  return before - actor(targetId).hp;
+};
+export const lastAttack = () => store().logs.find((l) => l.attackSummary)!.attackSummary!;
+export const accept = (ruleId: string) => {
+  const offer = store().pendingReactions.find((r) => r.ruleId === ruleId && !r.resolved);
+  if (!offer) throw new Error(`No offer "${ruleId}": ${store().pendingReactions.map((r) => r.ruleId || r.kind).join(', ')}`);
+  store().resolveReactionPrompt(offer.id, true);
+};
+export const forceSave = (id: string, extra: object = {}) => {
+  const prompt = store().createDmRollPrompt({ targetTokenIds: [`t-${id}`], checkType: 'save', ability: 'wis', dc: 15, ...extra } as never)!;
+  store().rollAllPromptTargets(prompt.id);
+  return () => store().pendingPrompts.find((p) => p.id === prompt.id)!.targets[0];
+};
+export const start = (hero: ActorSheet, ...others: ActorSheet[]) => room([hero, monster('foe'), ...others]);
+export const dagger = weapon({ tags: ['weapon', 'melee', 'finesse', 'dex'] });
+export const fist = weapon({ name: 'Fist', tags: ['unarmed', 'melee', 'str', 'monk'] });

@@ -169,13 +169,23 @@ export function getSaveModifier(actor: ActorSheet, ability: AbilityKey): number 
   return base + prof + getFlatModifierBonus(actor, 'save_bonus');
 }
 
+/** Bonuses for one skill only, such as those of a cleric's Thaumaturge. */
+const scopedCheckBonus = (actor: ActorSheet, skill: SkillKey): number =>
+  modifiersFor(actor, 'check_bonus', new Set([`skill:${skill}`])).reduce((sum, m) => (m.only ? sum + (Number(m.value) || 0) : sum), 0);
+
+/** A Challenge Rating as a number: "1/4" is 0.25. */
+export function crValue(cr: string): number {
+  const [top, bottom] = cr.split('/').map(Number);
+  return bottom ? top / bottom : top;
+}
+
 export function getSkillModifier(actor: ActorSheet, skill: SkillKey): number {
   const ability = skillAbility(actor, skill);
   const eff = getEffectiveAbilities(actor);
   const base = abilityMod(eff[ability]);
   const explicit = actor.skillBonuses?.[skill];
   if (typeof explicit === 'number') {
-    return explicit + getFlatModifierBonus(actor, 'check_bonus');
+    return explicit + getFlatModifierBonus(actor, 'check_bonus') + scopedCheckBonus(actor, skill);
   }
   const training = getSkillTraining(actor);
   const prof = training.expert.has(skill)
@@ -183,7 +193,7 @@ export function getSkillModifier(actor: ActorSheet, skill: SkillKey): number {
     : training.proficient.has(skill)
       ? actor.proficiencyBonus
       : unskilledBonus(actor, [ability, 'skill']);
-  return base + prof + getFlatModifierBonus(actor, 'check_bonus');
+  return base + prof + getFlatModifierBonus(actor, 'check_bonus') + scopedCheckBonus(actor, skill);
 }
 
 export function getAbilityCheckModifier(actor: ActorSheet, ability: AbilityKey): number {
