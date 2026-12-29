@@ -57,6 +57,7 @@ function parseCrValue(cr: string): number {
 export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned }) => {
   const settings = useAppStore((s) => s.settings);
   const spawnMonsterToken = useAppStore((s) => s.spawnMonsterToken);
+  const isGm = useAppStore((s) => (s.liveObrMode ? s.obrRole : s.perspective) === 'GM');
   const bindMonsterToToken = useAppStore((s) => s.bindMonsterToToken);
   const pendingBindTokenId = useAppStore((s) => s.pendingBindTokenId);
   const setPendingBindTokenId = useAppStore((s) => s.setPendingBindTokenId);
@@ -333,7 +334,7 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
       )}
 
       {statusMsg && (
-        <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-emerald-200 font-semibold">
+        <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-emerald-200 font-semibold whitespace-pre-line">
           {statusMsg}
         </div>
       )}
@@ -447,26 +448,28 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
                         <Link2 className="h-3.5 w-3.5" /> Bind to Selected
                       </button>
                     )}
-                    <button
-                      disabled={spawning}
-                      onClick={async () => {
-                        setSpawning(true);
-                        try {
-                          const res = await spawnMonsterToken(selected as Monster5e, { count: spawnCount, rollHp });
-                          if (res.ok) {
-                            setStatusMsg(`Placed ${selected.name} ×${spawnCount} on the map!`);
-                            onSpawned?.();
-                          } else {
-                            setStatusMsg(`⚠️ ${res.error || 'Could not place the Token'}`);
+                    {isGm && (
+                      <button
+                        disabled={spawning}
+                        onClick={async () => {
+                          setSpawning(true);
+                          try {
+                            const res = await spawnMonsterToken(selected as Monster5e, { count: spawnCount, rollHp });
+                            if (res.ok) {
+                              setStatusMsg(`Placed ${selected.name} ×${spawnCount} on the map!`);
+                              onSpawned?.();
+                            } else {
+                              setStatusMsg(`⚠️ ${res.error || 'Could not place the Token'}`);
+                            }
+                          } finally {
+                            setSpawning(false);
                           }
-                        } finally {
-                          setSpawning(false);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 font-bold text-white hover:bg-sky-500 cursor-pointer disabled:opacity-50"
-                    >
-                      <Plus className="h-3.5 w-3.5" /> {spawning ? 'Placing...' : 'Spawn Token'}
-                    </button>
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 font-bold text-white hover:bg-sky-500 cursor-pointer disabled:opacity-50"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> {spawning ? 'Placing...' : 'Spawn Token'}
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -664,7 +667,7 @@ export const BlocklistAndMirrorView: React.FC = () => {
   return (
     <div className="space-y-4 overflow-y-auto h-full text-xs pr-1">
       {status && (
-        <div className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-sky-100 font-semibold">
+        <div className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-sky-100 font-semibold whitespace-pre-line">
           {status}
         </div>
       )}

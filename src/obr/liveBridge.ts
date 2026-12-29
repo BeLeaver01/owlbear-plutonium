@@ -1,10 +1,13 @@
 import OBR, { buildImage, buildShape, type Image, type Item } from '@owlbear-rodeo/sdk';
+import { findFreePosition } from '../rules/spatialEngine';
 import type {
   ActiveAoeTemplate,
   ActorSheet,
   CombatLogEntry,
   CombatState,
+  GmCommand,
   MapAuraOrZone,
+  OverrideRequest,
   PartyPlayerInfo,
   PendingCheckPrompt,
   PendingMapPlacement,
@@ -55,11 +58,16 @@ export type LiveBroadcastEvent =
   | { type: 'reaction_add'; reaction: ReactionPrompt }
   | { type: 'reaction_resolve'; promptId: string; accept: boolean }
   | { type: 'target_sync'; playerId: string; targetIds: string[] }
+  | { type: 'gm_command'; command: GmCommand; fromPlayer: boolean }
+  | { type: 'override_add'; request: OverrideRequest }
+  | { type: 'override_resolve'; requestId: string; playerId: string; label: string; allowed: boolean }
   | { type: 'placement_start'; request: PendingMapPlacement }
   | { type: 'state_request'; requestId: string; requesterRole: 'GM' | 'PLAYER'; scope: 'LOCAL' | 'REMOTE' }
   | { type: 'state_snapshot'; requestId: string; state: Partial<LiveSessionState> };
 
 export interface LiveBridgeCallbacks {
+  /** The user clicked other tokens on the map. */
+  onSelection?: (tokenIds: string[]) => void;
   onIdentity: (role: 'GM' | 'PLAYER', playerId: string) => void;
   onPartyChange?: (players: PartyPlayerInfo[]) => void;
   onGridDpiChange?: (dpi: number) => void;
@@ -73,6 +81,21 @@ export interface LiveBridgeCallbacks {
   ) => void;
   onBroadcast: (event: LiveBroadcastEvent) => void;
   onOverlayStats: (shapeCount: number, changed: boolean) => void;
+}
+
+let onWriteRejected: (reason: string) => void = () => {};
+
+/** Runs a write to the room. If Owlbear refuses it, the user is told and the screen returns to the real values. */
+async function writeToRoom(write: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await write();
+    return true;
+  } catch (err) {
+    const name = err instanceof Error ? err.message : (err as { error?: { message?: string }; name?: string })?.error?.message || (err as { name?: string })?.name;
+    console.error('[Plutonium OBR] Owlbear refused a change:', err);
+    onWriteRejected(name || 'not allowed');
+    return false;
+  }
 }
 
 let cachedRole: 'GM' | 'PLAYER' = 'GM';
@@ -152,8 +175,14 @@ export async function syncActionBadgeFromState(
   await updateActionBadge(undefined);
 }
 
+let bannerShown: boolean | undefined;
+
+/** Opens or closes the pause banner, once per change. Only the background window may call this. */
 export async function syncPauseBannerModal(paused: boolean, role: 'GM' | 'PLAYER'): Promise<void> {
-  if (!OBR.isAvailable) return;
+  if (!OBR.isAvailable || bannerShown === paused) return;
+  const isFirst = bannerShown === undefined;
+  bannerShown = paused;
+  if (isFirst && !paused) return;
   try {
     if (paused) {
       await OBR.modal.open({
@@ -175,7 +204,14 @@ export async function syncPauseBannerModal(paused: boolean, role: 'GM' | 'PLAYER
 export async function openDiceToastOverlay(roll: VirtualDiceRoll): Promise<void> {
   if (!OBR.isAvailable) return;
   try {
-    const encoded = encodeURIComponent(JSON.stringify(roll).slice(0, 1800));
+    // Only what the pop-up shows: cutting a whole roll to fit the address would break it.
+    const shown = {
+      actorName: roll.actorName,
+      label: roll.label.slice(0, 120),
+      breakdownText: roll.breakdownText.slice(0, 300),
+      total: roll.total,
+    };
+    const encoded = encodeURIComponent(JSON.stringify(shown));
     await OBR.popover.open({
       id: DICE_POPOVER_ID,
       url: `${BASE}#/dice-toast?data=${encoded}`,
@@ -206,39 +242,81 @@ export async function livePersistRoomSettings(
   if (budget.status === 'exceeded') {
     return { ok: false, error: budget.error };
   }
-  await OBR.room.setMetadata({
-    [ROOM_SETTINGS_KEY]: { ...settings, lockedBeforePause: undefined },
-  });
-  return { ok: true };
+  const ok = await writeToRoom(() =>
+    OBR.room.setMetadata({
+      [ROOM_SETTINGS_KEY]: { ...settings, lockedBeforePause: undefined },
+    })
+  );
+  return { ok };
 }
 
 export async function livePersistSceneCombat(meta: SceneCombatMetadata): Promise<void> {
   if (!OBR.isAvailable) return;
   if (!(await OBR.scene.isReady())) return;
-  await OBR.scene.setMetadata({ [SCENE_COMBAT_KEY]: meta });
+  await writeToRoom(() => OBR.scene.setMetadata({ [SCENE_COMBAT_KEY]: meta }));
 }
 
-export async function livePersistActor(itemId: string, actor: ActorSheet): Promise<void> {
+type SheetChange = (current: ActorSheet) => ActorSheet;
+const waitingSheets = new Map<string, { fallback: ActorSheet; changes: SheetChange[] }>();
+let sheetWriter: Promise<void> | undefined;
+
+/**
+ * Changes one saved sheet. Changes are applied in order to the newest saved copy, one write at a time,
+ * so neither a quick second change here nor another window's edit is overwritten.
+ */
+export function livePatchActor(itemId: string, fallback: ActorSheet, change: SheetChange): Promise<void> {
+  if (!OBR.isAvailable) return Promise.resolve();
+  const waiting = waitingSheets.get(itemId);
+  if (waiting) {
+    waiting.fallback = fallback;
+    waiting.changes.push(change);
+  } else waitingSheets.set(itemId, { fallback, changes: [change] });
+  sheetWriter ??= writeWaitingSheets().finally(() => {
+    sheetWriter = undefined;
+  });
+  return sheetWriter;
+}
+
+async function writeWaitingSheets(): Promise<void> {
+  await Promise.resolve();
+  while (waitingSheets.size > 0) {
+    if (!(await OBR.scene.isReady())) {
+      waitingSheets.clear();
+      return;
+    }
+    const batch = new Map(waitingSheets);
+    waitingSheets.clear();
+    await writeToRoom(() =>
+      OBR.scene.items.updateItems([...batch.keys()], (items) => {
+        for (const item of items) {
+          const { fallback, changes } = batch.get(item.id)!;
+          const saved = decodeActorMetadata(item.metadata[ACTOR_META_KEY]);
+          const next = saved
+            ? withActorId(changes.reduce((sheet, change) => change(sheet), withActorId(saved, fallback.id)), fallback.id)
+            : fallback;
+          item.metadata[ACTOR_META_KEY] = encodeActorMetadata(next).payload;
+        }
+      })
+    );
+  }
+}
+
+export const livePersistActor = (itemId: string, actor: ActorSheet): Promise<void> =>
+  livePatchActor(itemId, actor, () => actor);
+
+/** Saves several actors, normally in one write. */
+export async function livePersistActors(entries: { itemId: string; actor: ActorSheet }[]): Promise<void> {
+  await Promise.all(entries.map((e) => livePersistActor(e.itemId, e.actor)));
+}
+
+export async function liveMoveToken(itemId: string, position: { x: number; y: number }): Promise<void> {
   if (!OBR.isAvailable) return;
   if (!(await OBR.scene.isReady())) return;
-  const { payload } = encodeActorMetadata(actor);
-  await OBR.scene.items.updateItems([itemId], (items) => {
-    for (const item of items) {
-      item.metadata[ACTOR_META_KEY] = payload;
-    }
-  });
-}
-
-/** Saves several actors in one write. */
-export async function livePersistActors(entries: { itemId: string; actor: ActorSheet }[]): Promise<void> {
-  if (!OBR.isAvailable || entries.length === 0) return;
-  if (!(await OBR.scene.isReady())) return;
-  const payloads = new Map(entries.map((e) => [e.itemId, encodeActorMetadata(e.actor).payload]));
-  await OBR.scene.items.updateItems([...payloads.keys()], (items) => {
-    for (const item of items) {
-      item.metadata[ACTOR_META_KEY] = payloads.get(item.id);
-    }
-  });
+  await writeToRoom(() =>
+    OBR.scene.items.updateItems([itemId], (items) => {
+      for (const item of items) item.position = { x: position.x, y: position.y };
+    })
+  );
 }
 
 export async function liveGetSelectedTokenIds(): Promise<string[]> {
@@ -260,25 +338,26 @@ export async function liveUpdateTokenImage(
   if (!OBR.isAvailable) return false;
   if (!(await OBR.scene.isReady())) return false;
   const img = await resolveRenderableTokenImage(preferredUrl, fallbackUrl);
-  await OBR.scene.items.updateItems([itemId], (items) => {
-    for (const item of items) {
-      const imageItem = item as Image;
-      imageItem.image = {
-        width: img.width,
-        height: img.height,
-        mime: img.mime,
-        url: img.url,
-      };
-      imageItem.grid = {
-        dpi: Math.max(1, Math.round(img.width / Math.max(0.5, gridCells))),
-        offset: {
-          x: Math.round(img.width / 2),
-          y: Math.round(img.height / 2),
-        },
-      };
-    }
-  });
-  return true;
+  return writeToRoom(() =>
+    OBR.scene.items.updateItems([itemId], (items) => {
+      for (const item of items) {
+        const imageItem = item as Image;
+        imageItem.image = {
+          width: img.width,
+          height: img.height,
+          mime: img.mime,
+          url: img.url,
+        };
+        imageItem.grid = {
+          dpi: Math.max(1, Math.round(img.width / Math.max(0.5, gridCells))),
+          offset: {
+            x: Math.round(img.width / 2),
+            y: Math.round(img.height / 2),
+          },
+        };
+      }
+    })
+  );
 }
 
 export async function liveBindActorToToken(
@@ -288,14 +367,16 @@ export async function liveBindActorToToken(
   if (!OBR.isAvailable) return;
   if (!(await OBR.scene.isReady())) return;
   const { payload } = encodeActorMetadata(actor);
-  await OBR.scene.items.updateItems([itemId], (items) => {
-    for (const item of items) {
-      item.name = actor.name;
-      item.metadata[ACTOR_META_KEY] = payload;
-      item.metadata.kind = actor.kind;
-      item.metadata.ownerPlayerId = actor.ownerPlayerId;
-    }
-  });
+  await writeToRoom(() =>
+    OBR.scene.items.updateItems([itemId], (items) => {
+      for (const item of items) {
+        item.name = actor.name;
+        item.metadata[ACTOR_META_KEY] = payload;
+        item.metadata.kind = actor.kind;
+        item.metadata.ownerPlayerId = actor.ownerPlayerId;
+      }
+    })
+  );
 }
 
 export interface ResolvedTokenImage {
@@ -379,10 +460,11 @@ export async function liveSpawnTokens(
       };
     }
 
-    const [vw, vh, dpi] = await Promise.all([
+    const [vw, vh, dpi, present] = await Promise.all([
       OBR.viewport.getWidth(),
       OBR.viewport.getHeight(),
       OBR.scene.grid.getDpi(),
+      OBR.scene.items.getItems((it) => it.layer === 'CHARACTER' || it.layer === 'MOUNT'),
     ]);
     const center = await OBR.viewport.inverseTransformPoint({
       x: vw / 2,
@@ -398,18 +480,15 @@ export async function liveSpawnTokens(
       )
     );
 
-    const cols = Math.min(4, entries.length);
-    const rows = Math.ceil(entries.length / 4);
+    const occupied = present.map((it) => {
+      const sheet = decodeActorMetadata(it.metadata[ACTOR_META_KEY]);
+      return { x: it.position.x, y: it.position.y, cells: sheet ? sizeToGridCells(sheet.size) : 1 };
+    });
     const builtItems = entries.map(({ actor }, idx) => {
       const img = resolvedImages[idx];
       const gridCells = sizeToGridCells(actor.size);
-      const stepPx = Math.max(1, gridCells) * dpi;
-      const col = idx % 4;
-      const row = Math.floor(idx / 4);
-      const pos = {
-        x: Math.round(center.x + (col - (cols - 1) / 2) * stepPx),
-        y: Math.round(center.y + (row - (rows - 1) / 2) * stepPx),
-      };
+      const pos = findFreePosition(center, gridCells, occupied, dpi);
+      occupied.push({ ...pos, cells: gridCells });
       const { payload } = encodeActorMetadata(actor);
       return buildImage(
         {
@@ -643,6 +722,18 @@ export async function startLiveObrBridge(
     })
   );
 
+  if (cb.onSelection) {
+    let selected = '';
+    unsubs.push(
+      OBR.player.onChange((player) => {
+        const ids = player.selection || [];
+        if (ids.join() === selected) return;
+        selected = ids.join();
+        if (ids.length > 0) cb.onSelection?.(ids);
+      })
+    );
+  }
+
   const hydrateScene = async () => {
     const ready = await OBR.scene.isReady();
     cb.onSceneReady(ready);
@@ -697,6 +788,12 @@ export async function startLiveObrBridge(
     }
     await refreshSceneOverlays(cb);
     await syncAuraOverlaysToObr(cachedMapAuras, cachedTokens, gridDpi || 150).catch(() => {});
+  };
+
+  onWriteRejected = (reason) => {
+    void notifyObrAlert(`Owlbear did not allow that change (${reason}). The real values are shown again.`, 'ERROR');
+    hydrateScene().catch(() => {});
+    loadRoom().catch(() => {});
   };
 
   await hydrateScene();

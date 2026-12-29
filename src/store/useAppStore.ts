@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type {
   AbilityKey,
+  AppliedCondition,
   ActiveAoeTemplate,
   ActiveEffect,
   ActorSheet,
@@ -8,9 +9,11 @@ import type {
   CombatState,
   CombatToggleOption,
   FloatingToast,
+  GmCommand,
   JournalEntry,
   MapAuraOrZone,
   OptionalFeature5e,
+  OverrideRequest,
   PartyPlayerInfo,
   PendingCheckPrompt,
   PendingMapPlacement,
@@ -22,6 +25,7 @@ import type {
   SkillKey,
   VirtualDiceRoll,
   CharacterVaultEntry,
+  DamagePart,
   DamageType,
   Monster5e,
   MonsterAction,
@@ -31,7 +35,9 @@ import type {
   Item5e,
 } from '../types/dnd';
 import {
+  decodeActorMetadata,
   DEFAULT_ROOM_SETTINGS,
+  encodeActorMetadata,
   measureJsonBytes,
   SCENE_COMBAT_KEY,
   validateRoomMetadataBudget,
@@ -76,16 +82,35 @@ import {
   resetActorResources,
   tickActiveEffectsRound,
 } from '../rules/actorMath';
-import { item5eToInventory, recalculateActorAc, toggleWeaponMastered } from '../rules/inventoryEngine';
+import { buildWeaponActionsFromInventory, item5eToInventory, recalculateActorAc, spendChargeOrConsume, toggleWeaponMastered } from '../rules/inventoryEngine';
 import { spellToActorEntry, grantSpellAsDm, getSpellSlotsForClassLevels } from '../rules/spellClassRules';
 import { applyFeatToActor } from '../rules/featPrereqRules';
 import { applyOptionalFeatureToActor, removeOptionalFeatureFromActor } from '../rules/optionalFeatureRules';
 import { applyLevelUpToActor, type LevelUpInput } from '../rules/levelUpEngine';
+import {
+  areLimitsEnforced,
+  bestMeleeAttack,
+  canReact,
+  cannotActReason,
+  checkAttackRange,
+  costOfAction,
+  costOfSpell,
+  findOpportunityAttacks,
+  gapFtBetween,
+  getTurnUsage,
+  isTrackedInCombat,
+  isWithinSpellRange,
+  missingSlotReason,
+  spellRangeFt,
+  spendTurnCost,
+  type ActionCost,
+} from '../rules/turnRules';
 import { playAlertChime, playTurnChime } from '../rules/turnChime';
 import {
   DEFAULT_PX_PER_5FT,
   distanceFtBetweenTokens,
   evaluateAurasForTurn,
+  findFreePosition,
   getAuraSaveBonusForToken,
   pushTokenPositionAway,
 } from '../rules/spatialEngine';
@@ -107,6 +132,8 @@ import {
   liveBindActorToToken,
   liveBroadcastEvent,
   liveClearAoeTemplates,
+  liveMoveToken,
+  livePatchActor,
   livePersistActor,
   livePersistActors,
   livePersistRoomSettings,
@@ -118,7 +145,15 @@ import {
   updateActionBadge,
   type LiveBroadcastEvent,
 } from '../obr/liveBridge';
-import { mergeSessionSnapshot, resolveLiveOwnerId } from '../obr/liveSync';
+import {
+  isSecretPrompt,
+  logForPlayers,
+  mergeLogVersions,
+  mergePromptVersions,
+  mergeSessionSnapshot,
+  redactPromptForPlayers,
+  resolveLiveOwnerId,
+} from '../obr/liveSync';
 import { computeTokenOverlayPlan, countShapesForDescriptor } from '../obr/localOverlayRenderer';
 
 export type ActivePerspective = 'GM' | 'player-aldric' | 'player-lyra';
@@ -852,55 +887,6 @@ export interface AlertBannerState {
   targetPlayerIds: string[]; // ownerPlayerId values who should see it (GM always sees)
 }
 
-function autoRollNpcTargetsInPrompt(
-  prompt: PendingCheckPrompt,
-  tokens: SceneTokenItem[],
-  actors: Record<string, ActorSheet>,
-  mapAuras: MapAuraOrZone[],
-  sceneGridDpi: number,
-  enabled: boolean
-): { prompt: PendingCheckPrompt; reactions: ReactionPrompt[] } {
-  if (!enabled) return { prompt, reactions: [] };
-  let curPrompt = prompt;
-  const reactions: ReactionPrompt[] = [];
-
-  for (const t of prompt.targets) {
-    if (t.rolled) continue;
-    const tok = tokens.find((tk) => tk.id === t.tokenId);
-    const actor = tok ? actors[tok.metadata.actorId as string] : undefined;
-    if (!actor || actor.kind !== 'npc') continue;
-
-    const auraBonus =
-      curPrompt.checkType === 'save'
-        ? getAuraSaveBonusForToken(t.tokenId, tokens, actors, mapAuras, sceneGridDpi)
-        : { bonus: 0, sources: [] };
-    curPrompt = rollTargetInPrompt(curPrompt, t.tokenId, actor, undefined, {
-      extraSaveBonus: auraBonus.bonus,
-      auraSources: auraBonus.sources,
-    });
-    const tRes = curPrompt.targets.find((rt) => rt.tokenId === t.tokenId);
-    const lrPool = (actor.resources || []).find(
-      (r) => r.id.toLowerCase().includes('legendary_resistance') && r.current > 0
-    );
-    if (curPrompt.checkType === 'save' && tRes && !tRes.passed && lrPool) {
-      reactions.push({
-        id: `rxn-lr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        kind: 'legendary_resistance',
-        tokenId: t.tokenId,
-        actorId: actor.id,
-        actorName: actor.name,
-        title: `Legendary Resistance (${actor.name})`,
-        description: `${actor.name} failed the ${curPrompt.sourceName} Save (${tRes.total} vs DC ${tRes.dc}) — use LR (${lrPool.current}/${lrPool.max}) to turn it into a PASS?`,
-        resourceId: lrPool.id,
-        promptId: curPrompt.id,
-        promptTargetTokenId: t.tokenId,
-        createdAt: Date.now(),
-      });
-    }
-  }
-  return { prompt: curPrompt, reactions };
-}
-
 function getPromptOwnerIds(
   prompts: PendingCheckPrompt[],
   tokens: SceneTokenItem[],
@@ -918,9 +904,31 @@ function getPromptOwnerIds(
   return Array.from(ids);
 }
 
+/** How an attack, spell or ability is carried out when it is not a plain click. */
+export interface ActOptions {
+  /** The GM allowed it although a limit was broken. */
+  override?: boolean;
+  /** Targets to use instead of the ones marked now. */
+  targetIds?: string[];
+  /** Point on the map an area is centred on. */
+  originOverride?: { x: number; y: number };
+  /** An opportunity attack: it was already paid for with the reaction. */
+  asReaction?: boolean;
+}
+
+interface NewResults {
+  logs?: CombatLogEntry[];
+  prompts?: PendingCheckPrompt[];
+  reactions?: ReactionPrompt[];
+  roll?: VirtualDiceRoll;
+}
+
 interface AppState {
   initialized: boolean;
   liveObrMode: boolean;
+  /** The background window lives as long as the room does. The GM's is the one that changes other people's creatures. */
+  isBackgroundWindow: boolean;
+  overrideRequests: OverrideRequest[];
   obrRole: 'GM' | 'PLAYER';
   obrPlayerId: string;
   partyPlayers: PartyPlayerInfo[];
@@ -944,7 +952,7 @@ interface AppState {
   adjustActorResource: (actorId: string, resourceId: string, delta: number) => void;
   addActorResource: (actorId: string, pool: Omit<ResourcePool, 'id'>) => void;
   removeActorResource: (actorId: string, resourceId: string) => void;
-  useActorResourceAction: (tokenId: string, action: MonsterAction) => void;
+  useActorResourceAction: (tokenId: string, action: MonsterAction, options?: ActOptions) => void;
   toggleCombatOption: (actorId: string, toggleId: string) => void;
   addCombatToggle: (actorId: string, toggle: Omit<CombatToggleOption, 'id'>) => void;
   removeCombatToggle: (actorId: string, toggleId: string) => void;
@@ -965,7 +973,7 @@ interface AppState {
   entitiesVersion: number;
 
   bootstrap: () => Promise<void>;
-  attachLiveState: (patch: Partial<Pick<AppState, 'liveObrMode' | 'obrRole' | 'obrPlayerId' | 'partyPlayers' | 'sceneGridDpi' | 'sceneReady' | 'perspective' | 'settings' | 'tokens' | 'actors' | 'combat' | 'mapAuras'>>) => void;
+  attachLiveState: (patch: Partial<Pick<AppState, 'liveObrMode' | 'isBackgroundWindow' | 'obrRole' | 'obrPlayerId' | 'partyPlayers' | 'sceneGridDpi' | 'sceneReady' | 'perspective' | 'settings' | 'tokens' | 'actors' | 'combat' | 'mapAuras'>>) => void;
   applyLiveBroadcast: (ev: LiveBroadcastEvent) => void;
   setLiveOverlayStats: (shapeCount: number, changed: boolean) => void;
   setPendingBindTokenId: (id: string | null) => void;
@@ -983,13 +991,24 @@ interface AppState {
 
   moveToken: (tokenId: string, pos: { x: number; y: number }) => void;
   toggleTokenTarget: (tokenId: string) => void;
+  setMyTargets: (targetIds: string[]) => void;
+  /** Marks targets from tokens clicked on the map, when that room setting is on. */
+  targetFromSelection: (tokenIds: string[]) => void;
+  publishResults: (results: NewResults) => void;
+  /** Changes a creature through the GM's side of the room, wherever this window runs. */
+  requestGmCommand: (command: GmCommand) => boolean;
+  executeGmCommand: (command: GmCommand) => void;
+  /** Applies every finished, unapplied result of a prompt that nothing is holding back. */
+  settlePrompt: (promptId: string, force?: boolean) => void;
+  noticeTokenMoves: (previous: SceneTokenItem[], next: SceneTokenItem[]) => void;
+  resolveOverrideRequest: (requestId: string, allow: boolean) => void;
   getMyTargets: () => string[];
   updateActor: (actorId: string, updater: (a: ActorSheet) => ActorSheet) => void;
   assignActorOwner: (actorId: string, ownerPlayerId: string) => void;
   setActorCover: (actorId: string, cover: 'none' | 'half' | 'three_quarters') => void;
   updateTokenArtwork: (tokenId: string, url: string | undefined) => Promise<void>;
   levelUpActor: (actorId: string, input: LevelUpInput) => { ok: boolean; summary?: string };
-  adjustTokenHp: (tokenId: string, delta: number, dmgType?: DamageType, options?: { isAttackDamage?: boolean; skipUndoLog?: boolean }) => void;
+  adjustTokenHp: (tokenId: string, delta: number, dmgType?: DamageType, options?: { isAttackDamage?: boolean; isCrit?: boolean; parts?: DamagePart[] }) => void;
   undoCombatLog: (logId: string) => void;
   toggleTokenCondition: (tokenId: string, condName: string) => void;
   spawnMonsterToken: (monster: Monster5e, options?: { rollHp?: boolean; count?: number }) => Promise<{ ok: boolean; error?: string; ids?: string[] }>;
@@ -1008,9 +1027,9 @@ interface AppState {
   restoreTokenForm: (tokenId: string) => void;
 
   rollAvrae: (cmd: string, actorTokenId?: string) => VirtualDiceRoll | null;
-  rollTokenAttack: (attackerTokenId: string, action: MonsterAction, mode?: 'normal' | 'adv' | 'dis') => void;
+  rollTokenAttack: (attackerTokenId: string, action: MonsterAction, mode?: 'normal' | 'adv' | 'dis', options?: ActOptions) => void;
   applyAttackDamageFromLog: (logId: string, factor?: 1 | 0.5 | 2) => void;
-  castTokenSpell: (casterTokenId: string, spell: ActorSpellEntry, slotLevel?: number, options?: { originOverride?: { x: number; y: number } }) => void;
+  castTokenSpell: (casterTokenId: string, spell: ActorSpellEntry, slotLevel?: number, options?: ActOptions) => void;
   startMapPlacement: (req: PendingMapPlacement) => void;
   confirmMapPlacement: (pos: { x: number; y: number }) => void;
   cancelMapPlacement: () => void;
@@ -1048,15 +1067,79 @@ const initialScenes = createInitialScenes();
 const firstScene = initialScenes['scene-dragon-lair'];
 const initialStats = computeStats(DEFAULT_ROOM_SETTINGS, firstScene.combat, firstScene.tokens, firstScene.actors, 'GM', 1);
 
+/** Above zero while the GM's side of a rule is being carried out, also when a player's action started it. */
+let actingAsGm = 0;
+
+function asGm<T>(run: () => T): T {
+  actingAsGm++;
+  try {
+    return run();
+  } finally {
+    actingAsGm--;
+  }
+}
+
 function currentRoleAndPlayer(s: AppState): { role: 'GM' | 'PLAYER'; playerId: string } {
-  if (s.liveObrMode) return { role: s.obrRole, playerId: s.obrPlayerId };
-  return { role: s.perspective === 'GM' ? 'GM' : 'PLAYER', playerId: s.perspective };
+  const playerId = s.liveObrMode ? s.obrPlayerId : s.perspective;
+  if (actingAsGm > 0) return { role: 'GM', playerId };
+  return { role: s.liveObrMode ? s.obrRole : s.perspective === 'GM' ? 'GM' : 'PLAYER', playerId };
+}
+
+/**
+ * Whether this window carries out changes to other people's creatures.
+ * In a live room that is one GM's background window; the Pretend Room has only one window.
+ */
+function isAuthority(s: AppState): boolean {
+  if (!s.liveObrMode) return true;
+  if (!s.isBackgroundWindow || s.obrRole !== 'GM') return false;
+  return s.partyPlayers.every((p) => p.role !== 'GM' || p.id >= s.obrPlayerId);
+}
+
+const actorOfToken = (s: AppState, tokenId: string): ActorSheet | undefined =>
+  s.actors[s.tokens.find((t) => t.id === tokenId)?.metadata.actorId as string];
+
+const newId = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+/** Sends a prompt to every window. Players' browsers only get what they may know about hidden ones. */
+function sharePrompt(s: AppState, type: 'prompt_add' | 'prompt_update', prompt: PendingCheckPrompt): void {
+  if (!s.liveObrMode) return;
+  if (!isSecretPrompt(prompt)) {
+    liveBroadcastEvent({ type, prompt });
+    return;
+  }
+  liveBroadcastEvent({ type, prompt }, 'LOCAL');
+  if (prompt.redacted) return;
+  const publicCopy = redactPromptForPlayers(prompt, (id) => actorOfToken(s, id)?.kind === 'pc');
+  if (publicCopy.targets.length > 0) liveBroadcastEvent({ type, prompt: publicCopy }, 'REMOTE');
 }
 
 /** Sends this window's version of a prompt or log to every other window after changing it. */
 function shareLivePrompt(s: AppState, promptId: string): void {
   const prompt = s.pendingPrompts.find((p) => p.id === promptId);
-  if (s.liveObrMode && prompt) liveBroadcastEvent({ type: 'prompt_update', prompt });
+  if (prompt) sharePrompt(s, 'prompt_update', prompt);
+}
+
+/** A monster's reactions are for the GM alone, unless a player's window noticed them first. */
+function shareReaction(s: AppState, reaction: ReactionPrompt): void {
+  if (!s.liveObrMode) return;
+  const gmOnly = s.obrRole === 'GM' && s.actors[reaction.actorId]?.kind === 'npc';
+  liveBroadcastEvent({ type: 'reaction_add', reaction }, gmOnly ? 'LOCAL' : 'ALL');
+}
+
+function shareLog(s: AppState, type: 'log' | 'log_update', entry: CombatLogEntry): void {
+  if (!s.liveObrMode) return;
+  const publicCopy = logForPlayers(entry);
+  if (publicCopy === entry) {
+    liveBroadcastEvent({ type, entry });
+    return;
+  }
+  liveBroadcastEvent({ type, entry }, 'LOCAL');
+  if (publicCopy) liveBroadcastEvent({ type, entry: publicCopy }, 'REMOTE');
+}
+
+function shareLiveLog(s: AppState, logId: string): void {
+  const entry = s.logs.find((l) => l.id === logId);
+  if (entry) shareLog(s, 'log_update', entry);
 }
 
 function persistLivePartyActors(s: AppState): void {
@@ -1069,14 +1152,518 @@ function persistLivePartyActors(s: AppState): void {
   );
 }
 
-function shareLiveLog(s: AppState, logId: string): void {
-  const entry = s.logs.find((l) => l.id === logId);
-  if (s.liveObrMode && entry) liveBroadcastEvent({ type: 'log_update', entry });
+/** Reactions that use up the creature's one reaction per round. */
+const SPENDS_REACTION: ReactionPrompt['kind'][] = [
+  'stones_endurance', 'shield_spell', 'absorb_elements', 'counterspell', 'uncanny_dodge', 'deflect_attacks', 'opportunity_attack',
+];
+
+type CreatureChange = (a: ActorSheet) => ActorSheet;
+
+/** What a change did to a creature, kept with its log entry so exactly that can be undone. */
+function undoSnapshotFor(tokenId: string, before: ActorSheet, after: ActorSheet): NonNullable<CombatLogEntry['undoSnapshot']> {
+  const names = (list: AppliedCondition[]) => new Set(list.map((c) => c.name));
+  const had = names(before.conditions);
+  const has = names(after.conditions);
+  const savesChanged =
+    before.deathSaves.successes !== after.deathSaves.successes || before.deathSaves.failures !== after.deathSaves.failures;
+  return {
+    actorId: before.id,
+    tokenId,
+    prevHp: before.hp,
+    prevTempHp: before.tempHp,
+    nextHp: after.hp,
+    nextTempHp: after.tempHp,
+    prevConditions: before.conditions,
+    addedConditions: after.conditions.filter((c) => !had.has(c.name)).map((c) => c.name),
+    removedConditions: before.conditions.filter((c) => !has.has(c.name)),
+    prevConcentratingOn: before.concentratingOn && !after.concentratingOn ? before.concentratingOn : undefined,
+    prevDeathSaves: savesChanged ? before.deathSaves : undefined,
+    prevSheet: before.polymorph && !after.polymorph ? encodeActorMetadata(before).payload : undefined,
+  };
 }
 
-export const useAppStore = create<AppState>((set, get) => ({
+function undoChange(a: ActorSheet, snap: NonNullable<CombatLogEntry['undoSnapshot']>): ActorSheet {
+  const form = snap.prevSheet ? decodeActorMetadata(snap.prevSheet) : undefined;
+  if (form) return { ...form, id: a.id, updatedAt: Date.now() };
+  // Damage or healing taken since then stays.
+  const back = (now: number, prev: number, next: number | undefined, max: number) =>
+    next === undefined || now === next ? prev : Math.max(0, Math.min(max, now + prev - next));
+  const added = new Set(snap.addedConditions || []);
+  const kept = a.conditions.filter((c) => !added.has(c.name));
+  const returning = (snap.removedConditions || []).filter((c) => !kept.some((k) => k.name === c.name));
+  return {
+    ...a,
+    hp: back(a.hp, snap.prevHp, snap.nextHp, a.maxHp),
+    tempHp: back(a.tempHp, snap.prevTempHp, snap.nextTempHp, Number.MAX_SAFE_INTEGER),
+    conditions: [...kept, ...returning],
+    concentratingOn: a.concentratingOn ?? snap.prevConcentratingOn,
+    deathSaves: snap.prevDeathSaves ?? a.deathSaves,
+    updatedAt: Date.now(),
+  };
+}
+
+/** The damage an attack log still has to deal, or undefined for a miss. */
+function damageCommandFor(log: CombatLogEntry, factor = 1): GmCommand | undefined {
+  const hit = log.attackSummary;
+  if (!hit || hit.blockedByShield || !(hit.hit || hit.grazeApplied)) return undefined;
+  if (hit.damageTotal <= 0 && !hit.conditionOnHit) return undefined;
+  return {
+    op: 'damage',
+    tokenId: hit.targetTokenId,
+    amount: Math.floor(hit.damageTotal * factor),
+    damageType: hit.damageType,
+    parts: hit.parts?.map((p) => ({ ...p, amount: Math.floor(p.amount * factor) })),
+    isAttack: log.kind === 'attack',
+    isCrit: hit.isCrit,
+    logId: log.id,
+    condition: hit.hit ? hit.conditionOnHit : undefined,
+  };
+}
+
+const damagesAtOnce = (settings: RoomSettings) => settings.damageMode !== 'confirm';
+
+/** Whether an unanswered reaction could still change this creature's result. */
+const isHeldBack = (s: AppState, promptId: string, tokenId: string): boolean =>
+  s.pendingReactions.some(
+    (rx) =>
+      !rx.resolved &&
+      (rx.spellPromptId === promptId || (rx.promptId === promptId && rx.promptTargetTokenId === tokenId))
+  );
+
+/** Tokens a rule has just moved. Their next change of position is not a step that provokes attacks. */
+const movedByRule = new Set<string>();
+
+const ownersOf = (s: AppState, reactions: ReactionPrompt[]): string[] =>
+  Array.from(new Set(reactions.map((rx) => s.actors[rx.actorId]?.ownerPlayerId).filter((id): id is string => Boolean(id))));
+
+const saveActionAsSpell = (action: MonsterAction): ActorSpellEntry => ({
+  spellId: action.id,
+  name: action.name,
+  level: 0,
+  school: 'Evocation',
+  castingTime: '1 Action',
+  range: 'Self',
+  concentration: false,
+  ritual: false,
+  prepared: true,
+  saveAbility: action.saveAbility,
+  halfOnSave: action.halfOnSave,
+  damageDice: action.damageDice,
+  damageType: action.damageType,
+  aoe: action.aoe,
+  conditionOnFail: action.autoTriggers?.[0]?.conditionOnFail,
+  conditionDuration: action.autoTriggers?.[0]?.conditionDuration,
+  autoTriggers: action.autoTriggers,
+  description: action.description,
+});
+
+const HEALS_SELF_ONLY = /second wind|you regain|yourself|adrenaline/i;
+
+/** Shows a message only to the person using this window. */
+function tellUser(s: AppState, text: string): void {
+  if (s.liveObrMode) notifyObrAlert(text, 'WARNING');
+  else useAppStore.getState().pushAlertBanner(text, 'prompt', [s.perspective]);
+}
+
+const freePretendPosition = (tokens: SceneTokenItem[], start: { x: number; y: number }, cells: number) =>
+  findFreePosition(
+    start,
+    cells,
+    tokens.map((t) => ({ ...t.position, cells: t.scale.x })),
+    72,
+    (p) => p.x >= 40 && p.x <= 1100 && p.y >= 50 && p.y <= 540
+  );
+
+export const useAppStore = create<AppState>((set, get) => {
+  interface Creature {
+    tokenId: string;
+    token: SceneTokenItem;
+    actor: ActorSheet;
+  }
+  const creaturesFor = (tokenIds: string[]): Creature[] => {
+    const s = get();
+    return tokenIds.flatMap((tokenId) => {
+      const token = s.tokens.find((t) => t.id === tokenId);
+      const actor = actorOfToken(s, tokenId);
+      return token && actor ? [{ tokenId, token, actor }] : [];
+    });
+  };
+
+  const tokensInArea = (center: { x: number; y: number }, sizeFt: number): string[] => {
+    const { tokens, sceneGridDpi } = get();
+    const radiusPx = Math.max(40, (sizeFt / 5) * sceneGridDpi) + sceneGridDpi * 0.45;
+    return tokens.filter((t) => Math.hypot(t.position.x - center.x, t.position.y - center.y) <= radiusPx).map((t) => t.id);
+  };
+
+  const askForTarget = (tokenId: string, what: string) => {
+    get().pushToast(tokenId, 'Choose a target first', 'amber');
+    tellUser(get(), `🎯 Choose a target for ${what} first`);
+  };
+
+  const rollTargets = (prompt: PendingCheckPrompt, tokenIds: string[]) => {
+    const s = get();
+    let rolled = prompt;
+    let auraBonus = 0;
+    const reactions: ReactionPrompt[] = [];
+    for (const tokenId of tokenIds) {
+      const actor = actorOfToken(s, tokenId);
+      if (!actor) continue;
+      const aura =
+        prompt.checkType === 'save'
+          ? getAuraSaveBonusForToken(tokenId, s.tokens, s.actors, s.mapAuras, s.sceneGridDpi)
+          : { bonus: 0, sources: [] };
+      auraBonus = aura.bonus;
+      rolled = rollTargetInPrompt(rolled, tokenId, actor, undefined, { extraSaveBonus: aura.bonus, auraSources: aura.sources });
+      const result = rolled.targets.find((t) => t.tokenId === tokenId);
+      const resistance = (actor.resources || []).find((x) => /legendary_resistance/i.test(x.id) && x.current > 0);
+      if (prompt.checkType === 'save' && result && !result.passed && resistance) {
+        reactions.push({
+          id: newId('rxn-lr'),
+          kind: 'legendary_resistance',
+          tokenId,
+          actorId: actor.id,
+          actorName: actor.name,
+          title: `Legendary Resistance (${actor.name})`,
+          description: `${actor.name} failed the ${prompt.sourceName} Save (${result.total} vs DC ${result.dc}) — use LR (${resistance.current}/${resistance.max}) to turn it into a PASS?`,
+          resourceId: resistance.id,
+          promptId: prompt.id,
+          promptTargetTokenId: tokenId,
+          createdAt: Date.now(),
+        });
+      }
+    }
+    return { prompts: [rolled], reactions, auraBonus };
+  };
+
+  const rollForNpcs = (prompt: PendingCheckPrompt) => {
+    const s = get();
+    const npcs =
+      s.settings.autoRollNpcSaves === false
+        ? []
+        : prompt.targets.filter((t) => !t.rolled && actorOfToken(s, t.tokenId)?.kind === 'npc').map((t) => t.tokenId);
+    const { prompts, reactions } = rollTargets(prompt, npcs);
+    return { prompts, reactions };
+  };
+
+  /** Changes the token's picture and size to match a new form. */
+  const showForm = (tokenId: string, actor: ActorSheet, url: string | undefined) => {
+    const cells = sizeToGridCells(actor.size);
+    const isPc = actor.kind === 'pc' && !actor.polymorph;
+    const fallback = getHostedTokenUrl(isPc ? 'pc' : actor.type, isPc);
+    set((s) => ({
+      tokens: s.tokens.map((t) =>
+        t.id === tokenId
+          ? {
+              ...t,
+              scale: { x: cells, y: cells },
+              imageUrl: url || (s.liveObrMode ? fallback : generateSvgTokenDataUrl({ name: actor.name, type: isPc ? 'pc' : actor.type, isPc })),
+            }
+          : t
+      ),
+    }));
+    if (get().liveObrMode) liveUpdateTokenImage(tokenId, url, fallback, cells);
+  };
+
+  const showOriginalForm = (tokenId: string, before: ActorSheet, restored: ActorSheet) =>
+    showForm(tokenId, restored, before.polymorph?.originalImage?.url || restored.tokenUrl);
+
+  /** Removes what a spell left on other creatures and on the map. Runs where everyone can be edited. */
+  const endLinkedEffects = (actorId: string, spellName: string) => {
+    const lower = spellName.toLowerCase();
+    if (get().actors[actorId]?.concentratingOn?.spellName.toLowerCase() === lower) {
+      get().updateActor(actorId, (a) => ({ ...a, concentratingOn: undefined, updatedAt: Date.now() }));
+    }
+    for (const other of Object.values(get().actors)) {
+      if (!other.activeEffects.some((e) => e.linkedConcentration?.toLowerCase() === lower)) continue;
+      get().updateActor(other.id, (a) => {
+        const next = {
+          ...a,
+          activeEffects: a.activeEffects.filter((e) => e.linkedConcentration?.toLowerCase() !== lower),
+          updatedAt: Date.now(),
+        };
+        return { ...next, ac: recalculateActorAc(next) };
+      });
+    }
+    const s = get();
+    const mapAuras = s.mapAuras.filter((a) => a.ownerActorId !== actorId || a.linkedConcentration?.toLowerCase() !== lower);
+    if (mapAuras.length === s.mapAuras.length) return;
+    set({ mapAuras });
+    if (s.liveObrMode) livePersistSceneCombat({ combat: s.combat, mapAuras, lockedBeforePause: s.settings.lockedBeforePause });
+  };
+
+  /** Carries out one creature's result of a save, check, concentration check or death save. */
+  const applyPromptTarget = (prompt: PendingCheckPrompt, t: PendingCheckPrompt['targets'][number]) => {
+    const before = actorOfToken(get(), t.tokenId);
+    if (!before) return;
+    if (t.isConcentration) {
+      if (!t.passed) {
+        get().clearActorConcentration(before.id);
+        get().pushToast(t.tokenId, 'Conc. Lost!', 'purple');
+      }
+      return;
+    }
+    if (t.isDeathSave) {
+      const change: CreatureChange = (a) => {
+        if (t.d20 === 20) return applyHealToActor(a, 1);
+        const { successes, failures } = a.deathSaves;
+        return {
+          ...a,
+          deathSaves: t.passed
+            ? { successes: Math.min(3, successes + 1), failures }
+            : { successes, failures: Math.min(3, failures + (t.d20 === 1 ? 2 : 1)) },
+          updatedAt: Date.now(),
+        };
+      };
+      get().updateActor(before.id, change);
+      const after = get().actors[before.id];
+      const { successes, failures } = after.deathSaves;
+      const outcome =
+        t.d20 === 20
+          ? 'Natural 20: back up with 1 HP!'
+          : failures >= 3
+            ? 'Dead: 3 failed Death Saves'
+            : successes >= 3
+              ? 'Stable at 0 HP'
+              : `${t.d20 === 1 ? 'Natural 1 counts twice • ' : ''}Successes ${successes}/3, failures ${failures}/3`;
+      get().pushToast(t.tokenId, t.d20 === 20 ? '+1 HP' : t.passed ? 'Death Save ✓' : 'Death Save ✗', t.passed ? 'green' : 'red');
+      get().addLog({
+        id: newId('log-death'),
+        timestamp: Date.now(),
+        actorName: before.name,
+        actorTokenId: t.tokenId,
+        kind: 'save',
+        title: `${before.name} rolls a Death Save: ${t.total}`,
+        body: outcome,
+        undoSnapshot: undoSnapshotFor(t.tokenId, before, after),
+      });
+      return;
+    }
+    if (t.endsConditionOnPass) {
+      if (!t.passed) return;
+      get().updateActor(before.id, (a) => removeConditionFromActor(a, t.endsConditionOnPass!));
+      get().pushToast(t.tokenId, `${t.endsConditionOnPass} ends`, 'green');
+      get().addLog({
+        id: newId('log-cond'),
+        timestamp: Date.now(),
+        actorName: before.name,
+        actorTokenId: t.tokenId,
+        kind: 'condition',
+        title: `${before.name} is no longer ${t.endsConditionOnPass}`,
+        body: '',
+        undoSnapshot: undoSnapshotFor(t.tokenId, before, get().actors[before.id]),
+      });
+      return;
+    }
+    if (t.damageToApply && t.damageType) get().adjustTokenHp(t.tokenId, -t.damageToApply, t.damageType);
+    if (t.conditionToApply && !t.passed) {
+      const timing = prompt.repeatSaveTiming ?? (prompt.requestedByDm ? 'end_of_turn' : undefined);
+      get().executeGmCommand({
+        op: 'condition',
+        tokenId: t.tokenId,
+        condition: {
+          name: t.conditionToApply,
+          roundsRemaining: t.conditionDuration,
+          sourceName: prompt.sourceName,
+          repeatSave: timing && prompt.checkType === 'save' ? { ability: t.ability, dc: t.dc, timing } : undefined,
+        },
+      });
+    }
+  };
+
+  /**
+   * Spends the action, uses or reaction for something a creature does. Players are stopped when a limit is
+   * broken and the GM is asked; the GM is only warned. Returns whether it may go ahead.
+   */
+  const payFor = (
+    tokenId: string,
+    actor: ActorSheet,
+    options: ActOptions,
+    reasons: string[],
+    what: {
+      label: string;
+      cost: ActionCost;
+      attacks?: number;
+      action?: MonsterAction;
+      intent: OverrideRequest['intent'];
+    }
+  ): boolean => {
+    const s = get();
+    const { role, playerId } = currentRoleAndPlayer(s);
+    const tracked = isTrackedInCombat(s.combat, tokenId) && !options.asReaction;
+    const spent = spendTurnCost(actor, what.cost, {
+      attacks: what.attacks,
+      light: what.action?.isLightWeapon,
+      nick: what.action?.mastery === 'nick' && what.action.mastered,
+    });
+    const problems = [...new Set(reasons)];
+    const uses = what.action?.uses;
+    if (uses && uses.current <= 0) problems.push(`${what.action!.name} has no uses left`);
+    if (tracked && what.cost !== 'none') {
+      const unable = cannotActReason(actor);
+      if (unable) problems.push(unable);
+      const offTurn = s.combat.order[s.combat.turnIndex]?.tokenId !== tokenId;
+      if (offTurn && what.cost !== 'reaction' && what.cost !== 'legendary') problems.push(`It is not ${actor.name}'s turn`);
+      if (spent.error) problems.push(spent.error);
+    }
+
+    if (problems.length > 0 && !options.override) {
+      if (areLimitsEnforced(s.settings, role)) {
+        const hasGm = !s.liveObrMode || s.partyPlayers.some((p) => p.role === 'GM');
+        tellUser(s, `⛔ ${problems.join(' • ')}${hasGm ? ' — the GM was asked to allow it' : ''}`);
+        get().pushToast(tokenId, problems[0], 'amber');
+        const request: OverrideRequest = {
+          id: newId('override'),
+          playerId,
+          actorId: actor.id,
+          actorName: actor.name,
+          label: what.label,
+          reasons: problems,
+          intent: what.intent,
+          createdAt: Date.now(),
+        };
+        // Pressing the button again renews the request instead of adding another.
+        const same = (o: OverrideRequest) => o.actorId === actor.id && o.label === what.label;
+        if (hasGm && !s.overrideRequests.some(same)) {
+          set((st) => ({ overrideRequests: [request, ...st.overrideRequests] }));
+          if (s.liveObrMode) liveBroadcastEvent({ type: 'override_add', request });
+        }
+        return false;
+      }
+      tellUser(s, `⚠️ ${problems.join(' • ')}`);
+    }
+
+    if (tracked || uses) {
+      get().updateActor(actor.id, (a) => ({
+        ...a,
+        turnUsage: tracked
+          ? spendTurnCost(a, what.cost, {
+              attacks: what.attacks,
+              light: what.action?.isLightWeapon,
+              nick: what.action?.mastery === 'nick' && what.action.mastered,
+            }).usage
+          : a.turnUsage,
+        actions: uses
+          ? a.actions.map((x) =>
+              x.id === what.action!.id && x.uses ? { ...x, uses: { ...x.uses, current: Math.max(0, x.uses.current - 1) } } : x
+            )
+          : a.actions,
+      }));
+    }
+    return true;
+  };
+
+  /** Rolls one attack against one target and sends out everything that follows from it. */
+  const makeAttack = (attackerTokenId: string, action: MonsterAction, targetId: string, mode: 'normal' | 'adv' | 'dis') => {
+    const s = get();
+    const atkTok = s.tokens.find((t) => t.id === attackerTokenId);
+    const targetTok = s.tokens.find((t) => t.id === targetId);
+    const attacker = actorOfToken(s, attackerTokenId);
+    const target = actorOfToken(s, targetId);
+    if (!atkTok || !targetTok || !attacker || !target) return;
+
+    const { log, autoPrompts, reactionPrompts, consumedResourceIds, resetToggleIds, masteryEffects } = resolveAttackAction(
+      attacker,
+      target,
+      targetId,
+      action,
+      { attackerTokenId, mode }
+    );
+    const dropVex = Boolean(masteryEffects?.consumeVexOnAttacker);
+    const dropSap = Boolean(masteryEffects?.consumeSapOnAttacker);
+    const addVex = Boolean(masteryEffects?.vexOnAttacker);
+    if (consumedResourceIds.length > 0 || resetToggleIds.length > 0 || dropVex || dropSap || addVex) {
+      get().updateActor(attacker.id, (a) => ({
+        ...a,
+        activeEffects: [
+          ...a.activeEffects.filter((e) => {
+            const lower = e.name.toLowerCase();
+            return !((dropVex || addVex) && lower.includes('vexed')) && !(dropSap && lower.includes('sapped'));
+          }),
+          ...(addVex
+            ? [
+                {
+                  id: newId('eff-vex'),
+                  name: 'Vexed (Adv next)',
+                  source: `${action.name} [Vex]`,
+                  // Lasts until the end of the attacker's next turn, and effects count down at the end of each turn.
+                  durationRounds: 2,
+                  enabled: true,
+                  modifiers: [{ target: 'advantage_on' as const, value: 'attack_next' }],
+                },
+              ]
+            : []),
+        ],
+        resources: (a.resources || []).map((x) =>
+          consumedResourceIds.includes(x.id) ? { ...x, current: Math.max(0, x.current - 1) } : x
+        ),
+        combatToggles: (a.combatToggles || []).map((t) => (resetToggleIds.includes(t.id) ? { ...t, enabled: false } : t)),
+      }));
+    }
+
+    if (action.conditionOnHit && log.attackSummary?.hit) {
+      const { name, escapeDc } = action.conditionOnHit;
+      log.attackSummary.conditionOnHit = {
+        name,
+        sourceName: `${attacker.name}: ${action.name}`,
+        escapeCheck: escapeDc ? { ability: 'str', skill: 'athletics', dc: escapeDc } : undefined,
+      };
+    }
+
+    // Damage and the marks a weapon leaves wait while the target can still turn the hit into a miss.
+    const commands: GmCommand[] = [];
+    const damage = damagesAtOnce(s.settings) ? damageCommandFor(log) : undefined;
+    if (damage) commands.push(damage);
+    const marks: ActiveEffect[] = [];
+    if (masteryEffects?.sapOnTarget) {
+      marks.push({
+        id: newId('eff-sap'),
+        name: 'Sapped (Disadv next)',
+        source: `${action.name} [Sap]`,
+        durationRounds: 1,
+        enabled: true,
+        modifiers: [{ target: 'disadvantage_on', value: 'attack_next' }],
+      });
+    }
+    if (masteryEffects?.slowOnTarget) {
+      marks.push({
+        id: newId('eff-slow'),
+        name: 'Slowed (-10 ft)',
+        source: `${action.name} [Slow]`,
+        durationRounds: 1,
+        enabled: true,
+        modifiers: [{ target: 'speed', value: -10 }],
+      });
+    }
+    if (marks.length > 0) commands.push({ op: 'effects', tokenId: targetId, effects: marks });
+    if (masteryEffects?.pushTargetFt) {
+      const position = pushTokenPositionAway(atkTok.position, targetTok.position, masteryEffects.pushTargetFt, s.sceneGridDpi);
+      commands.push({ op: 'move', tokenId: targetId, position });
+      get().pushToast(targetId, `💨 Push ${masteryEffects.pushTargetFt} ft!`, 'cyan');
+    }
+    const shield = reactionPrompts.find((x) => x.kind === 'shield_spell');
+    if (shield) shield.heldCommands = commands;
+
+    const saves = autoPrompts.map((p) => rollForNpcs(p));
+    const hit = log.attackSummary;
+    get().pushToast(
+      targetId,
+      hit?.isCrit ? 'CRIT!' : hit?.hit ? `HIT (${hit.damageTotal})` : hit?.grazeApplied ? `GRAZE (${hit.damageTotal})` : 'MISS',
+      hit?.hit || hit?.grazeApplied ? 'amber' : 'cyan'
+    );
+    get().publishResults({
+      logs: [log],
+      roll: log.roll,
+      prompts: saves.flatMap((x) => x.prompts),
+      reactions: [...reactionPrompts, ...saves.flatMap((x) => x.reactions)],
+    });
+    if (!shield) commands.forEach((c) => get().requestGmCommand(c));
+  };
+
+  return {
   initialized: false,
   liveObrMode: false,
+  isBackgroundWindow: false,
+  overrideRequests: [],
   obrRole: 'GM',
   obrPlayerId: 'GM',
   partyPlayers: DEFAULT_PARTY_PLAYERS,
@@ -1169,30 +1756,34 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   applyLiveBroadcast: (ev) => {
     if (ev.type === 'log') {
-      set((s) => ({ logs: [ev.entry, ...s.logs.filter((l) => l.id !== ev.entry.id)].slice(0, 80) }));
+      // This window's own messages come back too, and may be older than what it has done since.
+      set((s) => (s.logs.some((l) => l.id === ev.entry.id) ? s : { logs: [ev.entry, ...s.logs].slice(0, 80) }));
     } else if (ev.type === 'log_update') {
-      set((s) => ({ logs: s.logs.map((l) => (l.id === ev.entry.id ? ev.entry : l)) }));
+      set((s) => ({ logs: s.logs.map((l) => (l.id === ev.entry.id ? mergeLogVersions(l, ev.entry) : l)) }));
     } else if (ev.type === 'roll') {
       set({ latestRoll: ev.roll, showDiceOverlay: true });
-    } else if (ev.type === 'prompt_add') {
-      set((s) => ({ pendingPrompts: [ev.prompt, ...s.pendingPrompts.filter((p) => p.id !== ev.prompt.id)] }));
-    } else if (ev.type === 'prompt_update') {
-      set((s) => ({ pendingPrompts: s.pendingPrompts.map((p) => (p.id === ev.prompt.id ? ev.prompt : p)) }));
+    } else if (ev.type === 'prompt_add' || ev.type === 'prompt_update') {
+      set((s) => {
+        const known = s.pendingPrompts.find((p) => p.id === ev.prompt.id);
+        if (!known) return ev.type === 'prompt_add' ? { pendingPrompts: [ev.prompt, ...s.pendingPrompts] } : s;
+        const merged = mergePromptVersions(known, ev.prompt);
+        return { pendingPrompts: s.pendingPrompts.map((p) => (p.id === merged.id ? merged : p)) };
+      });
+      if (isAuthority(get())) get().settlePrompt(ev.prompt.id);
     } else if (ev.type === 'prompt_dismiss') {
       set((s) => ({ pendingPrompts: s.pendingPrompts.filter((p) => p.id !== ev.promptId) }));
     } else if (ev.type === 'reaction_add') {
-      set((s) => ({
-        pendingReactions: [
-          ev.reaction,
-          ...s.pendingReactions.filter((r) => r.id !== ev.reaction.id),
-        ],
-      }));
+      set((s) =>
+        s.pendingReactions.some((x) => x.id === ev.reaction.id) ? s : { pendingReactions: [ev.reaction, ...s.pendingReactions] }
+      );
     } else if (ev.type === 'reaction_resolve') {
+      const reaction = get().pendingReactions.find((x) => x.id === ev.promptId);
       set((s) => ({
-        pendingReactions: s.pendingReactions.map((r) =>
-          r.id === ev.promptId ? { ...r, resolved: true } : r
-        ),
+        pendingReactions: s.pendingReactions.map((x) => (x.id === ev.promptId ? { ...x, resolved: true } : x)),
       }));
+      if (reaction && isAuthority(get())) {
+        for (const id of [reaction.promptId, reaction.spellPromptId]) if (id) get().settlePrompt(id);
+      }
     } else if (ev.type === 'target_sync') {
       set((s) => ({
         combat: {
@@ -1200,23 +1791,36 @@ export const useAppStore = create<AppState>((set, get) => ({
           targetsByPlayer: { ...s.combat.targetsByPlayer, [ev.playerId]: ev.targetIds },
         },
       }));
+    } else if (ev.type === 'gm_command') {
+      if (!isAuthority(get()) || (ev.fromPlayer && get().settings.paused)) return;
+      asGm(() => get().executeGmCommand(ev.command));
+    } else if (ev.type === 'override_add') {
+      set((s) =>
+        s.overrideRequests.some((o) => o.id === ev.request.id) ? s : { overrideRequests: [ev.request, ...s.overrideRequests] }
+      );
+    } else if (ev.type === 'override_resolve') {
+      set((s) => ({ overrideRequests: s.overrideRequests.filter((o) => o.id !== ev.requestId) }));
     } else if (ev.type === 'placement_start') {
       set({ pendingMapPlacement: ev.request });
     } else if (ev.type === 'state_snapshot') {
       set((s) => {
+        // A player's copy of a hidden roll has no DC, so it is of no use to the GM.
+        const prompts = s.obrRole === 'GM' ? ev.state.prompts?.filter((p) => !p.redacted) : ev.state.prompts;
         const merged = mergeSessionSnapshot(
           {
             prompts: s.pendingPrompts,
             reactions: s.pendingReactions,
             logs: s.logs,
             targetsByPlayer: s.combat.targetsByPlayer,
+            overrides: s.overrideRequests,
           },
-          ev.state
+          { ...ev.state, prompts }
         );
         return {
           pendingPrompts: merged.prompts,
           pendingReactions: merged.reactions,
           logs: merged.logs,
+          overrideRequests: merged.overrides || [],
           combat: { ...s.combat, targetsByPlayer: merged.targetsByPlayer },
         };
       });
@@ -1302,6 +1906,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   updateSettings: (patch) => {
     const s = get();
+    if (currentRoleAndPlayer(s).role !== 'GM') return;
     const nextSettings: RoomSettings = { ...s.settings, ...patch };
     const budget = validateRoomMetadataBudget(nextSettings);
     if (budget.status === 'exceeded') {
@@ -1356,75 +1961,88 @@ export const useAppStore = create<AppState>((set, get) => ({
   dismissDiceOverlay: () => set({ showDiceOverlay: false }),
 
   moveToken: (tokenId, pos) => {
-    const { settings, tokens, actors, combat, pendingReactions, sceneGridDpi, liveObrMode } = get();
-    const { role, playerId } = currentRoleAndPlayer(get());
-    const tok = tokens.find((t) => t.id === tokenId);
+    const s = get();
+    const { role, playerId } = currentRoleAndPlayer(s);
+    const tok = s.tokens.find((t) => t.id === tokenId);
     if (!tok) return;
-    if (!canUserAct(settings, role)) return;
+    if (!canUserAct(s.settings, role)) return;
     if (role === 'PLAYER' && tok.locked) return;
-    const actor = actors[tok.metadata?.actorId as string];
-    if (role === 'PLAYER' && actor && !canEditActor(actor, role, playerId, settings.paused)) return;
+    const actor = s.actors[tok.metadata?.actorId as string];
+    if (role === 'PLAYER' && actor && !canEditActor(actor, role, playerId, s.settings.paused)) return;
+    const moved = s.tokens.map((t) => (t.id === tokenId ? { ...t, position: pos } : t));
+    set((st) => ({
+      tokens: moved,
+      obrStats: { ...st.obrStats, batchWriteCount: st.obrStats.batchWriteCount + 1 },
+    }));
+    get().noticeTokenMoves(s.tokens, moved);
+  },
 
-    const newOaPrompts: ReactionPrompt[] = [];
-    if (combat.active && actor) {
-      const movedTok = { ...tok, position: pos };
-      for (const other of tokens) {
-        if (other.id === tok.id) continue;
-        const otherActor = actors[other.metadata?.actorId as string];
-        if (!otherActor || otherActor.hp <= 0 || otherActor.kind === actor.kind) continue;
-        const prevDist = distanceFtBetweenTokens(tok, other, sceneGridDpi);
-        const nextDist = distanceFtBetweenTokens(movedTok, other, sceneGridDpi);
-        if (prevDist <= 7.5 && nextDist > 7.5) {
-          const alreadyPending = pendingReactions.some(
-            (r) =>
-              !r.resolved &&
-              r.kind === 'opportunity_attack' &&
-              r.tokenId === other.id &&
-              r.description.includes(actor.name)
-          );
-          if (!alreadyPending) {
-            newOaPrompts.push({
-              id: `rxn-oa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              kind: 'opportunity_attack',
-              tokenId: other.id,
-              actorId: otherActor.id,
-              actorName: otherActor.name,
-              title: `Opportunity Attack (${otherActor.name})`,
-              description: `${actor.name} moved out of melee reach (${Math.round(prevDist)} ft → ${Math.round(nextDist)} ft) — use your Reaction for an OA?`,
-              createdAt: Date.now(),
-            });
-          }
-        }
+  noticeTokenMoves: (previous, next) => {
+    const s = get();
+    if (!isAuthority(s) || !s.combat.active) return;
+    const reactions: ReactionPrompt[] = [];
+    for (const tok of next) {
+      const before = previous.find((t) => t.id === tok.id);
+      if (!before || (before.position.x === tok.position.x && before.position.y === tok.position.y)) continue;
+      if (movedByRule.delete(tok.id)) continue;
+      const mover = s.actors[tok.metadata.actorId as string];
+      const scene = { tokens: next, actors: s.actors, combat: s.combat, pxPer5Ft: s.sceneGridDpi };
+      for (const found of findOpportunityAttacks(tok, before.position, tok.position, scene)) {
+        const asked = s.pendingReactions.some(
+          (x) =>
+            !x.resolved && x.kind === 'opportunity_attack' && x.tokenId === found.reactorTokenId && x.targetTokenId === tok.id
+        );
+        if (asked) continue;
+        reactions.push({
+          id: newId('rxn-oa'),
+          kind: 'opportunity_attack',
+          tokenId: found.reactorTokenId,
+          targetTokenId: tok.id,
+          actorId: found.reactor.id,
+          actorName: found.reactor.name,
+          title: `Opportunity Attack (${found.reactor.name})`,
+          description: `${mover.name} left ${found.reactor.name}'s ${found.reachFt} ft reach — use the Reaction to attack?`,
+          createdAt: Date.now(),
+        });
       }
     }
-
-    set((s) => ({
-      tokens: s.tokens.map((t) => (t.id === tokenId ? { ...t, position: pos } : t)),
-      pendingReactions:
-        newOaPrompts.length > 0 ? [...newOaPrompts, ...s.pendingReactions] : s.pendingReactions,
-      obrStats: { ...s.obrStats, batchWriteCount: s.obrStats.batchWriteCount + 1 },
-    }));
-    if (liveObrMode && newOaPrompts.length > 0) {
-      newOaPrompts.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
-    }
+    if (reactions.length > 0) get().publishResults({ reactions });
   },
 
   toggleTokenTarget: (tokenId) => {
+    const cur = get().getMyTargets();
+    get().setMyTargets(cur.includes(tokenId) ? cur.filter((id) => id !== tokenId) : [...cur, tokenId]);
+  },
+
+  setMyTargets: (targetIds) => {
     const s = get();
     const { playerId } = currentRoleAndPlayer(s);
-    const cur = s.combat.targetsByPlayer[playerId] || [];
-    const next = cur.includes(tokenId) ? cur.filter((id) => id !== tokenId) : [...cur, tokenId];
     const nextCombat = {
       ...s.combat,
-      targetsByPlayer: { ...s.combat.targetsByPlayer, [playerId]: next },
+      targetsByPlayer: { ...s.combat.targetsByPlayer, [playerId]: targetIds },
     };
     set({
       combat: nextCombat,
       obrStats: computeStats(s.settings, nextCombat, s.tokens, s.actors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
     });
     if (s.liveObrMode) {
-      liveBroadcastEvent({ type: 'target_sync', playerId, targetIds: next });
+      liveBroadcastEvent({ type: 'target_sync', playerId, targetIds });
     }
+  },
+
+  targetFromSelection: (tokenIds) => {
+    const s = get();
+    if (!s.settings.autoTargetOnSelect) return;
+    const { role, playerId } = currentRoleAndPlayer(s);
+    // Players never target what they own. The GM targets the side opposite the creature whose turn it is.
+    const current = s.combat.active ? actorOfToken(s, s.combat.order[s.combat.turnIndex]?.tokenId) : undefined;
+    const gmTargets = current?.kind === 'pc' ? 'npc' : 'pc';
+    const picked = tokenIds.filter((id) => {
+      const actor = actorOfToken(s, id);
+      if (!actor) return false;
+      return role === 'GM' ? actor.kind === gmTargets : actor.ownerPlayerId !== playerId;
+    });
+    if (picked.length > 0 && picked.join() !== get().getMyTargets().join()) get().setMyTargets(picked);
   },
 
   getMyTargets: () => {
@@ -1440,6 +2058,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { role, playerId } = currentRoleAndPlayer(s);
     if (!canEditActor(existing, role, playerId, s.settings.paused)) return;
     const updated = updater(existing);
+    if (updated === existing) return;
     const nextActors = { ...s.actors, [actorId]: updated };
     set({
       actors: nextActors,
@@ -1447,7 +2066,210 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     if (s.liveObrMode) {
       const tok = s.tokens.find((t) => t.metadata.actorId === actorId);
-      if (tok) livePersistActor(tok.id, updated);
+      if (tok) livePatchActor(tok.id, updated, updater);
+    }
+  },
+
+  publishResults: ({ logs = [], prompts = [], reactions = [], roll }) => {
+    set((s) => ({
+      logs: [...logs, ...s.logs].slice(0, 80),
+      pendingPrompts: [...prompts, ...s.pendingPrompts],
+      pendingReactions: [...reactions, ...s.pendingReactions],
+      ...(roll ? { latestRoll: roll, showDiceOverlay: true } : {}),
+    }));
+    const s = get();
+    // Reactions go out before prompts, so the GM's side knows what to wait for.
+    logs.forEach((entry) => shareLog(s, 'log', entry));
+    reactions.forEach((reaction) => shareReaction(s, reaction));
+    prompts.forEach((prompt) => sharePrompt(s, 'prompt_add', prompt));
+    if (roll && s.liveObrMode) liveBroadcastEvent({ type: 'roll', roll });
+
+    const rollers = getPromptOwnerIds(prompts, s.tokens, s.actors);
+    const reactors = ownersOf(s, reactions);
+    const everyone = Array.from(new Set([...reactors, ...rollers]));
+    if (reactors.length > 0 || (reactions.length > 0 && rollers.length === 0)) {
+      get().pushAlertBanner(`⚡ Reaction: ${reactions[0].title}`, 'reaction', everyone);
+    } else if (rollers.length > 0) {
+      const first = prompts.find((p) => getPromptOwnerIds([p], s.tokens, s.actors).length > 0)!;
+      get().pushAlertBanner(`🎲 Roll request: ${formatPromptTitleForRole(first, 'PLAYER')}`, 'prompt', everyone);
+    }
+    if (isAuthority(s)) prompts.forEach((p) => get().settlePrompt(p.id));
+  },
+
+  requestGmCommand: (command) => {
+    const s = get();
+    if (isAuthority(s)) {
+      asGm(() => get().executeGmCommand(command));
+      return true;
+    }
+    const isGm = s.obrRole === 'GM';
+    if (isGm || s.partyPlayers.some((p) => p.role === 'GM')) {
+      liveBroadcastEvent({ type: 'gm_command', command, fromPlayer: !isGm });
+      return true;
+    }
+    const own = 'tokenId' in command ? actorOfToken(s, command.tokenId) : undefined;
+    if (own && canEditActor(own, 'PLAYER', s.obrPlayerId, s.settings.paused) && command.op !== 'end_turn') {
+      get().executeGmCommand(command);
+      return true;
+    }
+    tellUser(s, 'No GM is in the room, so this could not be applied');
+    return false;
+  },
+
+  executeGmCommand: (command) => {
+    const s = get();
+    if (command.op === 'damage') {
+      const log = command.logId ? s.logs.find((l) => l.id === command.logId) : undefined;
+      if (log?.attackSummary?.applied || log?.attackSummary?.blockedByShield) return;
+      if (command.amount > 0) {
+        get().adjustTokenHp(command.tokenId, -command.amount, command.damageType, {
+          isAttackDamage: command.isAttack,
+          isCrit: command.isCrit,
+          parts: command.parts,
+        });
+      }
+      if (command.condition) get().executeGmCommand({ op: 'condition', tokenId: command.tokenId, condition: command.condition });
+      if (log) {
+        set((st) => ({
+          logs: st.logs.map((l) =>
+            l.id === log.id && l.attackSummary ? { ...l, attackSummary: { ...l.attackSummary, applied: true } } : l
+          ),
+        }));
+        shareLiveLog(get(), log.id);
+      }
+    } else if (command.op === 'heal') {
+      get().adjustTokenHp(command.tokenId, command.amount);
+    } else if (command.op === 'effects') {
+      const actor = actorOfToken(s, command.tokenId);
+      if (!actor) return;
+      get().updateActor(actor.id, (a) => {
+        const names = new Set(command.effects.map((e) => e.name.toLowerCase()));
+        const next = {
+          ...a,
+          activeEffects: [...a.activeEffects.filter((e) => !names.has(e.name.toLowerCase())), ...command.effects],
+          updatedAt: Date.now(),
+        };
+        return { ...next, ac: recalculateActorAc(next) };
+      });
+      get().pushToast(command.tokenId, `✨ ${command.effects.map((e) => e.name).join(', ')}`, 'cyan');
+    } else if (command.op === 'condition') {
+      const before = actorOfToken(s, command.tokenId);
+      if (!before) return;
+      const { name, roundsRemaining, sourceName, repeatSave, escapeCheck } = command.condition;
+      get().updateActor(before.id, (a) =>
+        applyConditionToActor(a, name, { durationRounds: roundsRemaining, sourceName, repeatSave, escapeCheck })
+      );
+      const after = get().actors[before.id];
+      if (!after.conditions.some((c) => c.name === name)) {
+        get().pushToast(command.tokenId, `Immune to ${name}`, 'cyan');
+        return;
+      }
+      get().pushToast(command.tokenId, name, 'amber');
+      get().addLog({
+        id: newId('log-cond'),
+        timestamp: Date.now(),
+        actorName: before.name,
+        actorTokenId: command.tokenId,
+        kind: 'condition',
+        title: `${before.name} is now ${name}`,
+        body: sourceName ? `From ${sourceName}` : '',
+        undoSnapshot: undoSnapshotFor(command.tokenId, before, after),
+      });
+    } else if (command.op === 'move') {
+      movedByRule.add(command.tokenId);
+      set((st) => ({
+        tokens: st.tokens.map((t) => (t.id === command.tokenId ? { ...t, position: command.position } : t)),
+      }));
+      if (s.liveObrMode) liveMoveToken(command.tokenId, command.position);
+      else movedByRule.delete(command.tokenId);
+    } else if (command.op === 'roll_prompt') {
+      get().rollPromptTarget(command.promptId, command.tokenId);
+    } else if (command.op === 'cancel_prompt') {
+      get().dismissPrompt(command.promptId);
+    } else if (command.op === 'end_concentration') {
+      endLinkedEffects(command.actorId, command.spellName);
+    } else if (command.op === 'end_turn') {
+      if (s.combat.order[s.combat.turnIndex]?.tokenId === command.tokenId) get().nextTurn();
+    }
+  },
+
+  settlePrompt: (promptId, force = false) => {
+    const s = get();
+    const prompt = s.pendingPrompts.find((p) => p.id === promptId);
+    if (!prompt || prompt.resolved || prompt.redacted) return;
+    if (!force && !damagesAtOnce(s.settings)) return;
+    const ready = prompt.targets.filter((t) => t.rolled && !t.applied && (force || !isHeldBack(s, promptId, t.tokenId)));
+    if (ready.length === 0 && !force) return;
+
+    const settled = new Set(ready.map((t) => t.tokenId));
+    set((st) => ({
+      pendingPrompts: st.pendingPrompts.map((p) => {
+        if (p.id !== promptId) return p;
+        const targets = p.targets.map((t) => (force || settled.has(t.tokenId) ? { ...t, applied: true } : t));
+        // The GM closes their own roll requests, so they have time to read the results.
+        return { ...p, targets, resolved: force || (!p.requestedByDm && targets.every((t) => t.applied)) };
+      }),
+    }));
+
+    asGm(() => {
+      if (ready.length > 0 && !prompt.targets[0].isDeathSave && !prompt.blindRoll) {
+        get().addLog({
+          id: newId('log-save'),
+          timestamp: Date.now(),
+          actorName: prompt.sourceName,
+          kind: prompt.checkType === 'save' ? 'save' : 'check',
+          title: prompt.title,
+          body: ready
+            .map((t) => `${t.tokenName}: ${t.total} vs DC ${t.dc} → ${t.passed ? 'PASS ✅' : 'FAIL ❌'}`)
+            .join(' • '),
+          isHidden: isSecretPrompt(prompt),
+        });
+      }
+      ready.forEach((t) => applyPromptTarget(prompt, t));
+    });
+    shareLivePrompt(get(), promptId);
+  },
+
+  resolveOverrideRequest: (requestId, allow) => {
+    const s = get();
+    const request = s.overrideRequests.find((o) => o.id === requestId);
+    if (!request || currentRoleAndPlayer(s).role !== 'GM') return;
+    set((st) => ({ overrideRequests: st.overrideRequests.filter((o) => o.id !== requestId) }));
+    if (s.liveObrMode) {
+      liveBroadcastEvent({
+        type: 'override_resolve',
+        requestId,
+        playerId: request.playerId,
+        label: request.label,
+        allowed: allow,
+      });
+    }
+    get().addLog({
+      id: newId('log-ovr'),
+      timestamp: Date.now(),
+      actorName: 'GM',
+      kind: 'system',
+      title: `${allow ? '✅ The GM allowed' : '🚫 The GM refused'} ${request.actorName}: ${request.label}`,
+      body: request.reasons.join(' • '),
+    });
+    if (!allow) return;
+    const { intent } = request;
+    if (intent.kind === 'attack') {
+      get().rollTokenAttack(intent.tokenId, intent.action, intent.mode, { override: true, targetIds: intent.targetIds });
+    } else if (intent.kind === 'spell') {
+      get().castTokenSpell(intent.tokenId, intent.spell, intent.slotLevel, {
+        override: true,
+        targetIds: intent.targetIds,
+        originOverride: intent.origin,
+      });
+    } else if (intent.kind === 'ability') {
+      get().useActorResourceAction(intent.tokenId, intent.action, { override: true, targetIds: intent.targetIds });
+    } else {
+      get().updateActor(request.actorId, (a) => ({
+        ...a,
+        allowedMulticlass: [...(a.allowedMulticlass || []), intent.className],
+        updatedAt: Date.now(),
+      }));
     }
   },
 
@@ -1540,105 +2362,70 @@ export const useAppStore = create<AppState>((set, get) => ({
   adjustTokenHp: (tokenId, delta, dmgType = 'bludgeoning', options) => {
     const s = get();
     const { role, playerId } = currentRoleAndPlayer(s);
-    const tok = s.tokens.find((t) => t.id === tokenId);
-    const actorId = tok?.metadata?.actorId as string | undefined;
-    if (!actorId || !s.actors[actorId]) return;
-    const actor = s.actors[actorId];
+    const actor = actorOfToken(s, tokenId);
+    if (!actor || delta === 0) return;
     if (!canEditActor(actor, role, playerId, s.settings.paused)) return;
 
-    const prevSnapshot = options?.skipUndoLog
-      ? undefined
-      : {
-          actorId,
-          tokenId,
-          prevHp: actor.hp,
-          prevTempHp: actor.tempHp,
-          prevConditions: actor.conditions.map((c) => ({ ...c })),
-          prevConcentratingOn: actor.concentratingOn ? { ...actor.concentratingOn } : undefined,
-        };
-
-    if (delta < 0) {
-      const prevConcSpell = actor.concentratingOn?.spellName?.toLowerCase();
-      const { actor: updated, calc, concentrationPrompt, reactionPrompts } = applyDamageToActor(
-        actor,
-        Math.abs(delta),
-        dmgType,
-        { tokenId, isAttackDamage: options?.isAttackDamage }
-      );
-      const nextActors = { ...s.actors, [actorId]: updated };
-      const nextMapAuras =
-        calc.droppedToZero && prevConcSpell
-          ? s.mapAuras.filter(
-              (a) =>
-                !(
-                  a.ownerActorId === actorId &&
-                  a.linkedConcentration?.toLowerCase() === prevConcSpell
-                )
-            )
-          : s.mapAuras;
-      set({
-        actors: nextActors,
-        mapAuras: nextMapAuras,
-        pendingPrompts: concentrationPrompt
-          ? [{ ...concentrationPrompt, targets: [{ ...concentrationPrompt.targets[0], tokenId }] }, ...s.pendingPrompts]
-          : s.pendingPrompts,
-        pendingReactions:
-          reactionPrompts.length > 0 ? [...reactionPrompts, ...s.pendingReactions] : s.pendingReactions,
-        obrStats: computeStats(s.settings, s.combat, s.tokens, nextActors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
-      });
-      if (s.liveObrMode) {
-        livePersistActor(tokenId, updated);
-        if (nextMapAuras.length !== s.mapAuras.length) {
-          livePersistSceneCombat({ combat: s.combat, mapAuras: nextMapAuras, lockedBeforePause: s.settings.lockedBeforePause });
-        }
-        if (concentrationPrompt) {
-          liveBroadcastEvent({ type: 'prompt_add', prompt: { ...concentrationPrompt, targets: [{ ...concentrationPrompt.targets[0], tokenId }] } });
-        }
-        reactionPrompts.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
-      }
-      if (reactionPrompts.length > 0) {
-        const owners = Array.from(
-          new Set(
-            reactionPrompts
-              .map((r) => s.actors[r.actorId]?.ownerPlayerId)
-              .filter((id): id is string => Boolean(id))
-          )
-        );
-        get().pushAlertBanner(`⚡ Reaction: ${reactionPrompts[0].title}`, 'reaction', owners);
-      }
-      get().pushToast(tokenId, `-${calc.final} ${dmgType}${calc.reason ? ` (${calc.reason})` : ''}`, 'red');
+    if (delta > 0) {
+      get().updateActor(actor.id, (a) => applyHealToActor(a, delta));
+      const updated = get().actors[actor.id];
+      get().pushToast(tokenId, `+${updated.hp - actor.hp} HP`, 'green');
       get().addLog({
-        id: `log-dmg-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        id: newId('log-heal'),
         timestamp: Date.now(),
         actorName: actor.name,
         actorTokenId: tokenId,
-        kind: 'damage',
-        title: `${actor.name} loses ${calc.final} HP`,
-        body: `HP ${actor.hp} → ${updated.hp}/${updated.maxHp}${calc.tempHpAbsorbed ? ` (Temp HP absorbed ${calc.tempHpAbsorbed})` : ''}${calc.droppedToZero ? ' • Unconscious!' : ''}${concentrationPrompt ? ` • ⚠️ Check Concentration DC ${calc.concentrationDc}!` : ''}`,
-        undoSnapshot: prevSnapshot,
+        kind: 'heal',
+        title: `${actor.name} regains +${updated.hp - actor.hp} HP`,
+        body: `HP ${actor.hp} → ${updated.hp}/${updated.maxHp}`,
+        publicBody: actor.kind === 'npc' ? '' : undefined,
+        undoSnapshot: undoSnapshotFor(tokenId, actor, updated),
       });
-    } else if (delta > 0) {
-      const updated = applyHealToActor(actor, delta);
-      const nextActors = { ...s.actors, [actorId]: updated };
-      set({
-        actors: nextActors,
-        obrStats: computeStats(s.settings, s.combat, s.tokens, nextActors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
-      });
-      if (s.liveObrMode) livePersistActor(tokenId, updated);
-      get().pushToast(tokenId, `+${delta} HP`, 'green');
-      if (!options?.skipUndoLog) {
-        get().addLog({
-          id: `log-heal-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      return;
+    }
+
+    const damageOptions = {
+      tokenId,
+      isAttackDamage: options?.isAttackDamage,
+      isCrit: options?.isCrit,
+      parts: options?.parts,
+    };
+    const { calc, concentrationPrompt, reactionPrompts } = applyDamageToActor(actor, Math.abs(delta), dmgType, damageOptions);
+    get().updateActor(actor.id, (a) => applyDamageToActor(a, Math.abs(delta), dmgType, damageOptions).actor);
+    const updated = get().actors[actor.id];
+    if (calc.formEnded) showOriginalForm(tokenId, actor, updated);
+    if (actor.concentratingOn && !updated.concentratingOn) {
+      get().requestGmCommand({ op: 'end_concentration', actorId: actor.id, spellName: actor.concentratingOn.spellName });
+    }
+    const notes = [
+      `HP ${actor.hp} → ${updated.hp}/${updated.maxHp}${calc.tempHpAbsorbed ? ` (Temp HP absorbed ${calc.tempHpAbsorbed})` : ''}`,
+      calc.formEnded && `The ${calc.formEnded} form ends`,
+      calc.droppedToZero && 'Unconscious!',
+      calc.died
+        ? 'Dead: 3 failed Death Saves'
+        : updated.deathSaves.failures > actor.deathSaves.failures && `Death Save failures ${updated.deathSaves.failures}/3`,
+      concentrationPrompt && `⚠️ Check Concentration DC ${calc.concentrationDc}!`,
+    ].filter(Boolean) as string[];
+    get().pushToast(tokenId, `-${calc.final} ${dmgType}${calc.reason ? ` (${calc.reason})` : ''}`, 'red');
+    get().publishResults({
+      logs: [
+        {
+          id: newId('log-dmg'),
           timestamp: Date.now(),
           actorName: actor.name,
           actorTokenId: tokenId,
-          kind: 'heal',
-          title: `${actor.name} regains +${delta} HP`,
-          body: `HP ${actor.hp} → ${updated.hp}/${updated.maxHp}`,
-          undoSnapshot: prevSnapshot,
-        });
-      }
-    }
+          kind: 'damage',
+          title: `${actor.name} loses ${calc.final} HP`,
+          body: notes.join(' • '),
+          publicBody: actor.kind === 'npc' ? notes.slice(1).join(' • ') : undefined,
+          undoSnapshot: undoSnapshotFor(tokenId, actor, updated),
+        },
+      ],
+      reactions: reactionPrompts,
+      prompts: concentrationPrompt
+        ? [{ ...concentrationPrompt, targets: [{ ...concentrationPrompt.targets[0], tokenId }] }]
+        : [],
+    });
   },
 
   undoCombatLog: (logId) => {
@@ -1651,31 +2438,23 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { role, playerId } = currentRoleAndPlayer(s);
     if (!canEditActor(actor, role, playerId, s.settings.paused)) return;
 
-    const restored: ActorSheet = {
-      ...actor,
-      hp: snap.prevHp,
-      tempHp: snap.prevTempHp,
-      conditions: snap.prevConditions.map((c) => ({ ...c })),
-      concentratingOn: snap.prevConcentratingOn ? { ...snap.prevConcentratingOn } : undefined,
-      updatedAt: Date.now(),
-    };
-    const nextActors = { ...s.actors, [snap.actorId]: restored };
-    set({
-      actors: nextActors,
-      logs: s.logs.map((l) =>
+    set((st) => ({
+      logs: st.logs.map((l) =>
         l.id === logId && l.undoSnapshot
           ? {
               ...l,
               body: `${l.body} • ↩ UNDONE`,
-              undoSnapshot: { ...l.undoSnapshot, undone: true },
+              publicBody: l.publicBody === undefined ? undefined : `${l.publicBody} • ↩ UNDONE`,
+              undoSnapshot: { ...l.undoSnapshot, undone: true, prevSheet: undefined },
             }
           : l
       ),
-      obrStats: computeStats(s.settings, s.combat, s.tokens, nextActors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
-    });
-    if (s.liveObrMode) livePersistActor(snap.tokenId, restored);
+    }));
+    get().updateActor(snap.actorId, (a) => undoChange(a, snap));
+    const restored = get().actors[snap.actorId];
+    if (snap.prevSheet) showForm(snap.tokenId, restored, restored.tokenUrl || restored.polymorph?.formTokenUrl);
     shareLiveLog(get(), logId);
-    get().pushToast(snap.tokenId, `↩ Restored to ${snap.prevHp} HP`, 'cyan');
+    get().pushToast(snap.tokenId, `↩ Restored to ${restored.hp} HP`, 'cyan');
   },
 
   toggleTokenCondition: (tokenId, condName) => {
@@ -1691,6 +2470,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   spawnMonsterToken: async (monster, options = {}) => {
     const s = get();
+    if (currentRoleAndPlayer(s).role !== 'GM') return { ok: false, error: 'Only the GM can place monsters' };
     const isLive = s.liveObrMode || OBR.isAvailable;
     if (!s.sceneReady && !isLive) {
       const error = 'Please open a map (Scene) before placing Tokens';
@@ -1726,7 +2506,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         id: tokId,
         name: actor.name,
         imageUrl: monster.tokenUrl || generateSvgTokenDataUrl({ name: monster.name, type: monster.type, cr: monster.cr }),
-        position: { x: 640 + (i % 4) * 72, y: 120 + Math.floor(i / 4) * 78 },
+        position: freePretendPosition([...s.tokens, ...newTokens], { x: 640, y: 120 }, scale),
         scale: { x: scale, y: scale },
         width: Math.max(46, Math.round(56 * Math.min(scale, 2.2))),
         height: Math.max(46, Math.round(56 * Math.min(scale, 2.2))),
@@ -1896,7 +2676,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       id: tokId,
       name: sheetCopy.name,
       imageUrl: sheetCopy.tokenUrl || generateSvgTokenDataUrl({ name: sheetCopy.name, type: 'pc', isPc: true, accentColor: '#38bdf8' }),
-      position: { x: 470, y: 145 },
+      position: freePretendPosition(s.tokens, { x: 470, y: 145 }, 1),
       scale: { x: 1, y: 1 },
       width: 56,
       height: 56,
@@ -1945,7 +2725,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         id: tokId,
         name: summonActor.name,
         imageUrl: generateSvgTokenDataUrl({ name: summonActor.name.split(' (')[0], type: summonActor.type, accentColor: '#22d3ee' }),
-        position: { x: ownerTok.position.x + 62, y: ownerTok.position.y + 12 },
+        position: freePretendPosition(s.tokens, { x: ownerTok.position.x + 72, y: ownerTok.position.y }, sizeToGridCells(summonActor.size)),
         scale: { x: sizeToGridCells(summonActor.size), y: sizeToGridCells(summonActor.size) },
         width: 48,
         height: 48,
@@ -2110,30 +2890,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   restoreTokenForm: (tokenId) => {
     const s = get();
-    const tok = s.tokens.find((t) => t.id === tokenId);
-    const actorId = tok?.metadata?.actorId as string | undefined;
-    if (!actorId || !s.actors[actorId]) return;
-    const prevOriginalImg = s.actors[actorId].polymorph?.originalImage?.url;
-    const restored = restoreTransformation(s.actors[actorId]);
-    const fallbackUrl = getHostedTokenUrl(restored.kind === 'pc' ? 'pc' : restored.type, restored.kind === 'pc');
-    set({
-      actors: { ...s.actors, [actorId]: restored },
-      tokens: s.tokens.map((t) =>
-        t.id === tokenId
-          ? {
-              ...t,
-              scale: { x: 1, y: 1 },
-              imageUrl: s.liveObrMode
-                ? prevOriginalImg || restored.tokenUrl || fallbackUrl
-                : prevOriginalImg || generateSvgTokenDataUrl({ name: restored.name, type: restored.kind === 'pc' ? 'pc' : restored.type, isPc: restored.kind === 'pc' }),
-            }
-          : t
-      ),
-    });
-    if (s.liveObrMode) {
-      livePersistActor(tokenId, restored);
-      liveUpdateTokenImage(tokenId, prevOriginalImg || restored.tokenUrl, fallbackUrl, 1);
-    }
+    const actor = actorOfToken(s, tokenId);
+    const { role, playerId } = currentRoleAndPlayer(s);
+    if (!actor?.polymorph || !canEditActor(actor, role, playerId, s.settings.paused)) return;
+    get().updateActor(actor.id, restoreTransformation);
+    showOriginalForm(tokenId, actor, get().actors[actor.id]);
     get().pushToast(tokenId, 'Restored!', 'cyan');
   },
 
@@ -2162,435 +2923,260 @@ export const useAppStore = create<AppState>((set, get) => ({
     return roll;
   },
 
-  rollTokenAttack: (attackerTokenId, action, mode = 'normal') => {
+  rollTokenAttack: (attackerTokenId, action, mode = 'normal', options = {}) => {
     const s = get();
     const { role, playerId } = currentRoleAndPlayer(s);
     if (!canUserAct(s.settings, role)) return;
     const atkTok = s.tokens.find((t) => t.id === attackerTokenId);
-    const attacker = atkTok ? s.actors[atkTok.metadata.actorId as string] : undefined;
-    if (!attacker || !canEditActor(attacker, role, playerId, s.settings.paused)) return;
+    const attacker = actorOfToken(s, attackerTokenId);
+    if (!atkTok || !attacker || !canEditActor(attacker, role, playerId, s.settings.paused)) return;
 
-    if (action.multiattackRefs && action.multiattackRefs.length > 0) {
-      action.multiattackRefs.forEach((refName) => {
-        const sub = attacker.actions.find((a) => a.name.toLowerCase() === refName.toLowerCase());
-        if (sub) get().rollTokenAttack(attackerTokenId, sub, mode);
-      });
+    if (action.saveAbility && !action.attackBonus && !action.multiattackRefs) {
+      get().useActorResourceAction(attackerTokenId, action, options);
       return;
     }
 
-    if (action.saveAbility && !action.attackBonus) {
-      const targetIds = get().getMyTargets();
-      const targets = (targetIds.length ? targetIds : s.tokens.filter((t) => t.id !== attackerTokenId).map((t) => t.id))
-        .map((id) => {
-          const t = s.tokens.find((tk) => tk.id === id);
-          const a = t ? s.actors[t.metadata.actorId as string] : undefined;
-          return t && a ? { tokenId: t.id, actor: a } : null;
-        })
-        .filter(Boolean) as { tokenId: string; actor: ActorSheet }[];
-
-      if (action.aoe) get().placeAoeTemplate(action.aoe.shape, action.aoe.sizeFt, action.name, atkTok?.position);
-      const spellLike: ActorSpellEntry = {
-        spellId: action.id, name: action.name, level: 0, school: 'Evocation', castingTime: '1 Action', range: 'Self',
-        concentration: false, ritual: false, prepared: true, saveAbility: action.saveAbility, halfOnSave: action.halfOnSave,
-        damageDice: action.damageDice, damageType: action.damageType, aoe: action.aoe,
-        conditionOnFail: action.autoTriggers?.[0]?.conditionOnFail, description: action.description,
-      };
-      const res = resolveSpellCast(attacker, spellLike, targets, { casterTokenId: attackerTokenId });
-      if (res.pendingPrompt && action.saveDc) {
-        res.pendingPrompt.dc = action.saveDc;
-        res.pendingPrompt.title = `${action.name} (DC ${action.saveDc} ${action.saveAbility.toUpperCase()} Save)`;
-        res.pendingPrompt.targets = res.pendingPrompt.targets.map((pt) => ({ ...pt, dc: action.saveDc! }));
-        if (res.logs[0]) {
-          res.logs[0] = {
-            ...res.logs[0],
-            body: res.logs[0].body.replace(/DC\s+\d+/, `DC ${action.saveDc}`),
-          };
-        }
-      }
-      let finalPrompt = res.pendingPrompt;
-      let autoNpcReactions: ReactionPrompt[] = [];
-      if (finalPrompt) {
-        const autoRes = autoRollNpcTargetsInPrompt(
-          finalPrompt,
-          s.tokens,
-          s.actors,
-          s.mapAuras,
-          s.sceneGridDpi,
-          s.settings.autoRollNpcSaves !== false
-        );
-        finalPrompt = autoRes.prompt;
-        autoNpcReactions = autoRes.reactions;
-      }
-      set((st) => ({
-        logs: [...res.logs, ...st.logs].slice(0, 80),
-        pendingPrompts: finalPrompt ? [finalPrompt, ...st.pendingPrompts] : st.pendingPrompts,
-        pendingReactions: autoNpcReactions.length ? [...autoNpcReactions, ...st.pendingReactions] : st.pendingReactions,
-      }));
-      if (finalPrompt) {
-        if (s.liveObrMode) {
-          liveBroadcastEvent({ type: 'prompt_add', prompt: finalPrompt });
-          autoNpcReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
-        }
-        const owners = getPromptOwnerIds([finalPrompt], s.tokens, s.actors);
-        if (owners.length > 0 || autoNpcReactions.length > 0) {
-          get().pushAlertBanner(`🎲 Roll request: ${formatPromptTitleForRole(finalPrompt, owners.length > 0 ? 'PLAYER' : 'GM')}`, autoNpcReactions.length > 0 ? 'reaction' : 'prompt', owners);
-        }
-      }
+    const known = [...attacker.actions, ...buildWeaponActionsFromInventory(attacker)];
+    const strikes = action.multiattackRefs?.length
+      ? action.multiattackRefs.flatMap((ref) => known.find((a) => a.name.toLowerCase() === ref.toLowerCase()) || [])
+      : [action];
+    const targets = creaturesFor(options.targetIds ?? get().getMyTargets()).filter((t) => t.tokenId !== attackerTokenId);
+    if (targets.length === 0) {
+      askForTarget(attackerTokenId, action.name);
       return;
     }
 
-    const myTargets = get().getMyTargets();
-    const fallbackTarget = s.tokens.find((t) => t.id !== attackerTokenId && t.metadata.kind !== atkTok?.metadata.kind);
-    const targetIds = myTargets.length > 0 ? myTargets : fallbackTarget ? [fallbackTarget.id] : [];
-
-    for (const targetId of targetIds) {
-      const targetTok = s.tokens.find((t) => t.id === targetId);
-      const target = targetTok ? s.actors[targetTok.metadata.actorId as string] : undefined;
-      if (!target) continue;
-      const { log, autoPrompts, reactionPrompts, consumedResourceIds, resetToggleIds, masteryEffects } = resolveAttackAction(
-        attacker,
-        target,
-        targetId,
-        action,
-        { attackerTokenId, mode }
-      );
-      const shouldConsumeVex = Boolean(masteryEffects?.consumeVexOnAttacker);
-      const shouldConsumeSap = Boolean(masteryEffects?.consumeSapOnAttacker);
-      const addVex = Boolean(masteryEffects?.vexOnAttacker);
-      if (consumedResourceIds.length > 0 || resetToggleIds.length > 0 || shouldConsumeVex || shouldConsumeSap || addVex) {
-        get().updateActor(attacker.id, (a) => {
-          let nextEffs = a.activeEffects.filter((e) => {
-            const lower = e.name.toLowerCase();
-            if (shouldConsumeVex && lower.includes('vexed')) return false;
-            if (shouldConsumeSap && lower.includes('sapped')) return false;
-            return true;
-          });
-          if (addVex) {
-            nextEffs = [
-              ...nextEffs.filter((e) => !e.name.toLowerCase().includes('vexed')),
-              {
-                id: `eff-vex-${Date.now()}`,
-                name: 'Vexed (Adv next)',
-                source: `${action.name} [Vex]`,
-                durationRounds: 1,
-                enabled: true,
-                modifiers: [{ target: 'advantage_on', value: 'attack_next' }],
-              },
-            ];
+    const reasons: string[] = [];
+    const isFar = new Set<string>();
+    if (!options.asReaction) {
+      for (const t of targets) {
+        for (const strike of strikes) {
+          if (strike.saveAbility && !strike.attackBonus) continue;
+          const gap = gapFtBetween(
+            { position: atkTok.position, size: attacker.size },
+            { position: t.token.position, size: t.actor.size },
+            s.sceneGridDpi
+          );
+          const range = checkAttackRange(strike, gap);
+          if (range === 'long') isFar.add(`${t.tokenId}|${strike.id}`);
+          if (range === 'out') {
+            reasons.push(`${t.actor.name} is ${Math.round(gap)} ft away (${strike.name}: ${strike.reachOrRange || '5 ft'})`);
           }
-          return {
-            ...a,
-            activeEffects: nextEffs,
-            resources: (a.resources || []).map((r) =>
-              consumedResourceIds.includes(r.id) ? { ...r, current: Math.max(0, r.current - 1) } : r
-            ),
-            combatToggles: (a.combatToggles || []).map((t) =>
-              resetToggleIds.includes(t.id) ? { ...t, enabled: false } : t
-            ),
-          };
-        });
-      }
-      if (masteryEffects?.sapOnTarget || masteryEffects?.slowOnTarget) {
-        get().updateActor(target.id, (a) => {
-          let nextEffs = [...a.activeEffects];
-          if (masteryEffects.sapOnTarget) {
-            nextEffs = [
-              ...nextEffs.filter((e) => !e.name.toLowerCase().includes('sapped')),
-              {
-                id: `eff-sap-${Date.now()}`,
-                name: 'Sapped (Disadv next)',
-                source: `${action.name} [Sap]`,
-                durationRounds: 1,
-                enabled: true,
-                modifiers: [{ target: 'disadvantage_on', value: 'attack_next' }],
-              },
-            ];
-          }
-          if (masteryEffects.slowOnTarget) {
-            nextEffs = [
-              ...nextEffs.filter((e) => !e.name.toLowerCase().includes('slowed')),
-              {
-                id: `eff-slow-${Date.now()}`,
-                name: 'Slowed (-10 ft)',
-                source: `${action.name} [Slow]`,
-                durationRounds: 1,
-                enabled: true,
-                modifiers: [{ target: 'speed', value: -10 }],
-              },
-            ];
-          }
-          return { ...a, activeEffects: nextEffs };
-        });
-      }
-      if (masteryEffects?.pushTargetFt && atkTok && targetTok) {
-        const pushedPos = pushTokenPositionAway(
-          atkTok.position,
-          targetTok.position,
-          masteryEffects.pushTargetFt,
-          s.sceneGridDpi
-        );
-        set((st) => ({
-          tokens: st.tokens.map((t) => (t.id === targetId ? { ...t, position: pushedPos } : t)),
-        }));
-        get().pushToast(targetId, `💨 Push ${masteryEffects.pushTargetFt} ft!`, 'cyan');
-      }
-      const processedPrompts: PendingCheckPrompt[] = [];
-      const autoNpcReactions: ReactionPrompt[] = [];
-      for (const ap of autoPrompts) {
-        const autoRes = autoRollNpcTargetsInPrompt(
-          ap,
-          s.tokens,
-          s.actors,
-          s.mapAuras,
-          s.sceneGridDpi,
-          s.settings.autoRollNpcSaves !== false
-        );
-        processedPrompts.push(autoRes.prompt);
-        autoNpcReactions.push(...autoRes.reactions);
-      }
-      const allNewReactions = [...autoNpcReactions, ...reactionPrompts];
-      set((st) => ({
-        latestRoll: log.roll || st.latestRoll,
-        showDiceOverlay: Boolean(log.roll),
-        logs: [log, ...st.logs].slice(0, 80),
-        pendingPrompts: processedPrompts.length ? [...processedPrompts, ...st.pendingPrompts] : st.pendingPrompts,
-        pendingReactions: allNewReactions.length ? [...allNewReactions, ...st.pendingReactions] : st.pendingReactions,
-      }));
-      if (s.liveObrMode) {
-        liveBroadcastEvent({ type: 'log', entry: log });
-        if (log.roll) liveBroadcastEvent({ type: 'roll', roll: log.roll });
-        processedPrompts.forEach((p) => liveBroadcastEvent({ type: 'prompt_add', prompt: p }));
-        allNewReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
-      }
-      if (allNewReactions.length > 0) {
-        const rxnOwners = Array.from(
-          new Set(
-            allNewReactions
-              .map((r) => s.actors[r.actorId]?.ownerPlayerId)
-              .filter((id): id is string => Boolean(id))
-          )
-        );
-        get().pushAlertBanner(`⚡ Reaction: ${allNewReactions[0].title}`, 'reaction', rxnOwners);
-      } else if (processedPrompts.length > 0) {
-        const pOwners = getPromptOwnerIds(processedPrompts, s.tokens, s.actors);
-        if (pOwners.length > 0) {
-          get().pushAlertBanner(`🎲 Roll request: ${formatPromptTitleForRole(processedPrompts[0], 'PLAYER')}`, 'prompt', pOwners);
         }
       }
-      get().pushToast(
-        targetId,
-        log.attackSummary?.isCrit
-          ? 'CRIT!'
-          : log.attackSummary?.hit
-            ? `HIT (${log.attackSummary.damageTotal})`
-            : log.attackSummary?.grazeApplied
-              ? `GRAZE (${log.attackSummary.damageTotal})`
-              : 'MISS',
-        log.attackSummary?.hit || log.attackSummary?.grazeApplied ? 'amber' : 'cyan'
-      );
+    }
+    const paid = payFor(attackerTokenId, attacker, options, reasons, {
+      label: `${action.name} against ${targets.map((t) => t.actor.name).join(', ')}`,
+      cost: costOfAction(action),
+      attacks: targets.length,
+      action,
+      intent: { kind: 'attack', tokenId: attackerTokenId, action, mode, targetIds: targets.map((t) => t.tokenId) },
+    });
+    if (!paid) return;
+
+    for (const strike of strikes) {
+      if (strike.saveAbility && !strike.attackBonus) {
+        get().useActorResourceAction(attackerTokenId, strike, { asReaction: true, targetIds: targets.map((t) => t.tokenId) });
+        continue;
+      }
+      for (const t of targets) {
+        const far = isFar.has(`${t.tokenId}|${strike.id}`);
+        makeAttack(attackerTokenId, strike, t.tokenId, !far ? mode : mode === 'adv' ? 'normal' : 'dis');
+      }
     }
   },
 
   applyAttackDamageFromLog: (logId, factor = 1) => {
+    if (currentRoleAndPlayer(get()).role !== 'GM') return;
     const log = get().logs.find((l) => l.id === logId);
-    if (!log?.attackSummary || log.attackSummary.applied || log.attackSummary.blockedByShield) return;
-    const dmg = Math.floor(log.attackSummary.damageTotal * factor);
-    get().adjustTokenHp(log.attackSummary.targetTokenId, -dmg, log.attackSummary.damageType, {
-      isAttackDamage: true,
-    });
-    set((s) => ({
-      logs: s.logs.map((l) =>
-        l.id === logId && l.attackSummary ? { ...l, attackSummary: { ...l.attackSummary, applied: true } } : l
-      ),
-    }));
-    shareLiveLog(get(), logId);
+    if (!log?.attackSummary || log.attackSummary.applied) return;
+    const command = damageCommandFor(log, factor);
+    if (command) get().requestGmCommand(command);
   },
 
-  castTokenSpell: (casterTokenId, spell, slotLevel, options) => {
+  castTokenSpell: (casterTokenId, spell, slotLevel, options = {}) => {
     const s = get();
     const { role, playerId } = currentRoleAndPlayer(s);
     if (!canUserAct(s.settings, role)) return;
     const cTok = s.tokens.find((t) => t.id === casterTokenId);
-    const caster = cTok ? s.actors[cTok.metadata.actorId as string] : undefined;
-    if (!caster || !canEditActor(caster, role, playerId, s.settings.paused)) return;
+    const caster = actorOfToken(s, casterTokenId);
+    if (!cTok || !caster || !canEditActor(caster, role, playerId, s.settings.paused)) return;
 
     const useLevel = slotLevel ?? spell.level;
-    if (useLevel > 0) {
-      if (spell.freeUsesCurrent && spell.freeUsesCurrent > 0) {
-        get().updateActor(caster.id, (a) => ({
-          ...a,
-          spells: a.spells.map((sp) => (sp.spellId === spell.spellId ? { ...sp, freeUsesCurrent: (sp.freeUsesCurrent || 1) - 1 } : sp)),
-        }));
-      } else {
-        get().updateActor(caster.id, (a) => {
-          let spent = false;
-          return {
-            ...a,
-            spellSlots: a.spellSlots.map((p) => {
-              if (!spent && p.level === useLevel && p.current > 0) {
-                spent = true;
-                return { ...p, current: p.current - 1 };
-              }
-              return p;
-            }),
-          };
-        });
-      }
-    }
-    if (spell.concentration) {
-      const prevSpell = caster.concentratingOn?.spellName;
-      if (prevSpell && prevSpell.toLowerCase() !== spell.name.toLowerCase()) {
-        get().clearActorConcentration(caster.id);
-      }
-      get().updateActor(caster.id, (a) => ({ ...a, concentratingOn: { spellName: spell.name } }));
+    const zone = spell.grantsAuraOrZone;
+    const fromSelf = /^self/i.test(spell.range);
+    const needsTarget = Boolean(
+      spell.attackType || spell.saveAbility || spell.damageDice || spell.healDice || spell.grantsEffect
+    );
+    const marked = options.targetIds ?? get().getMyTargets();
+    let origin = options.originOverride;
+    let targetIds: string[];
+    if (origin && spell.aoe) {
+      targetIds = tokensInArea(origin, spell.aoe.sizeFt);
+    } else if (fromSelf && !spell.aoe && !spell.attackType && !spell.saveAbility) {
+      targetIds = [casterTokenId];
+    } else if (marked.length > 0 || !needsTarget || zone?.kind === 'aura') {
+      targetIds = marked;
+    } else if (fromSelf && spell.aoe) {
+      origin = cTok.position;
+      targetIds = tokensInArea(origin, spell.aoe.sizeFt).filter((id) => id !== casterTokenId);
+    } else {
+      targetIds = [];
     }
 
-    let targetIds = get().getMyTargets();
-    const overrideOrigin = options?.originOverride;
-    if (overrideOrigin && spell.aoe) {
-      targetIds = get().placeAoeTemplate(spell.aoe.shape, spell.aoe.sizeFt, spell.name, overrideOrigin);
-    } else if (targetIds.length === 0) {
-      targetIds =
-        spell.healDice || spell.grantsEffect
-          ? [casterTokenId]
-          : s.tokens.filter((t) => t.metadata.kind === 'npc').map((t) => t.id).slice(0, 2);
+    if (!origin && targetIds.length === 0 && (spell.aoe || zone?.kind === 'zone')) {
+      get().startMapPlacement({
+        kind: zone?.kind === 'zone' ? 'zone' : 'aoe',
+        shape: spell.aoe?.shape || 'sphere',
+        sizeFt: spell.aoe?.sizeFt || zone?.radiusFt || 15,
+        label: spell.name,
+        color: zone?.color || '#ef4444',
+        casterTokenId,
+        spell,
+        slotLevel: useLevel,
+      });
+      return;
     }
-    if (!overrideOrigin && spell.aoe && targetIds.length > 0) {
-      const firstTok = s.tokens.find((t) => t.id === targetIds[0]);
-      get().placeAoeTemplate(spell.aoe.shape, spell.aoe.sizeFt, spell.name, firstTok?.position);
+    const targets = creaturesFor(targetIds);
+    if (needsTarget && targets.length === 0 && !origin && zone?.kind !== 'aura') {
+      askForTarget(casterTokenId, spell.name);
+      return;
     }
 
+    const reasons: string[] = [];
+    const missingSlot = missingSlotReason(caster, spell, useLevel);
+    if (missingSlot) reasons.push(missingSlot);
+    const casterPlace = { position: cTok.position, size: caster.size };
+    if (origin && !fromSelf) {
+      const gap = gapFtBetween(casterPlace, { position: origin }, s.sceneGridDpi);
+      if (!isWithinSpellRange(spell.range, gap)) reasons.push(`That point is ${Math.round(gap)} ft away (range ${spell.range})`);
+    } else if (!origin && spellRangeFt(spell.range) !== undefined) {
+      for (const t of targets) {
+        if (t.tokenId === casterTokenId) continue;
+        const gap = gapFtBetween(casterPlace, { position: t.token.position, size: t.actor.size }, s.sceneGridDpi);
+        if (!isWithinSpellRange(spell.range, gap)) {
+          reasons.push(`${t.actor.name} is ${Math.round(gap)} ft away (range ${spell.range})`);
+        }
+      }
+    }
+    const paid = payFor(casterTokenId, caster, options, reasons, {
+      label: `${spell.name}${spell.level > 0 ? ` (level ${useLevel})` : ''}`,
+      cost: costOfSpell(spell),
+      intent: { kind: 'spell', tokenId: casterTokenId, spell, slotLevel: useLevel, targetIds, origin: options.originOverride },
+    });
+    if (!paid) return;
+
+    // Free uses only cover the spell at its own level.
+    const paysWithFreeUse = (spell.freeUsesCurrent ?? 0) > 0 && useLevel === spell.level;
+    if (spell.concentration && caster.concentratingOn) get().clearActorConcentration(caster.id);
+    get().updateActor(caster.id, (a) => {
+      let next = spell.concentration ? { ...a, concentratingOn: { spellName: spell.name } } : a;
+      if (spell.paidByItemId) return spendChargeOrConsume(next, spell.paidByItemId, 1).actor;
+      if (spell.level === 0 || spell.atWill) return next;
+      if (paysWithFreeUse) {
+        return {
+          ...next,
+          spells: a.spells.map((sp) =>
+            sp.spellId === spell.spellId ? { ...sp, freeUsesCurrent: Math.max(0, (sp.freeUsesCurrent ?? 1) - 1) } : sp
+          ),
+        };
+      }
+      const pool = a.spellSlots.findIndex((p) => p.level === useLevel && p.current > 0);
+      next = { ...next, spellSlots: a.spellSlots.map((p, i) => (i === pool ? { ...p, current: p.current - 1 } : p)) };
+      return next;
+    });
+
+    if (spell.aoe) {
+      get().placeAoeTemplate(spell.aoe.shape, spell.aoe.sizeFt, spell.name, origin || targets[0]?.token.position || cTok.position);
+    }
     // Spawn Map-Aware Aura or Zone if spell grants one (e.g. Spirit Guardians, Moonbeam, Wall of Fire)
-    if (spell.grantsAuraOrZone && cTok) {
-      const dc = getSpellSaveDc(caster);
-      const firstTargetTok = s.tokens.find((t) => t.id === targetIds[0]);
-      const origin =
-        spell.grantsAuraOrZone.kind === 'zone'
-          ? overrideOrigin || firstTargetTok?.position || cTok.position
-          : undefined;
+    if (zone) {
       get().addMapAura({
-        ...spell.grantsAuraOrZone,
+        ...zone,
         ownerTokenId: cTok.id,
         ownerActorId: caster.id,
         ownerFaction: caster.kind,
-        origin,
-        linkedConcentration: spell.concentration ? spell.name : spell.grantsAuraOrZone.linkedConcentration,
-        turnTrigger: spell.grantsAuraOrZone.turnTrigger
-          ? { ...spell.grantsAuraOrZone.turnTrigger, saveDc: dc }
-          : undefined,
+        origin: zone.kind === 'zone' ? origin || targets[0]?.token.position || cTok.position : undefined,
+        linkedConcentration: spell.concentration ? spell.name : zone.linkedConcentration,
+        turnTrigger: zone.turnTrigger ? { ...zone.turnTrigger, saveDc: getSpellSaveDc(caster) } : undefined,
       });
     }
 
-    const targets = targetIds
-      .map((id) => {
-        const t = s.tokens.find((tk) => tk.id === id);
-        const a = t ? s.actors[t.metadata.actorId as string] : undefined;
-        return t && a ? { tokenId: t.id, actor: a } : null;
-      })
-      .filter(Boolean) as { tokenId: string; actor: ActorSheet }[];
-
     const res = resolveSpellCast(caster, spell, targets, { casterTokenId, slotLevel: useLevel });
+    const logs = [...res.logs];
+    const castId = newId('cast');
+    const shields = res.reactionPrompts || [];
+    const commands: GmCommand[] = [];
     if (spell.healDice && res.logs[0]?.roll) {
       const amount = res.logs[0].roll.total;
-      targets.forEach((t) => get().adjustTokenHp(t.tokenId, amount));
+      targets.forEach((t) => commands.push({ op: 'heal', tokenId: t.tokenId, amount }));
     }
-    if (res.appliedEffects && res.appliedEffects.length > 0) {
-      for (const ae of res.appliedEffects) {
-        for (const tid of ae.targetTokenIds) {
-          const tok = get().tokens.find((tk) => tk.id === tid);
-          const targetActorId = (tok?.metadata.actorId as string | undefined) || (get().actors[tid] ? tid : undefined);
-          if (!targetActorId) continue;
-          get().updateActor(targetActorId, (a) => {
-            const nextEffs = [
-              ...a.activeEffects.filter((e) => e.name.toLowerCase() !== ae.effect.name.toLowerCase()),
-              ae.effect,
-            ];
-            const nextActor = { ...a, activeEffects: nextEffs, updatedAt: Date.now() };
-            return { ...nextActor, ac: recalculateActorAc(nextActor) };
-          });
-          if (tok) get().pushToast(tok.id, `✨ ${ae.effect.name}`, 'cyan');
-        }
-      }
+    for (const given of res.appliedEffects || []) {
+      given.targetTokenIds.forEach((tokenId) => commands.push({ op: 'effects', tokenId, effects: [given.effect] }));
+    }
+    for (const hit of res.autoHits || []) {
+      const target = targets.find((t) => t.tokenId === hit.tokenId)!.actor;
+      logs.push({
+        id: newId('log-auto'),
+        timestamp: Date.now(),
+        actorName: caster.name,
+        actorTokenId: casterTokenId,
+        kind: 'spell',
+        title: `${spell.name} hits ${target.name}`,
+        body: `${hit.amount} ${hit.damageType}`,
+        attackSummary: {
+          targetTokenId: hit.tokenId, targetName: target.name, targetAc: target.ac, attackTotal: 0, attackD20: 0,
+          isCrit: false, isFumble: false, hit: true, damageTotal: hit.amount, damageType: hit.damageType,
+          damageDice: spell.damageDice || '',
+        },
+      });
+    }
+    for (const log of logs) {
+      const damage = damagesAtOnce(s.settings) ? damageCommandFor(log) : undefined;
+      if (!damage) continue;
+      const shield = shields.find((x) => x.attackLogId === log.id);
+      if (shield) shield.heldCommands = [damage];
+      else commands.push(damage);
     }
 
-    // Scan opposing tokens within 60 ft for Counterspell reactions
-    const counterPrompts: ReactionPrompt[] = [];
-    if (cTok && spell.name.toLowerCase() !== 'counterspell' && useLevel >= 1) {
+    // Opposing creatures within 60 ft may Counterspell. Nothing takes effect until they have answered.
+    const counters: ReactionPrompt[] = [];
+    if (spell.name.toLowerCase() !== 'counterspell' && useLevel >= 1) {
       for (const other of s.tokens) {
-        if (other.id === cTok.id) continue;
         const otherActor = s.actors[other.metadata.actorId as string];
-        if (!otherActor || otherActor.hp <= 0 || otherActor.kind === caster.kind) continue;
+        if (!otherActor || otherActor.kind === caster.kind || !canReact(otherActor)) continue;
         const dist = distanceFtBetweenTokens(cTok, other, s.sceneGridDpi);
         if (dist > 60) continue;
-        const hasCounterspell = otherActor.spells.some(
-          (sp) => sp.prepared && sp.name.toLowerCase() === 'counterspell'
-        );
-        const hasSlot3 = otherActor.spellSlots.some((p) => p.level >= 3 && p.current > 0);
-        if (hasCounterspell && hasSlot3) {
-          counterPrompts.push({
-            id: `rxn-cs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            kind: 'counterspell',
-            tokenId: other.id,
-            actorId: otherActor.id,
-            actorName: otherActor.name,
-            title: `Counterspell (${otherActor.name})`,
-            description: `${caster.name} casts ${spell.name} (Lv ${useLevel}) within ${Math.round(dist)} ft — use your Reaction & a Lv3 Slot to Counterspell?`,
-            spellPromptId: res.pendingPrompt?.id,
-            spellName: spell.name,
-            spellLevel: useLevel,
-            casterTokenId: cTok.id,
-            requiredSlotLevel: 3,
-            createdAt: Date.now(),
-          });
-        }
+        const knows = otherActor.spells.some((sp) => sp.prepared && sp.name.toLowerCase() === 'counterspell');
+        if (!knows || !otherActor.spellSlots.some((p) => p.level >= 3 && p.current > 0)) continue;
+        counters.push({
+          id: newId('rxn-cs'),
+          kind: 'counterspell',
+          tokenId: other.id,
+          actorId: otherActor.id,
+          actorName: otherActor.name,
+          title: `Counterspell (${otherActor.name})`,
+          description: `${caster.name} casts ${spell.name} (Lv ${useLevel}) within ${Math.round(dist)} ft — use your Reaction & a Lv3 Slot to Counterspell?`,
+          spellPromptId: res.pendingPrompt?.id,
+          castId,
+          heldCommands: commands,
+          spellName: spell.name,
+          spellLevel: useLevel,
+          casterTokenId: cTok.id,
+          requiredSlotLevel: 3,
+          createdAt: Date.now(),
+        });
       }
     }
 
-    let finalPrompt = res.pendingPrompt;
-    let autoNpcReactions: ReactionPrompt[] = [];
-    if (finalPrompt) {
-      const autoRes = autoRollNpcTargetsInPrompt(
-        finalPrompt,
-        s.tokens,
-        s.actors,
-        s.mapAuras,
-        s.sceneGridDpi,
-        s.settings.autoRollNpcSaves !== false
-      );
-      finalPrompt = autoRes.prompt;
-      autoNpcReactions = autoRes.reactions;
-    }
-    const allReactions = [...autoNpcReactions, ...counterPrompts];
-
-    set((st) => ({
-      latestRoll: res.logs[0]?.roll || st.latestRoll,
-      showDiceOverlay: Boolean(res.logs[0]?.roll),
-      logs: [...res.logs, ...st.logs].slice(0, 80),
-      pendingPrompts: finalPrompt ? [finalPrompt, ...st.pendingPrompts] : st.pendingPrompts,
-      pendingReactions:
-        allReactions.length > 0 ? [...allReactions, ...st.pendingReactions] : st.pendingReactions,
-    }));
-    if (s.liveObrMode) {
-      res.logs.forEach((entry) => liveBroadcastEvent({ type: 'log', entry }));
-      if (res.logs[0]?.roll) liveBroadcastEvent({ type: 'roll', roll: res.logs[0].roll });
-      if (finalPrompt) liveBroadcastEvent({ type: 'prompt_add', prompt: finalPrompt });
-      allReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
-    }
-    if (allReactions.length > 0) {
-      const rxnOwners = Array.from(
-        new Set(
-          allReactions
-            .map((r) => s.actors[r.actorId]?.ownerPlayerId)
-            .filter((id): id is string => Boolean(id))
-        )
-      );
-      get().pushAlertBanner(`⚡ Reaction: ${allReactions[0].title}`, 'reaction', rxnOwners);
-    } else if (finalPrompt) {
-      const pOwners = getPromptOwnerIds([finalPrompt], s.tokens, s.actors);
-      if (pOwners.length > 0) {
-        get().pushAlertBanner(`🎲 Roll request: ${formatPromptTitleForRole(finalPrompt, 'PLAYER')}`, 'prompt', pOwners);
-      }
-    }
+    const saves = res.pendingPrompt ? rollForNpcs(res.pendingPrompt) : { prompts: [], reactions: [] };
+    get().publishResults({
+      logs,
+      roll: logs.find((l) => l.roll)?.roll,
+      prompts: saves.prompts,
+      reactions: [...counters, ...saves.reactions, ...shields.map((x) => ({ ...x, castId }))],
+    });
+    if (counters.length === 0) commands.forEach((c) => get().requestGmCommand(c));
   },
 
   startMapPlacement: (req) => {
@@ -2613,6 +3199,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ pendingMapPlacement: null });
     if (req.spell && req.casterTokenId) {
       get().castTokenSpell(req.casterTokenId, req.spell, req.slotLevel, { originOverride: pos });
+      return;
+    }
+    if (req.action && req.casterTokenId) {
+      get().useActorResourceAction(req.casterTokenId, req.action, { originOverride: pos });
       return;
     }
     const affected = get().placeAoeTemplate(req.shape, req.sizeFt, req.label, pos);
@@ -2678,32 +3268,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       createdAt: Date.now(),
     };
 
-    const { prompt: finalPrompt, reactions: autoNpcReactions } = autoRollNpcTargetsInPrompt(
-      rawPrompt,
-      s.tokens,
-      s.actors,
-      s.mapAuras,
-      s.sceneGridDpi,
-      s.settings.autoRollNpcSaves !== false
-    );
-
-    set((st) => ({
-      pendingPrompts: [finalPrompt, ...st.pendingPrompts],
-      pendingReactions:
-        autoNpcReactions.length > 0 ? [...autoNpcReactions, ...st.pendingReactions] : st.pendingReactions,
-    }));
-
-    if (s.liveObrMode) {
-      liveBroadcastEvent({ type: 'prompt_add', prompt: finalPrompt });
-      autoNpcReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
-    }
-
-    const pOwners = getPromptOwnerIds([finalPrompt], s.tokens, s.actors);
-    get().pushAlertBanner(
-      `🎲 Roll request: ${formatPromptTitleForRole(finalPrompt, 'PLAYER')}`,
-      'prompt',
-      pOwners
-    );
+    const { prompts, reactions } = rollForNpcs(rawPrompt);
+    const finalPrompt = prompts[0];
+    get().publishResults({ prompts, reactions });
 
     get().addLog({
       id: `log-dmp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -2720,56 +3287,29 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   rollPromptTarget: (promptId, targetTokenId) => {
     const s = get();
-    const { pendingPrompts, tokens, actors, mapAuras, liveObrMode, sceneGridDpi } = s;
     const { role, playerId } = currentRoleAndPlayer(s);
-    const prompt = pendingPrompts.find((p) => p.id === promptId);
-    if (!prompt) return;
-    const tok = tokens.find((t) => t.id === targetTokenId);
-    const actor = tok ? actors[tok.metadata.actorId as string] : undefined;
-    if (!actor) return;
+    const prompt = s.pendingPrompts.find((p) => p.id === promptId);
+    const actor = actorOfToken(s, targetTokenId);
+    if (!prompt || !actor || prompt.targets.find((t) => t.tokenId === targetTokenId)?.rolled) return;
     if (!canEditActor(actor, role, playerId, s.settings.paused)) return;
+    if (prompt.redacted) {
+      // This browser does not know the DC, so the GM's side rolls and keeps the result.
+      if (get().requestGmCommand({ op: 'roll_prompt', promptId, tokenId: targetTokenId })) {
+        get().pushToast(targetTokenId, prompt.blindRoll ? '🔒 Blind Rolled' : 'Rolled', 'purple');
+      }
+      return;
+    }
 
-    const auraBonus =
-      prompt.checkType === 'save'
-        ? getAuraSaveBonusForToken(targetTokenId, tokens, actors, mapAuras, sceneGridDpi)
-        : { bonus: 0, sources: [] };
-    const updated = rollTargetInPrompt(prompt, targetTokenId, actor, undefined, {
-      extraSaveBonus: auraBonus.bonus,
-      auraSources: auraBonus.sources,
-    });
+    const { prompts, reactions, auraBonus } = rollTargets(prompt, [targetTokenId]);
+    const updated = prompts[0];
     const tRes = updated.targets.find((t) => t.tokenId === targetTokenId);
-    const lrPool = (actor.resources || []).find(
-      (r) => r.id.toLowerCase().includes('legendary_resistance') && r.current > 0
-    );
-    const newReactions: ReactionPrompt[] = [];
-    if (prompt.checkType === 'save' && tRes && !tRes.passed && lrPool) {
-      newReactions.push({
-        id: `rxn-lr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        kind: 'legendary_resistance',
-        tokenId: targetTokenId,
-        actorId: actor.id,
-        actorName: actor.name,
-        title: `Legendary Resistance (${actor.name})`,
-        description: `${actor.name} failed the ${prompt.sourceName} Save (${tRes.total} vs DC ${tRes.dc}) — use LR (${lrPool.current}/${lrPool.max}) to turn it into a PASS?`,
-        resourceId: lrPool.id,
-        promptId,
-        promptTargetTokenId: targetTokenId,
-        createdAt: Date.now(),
-      });
-    }
-    set((st) => ({
-      pendingPrompts: st.pendingPrompts.map((p) => (p.id === promptId ? updated : p)),
-      pendingReactions:
-        newReactions.length > 0 ? [...newReactions, ...st.pendingReactions] : st.pendingReactions,
-    }));
-    if (liveObrMode) {
-      liveBroadcastEvent({ type: 'prompt_update', prompt: updated });
-      newReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
-    }
+    set((st) => ({ pendingPrompts: st.pendingPrompts.map((p) => (p.id === promptId ? updated : p)) }));
+    if (reactions.length > 0) get().publishResults({ reactions });
+    shareLivePrompt(get(), promptId);
     if (tRes) {
       if (prompt.blindRoll) {
         get().addLog({
-          id: `log-blind-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          id: newId('log-blind'),
           timestamp: Date.now(),
           actorName: actor.name,
           actorTokenId: targetTokenId,
@@ -2782,10 +3322,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       } else if (prompt.hideDc) {
         get().pushToast(targetTokenId, `Rolled ${tRes.total}`, 'cyan');
       } else {
-        const auraTag = auraBonus.bonus > 0 ? ` (+${auraBonus.bonus} Aura)` : '';
+        const auraTag = auraBonus > 0 ? ` (+${auraBonus} Aura)` : '';
         get().pushToast(targetTokenId, `${tRes.passed ? 'PASS!' : 'FAIL!'}${auraTag}`, tRes.passed ? 'green' : 'red');
       }
     }
+    if (isAuthority(get())) get().settlePrompt(promptId);
   },
 
   rollAllPromptTargets: (promptId) => {
@@ -2799,54 +3340,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   applyPromptResults: (promptId) => {
     if (currentRoleAndPlayer(get()).role !== 'GM') return;
-    const prompt = get().pendingPrompts.find((p) => p.id === promptId);
-    if (!prompt) return;
-    for (const t of prompt.targets) {
-      if (!t.rolled || t.applied) continue;
-      if (t.isConcentration && !t.passed) {
-        const tok = get().tokens.find((tk) => tk.id === t.tokenId);
-        const actorId = tok?.metadata?.actorId as string | undefined;
-        if (actorId) {
-          get().clearActorConcentration(actorId);
-          get().pushToast(t.tokenId, 'Conc. Lost!', 'purple');
-        }
-      } else if (t.isDeathSave) {
-        const tok = get().tokens.find((tk) => tk.id === t.tokenId);
-        const actorId = tok?.metadata?.actorId as string | undefined;
-        if (actorId) {
-          get().updateActor(actorId, (a) => ({
-            ...a,
-            deathSaves: t.passed
-              ? { ...a.deathSaves, successes: Math.min(3, a.deathSaves.successes + 1) }
-              : { ...a.deathSaves, failures: Math.min(3, a.deathSaves.failures + 1) },
-          }));
-        }
-      } else {
-        if (t.damageToApply && t.damageToApply > 0 && t.damageType) {
-          get().adjustTokenHp(t.tokenId, -t.damageToApply, t.damageType);
-        }
-        if (t.conditionToApply && !t.passed) {
-          const tok = get().tokens.find((tk) => tk.id === t.tokenId);
-          const actorId = tok?.metadata?.actorId as string | undefined;
-          if (actorId) {
-            get().updateActor(actorId, (a) =>
-              applyConditionToActor(a, t.conditionToApply!, {
-                durationRounds: t.conditionDuration,
-                sourceName: prompt.sourceName,
-                repeatSave: { ability: t.ability, dc: t.dc, timing: 'end_of_turn' },
-              })
-            );
-            get().pushToast(t.tokenId, t.conditionToApply, 'amber');
-          }
-        }
-      }
-    }
-    set((s) => ({
-      pendingPrompts: s.pendingPrompts.map((p) =>
-        p.id === promptId ? { ...p, resolved: true, targets: p.targets.map((t) => ({ ...t, applied: true })) } : p
-      ),
-    }));
-    shareLivePrompt(get(), promptId);
+    get().settlePrompt(promptId, true);
   },
 
   dismissPrompt: (promptId) => {
@@ -2858,10 +3352,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   placeAoeTemplate: (shape, sizeFt, label, origin) => {
     const s = get();
     const center = origin || { x: 750, y: 270 };
-    const radiusPx = Math.max(40, (sizeFt / 5) * s.sceneGridDpi);
-    const affected = s.tokens
-      .filter((t) => Math.hypot(t.position.x - center.x, t.position.y - center.y) <= radiusPx + s.sceneGridDpi * 0.45)
-      .map((t) => t.id);
+    const affected = tokensInArea(center, sizeFt);
     const tpl: ActiveAoeTemplate = {
       id: `aoe-${Date.now()}`,
       shape,
@@ -2908,6 +3399,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   removeMapAura: (auraId) => {
     const s = get();
+    if (currentRoleAndPlayer(s).role !== 'GM') return;
     const nextMapAuras = s.mapAuras.filter((a) => a.id !== auraId);
     set({ mapAuras: nextMapAuras });
     if (s.liveObrMode) {
@@ -2945,6 +3437,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   spendLegendaryAction: (actorId, cost = 1) => {
+    if (currentRoleAndPlayer(get()).role !== 'GM') return;
     get().updateActor(actorId, (a) => {
       if (!a.legendaryMax) return a;
       const cur = a.legendaryCurrent ?? a.legendaryMax;
@@ -2981,6 +3474,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   rollInitiativeAll: () => {
     const s = get();
+    if (currentRoleAndPlayer(s).role !== 'GM') return;
     const hasLair = s.combat.order.some((o) => o.isLairAction || o.tokenId === 'lair-action');
     const order: CombatState['order'] = s.tokens
       .map((t) => {
@@ -3006,6 +3500,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       obrStats: computeStats(s.settings, nextCombat, s.tokens, s.actors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
     });
     if (s.liveObrMode) livePersistSceneCombat({ combat: nextCombat, mapAuras: s.mapAuras, lockedBeforePause: s.settings.lockedBeforePause });
+    // A new fight starts with a full turn for everyone.
+    for (const a of Object.values(s.actors)) {
+      if (a.turnUsage) get().updateActor(a.id, (cur) => ({ ...cur, turnUsage: undefined }));
+    }
     get().addLog({ id: `log-init-${Date.now()}`, timestamp: Date.now(), actorName: 'Initiative Tracker', kind: 'system', title: 'Initiative rolled for everyone!', body: order.map((o, i) => `${i + 1}. ${o.name} (${o.initiative})`).join(' • ') });
   },
 
@@ -3068,6 +3566,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     const s = get();
     if (s.combat.order.length === 0) return;
     const prevEntry = s.combat.order[s.combat.turnIndex];
+    const { role, playerId } = currentRoleAndPlayer(s);
+    if (role !== 'GM') {
+      // Players may end their own turn, nobody else's.
+      const current = actorOfToken(s, prevEntry?.tokenId);
+      if (!current || !canEditActor(current, role, playerId, s.settings.paused)) return;
+    }
+    if (role !== 'GM' || !isAuthority(s)) {
+      get().requestGmCommand({ op: 'end_turn', tokenId: prevEntry.tokenId });
+      return;
+    }
     const prevTok = s.tokens.find((t) => t.id === prevEntry?.tokenId);
     const prevActor = prevTok ? s.actors[prevTok.metadata.actorId as string] : undefined;
 
@@ -3085,7 +3593,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       newPrompts.push(...endRes.prompts);
       const auraEnd = evaluateAurasForTurn(prevTok.id, 'end_of_turn', s.tokens, s.actors, s.mapAuras, s.sceneGridDpi);
       newPrompts.push(...auraEnd.prompts);
-      get().updateActor(prevActor.id, () => tickActiveEffectsRound(endRes.updatedActor));
+      get().updateActor(prevActor.id, (a) => {
+        const ticked = tickActiveEffectsRound(buildTurnTransitionChecks(a, prevTok.id, 'end_of_turn').updatedActor);
+        return ticked.activeEffects.length === a.activeEffects.length ? ticked : { ...ticked, ac: recalculateActorAc(ticked) };
+      });
     }
 
     if (nextActor && nextTok) {
@@ -3094,39 +3605,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       recharged.push(...startRes.rechargedActions);
       const auraStart = evaluateAurasForTurn(nextTok.id, 'start_of_turn', s.tokens, s.actors, s.mapAuras, s.sceneGridDpi);
       newPrompts.push(...auraStart.prompts);
-      const bossLaReset = nextActor.legendaryMax && nextActor.legendaryMax > 0;
-      const resetActor = resetActorResources(startRes.updatedActor, 'turn');
-      if (bossLaReset) {
-        resetActor.legendaryCurrent = nextActor.legendaryMax;
-      }
-      if (auraStart.tempHpGrants.length > 0) {
-        const bestTemp = Math.max(...auraStart.tempHpGrants.map((g) => g.amount));
-        resetActor.tempHp = Math.max(resetActor.tempHp, bestTemp);
-      }
-      get().updateActor(nextActor.id, () => resetActor);
-    }
-
-    const processedTurnPrompts: PendingCheckPrompt[] = [];
-    const autoNpcReactions: ReactionPrompt[] = [];
-    for (const np of newPrompts) {
-      const autoRes = autoRollNpcTargetsInPrompt(
-        np,
-        s.tokens,
-        s.actors,
-        s.mapAuras,
-        s.sceneGridDpi,
-        s.settings.autoRollNpcSaves !== false
-      );
-      processedTurnPrompts.push(autoRes.prompt);
-      autoNpcReactions.push(...autoRes.reactions);
+      const bestTemp = Math.max(0, ...auraStart.tempHpGrants.map((g) => g.amount));
+      get().updateActor(nextActor.id, (a) => ({
+        ...resetActorResources({ ...a, actions: startRes.updatedActor.actions }, 'turn'),
+        legendaryCurrent: a.legendaryMax ? a.legendaryMax : a.legendaryCurrent,
+        tempHp: Math.max(a.tempHp, bestTemp),
+        turnUsage: undefined,
+      }));
     }
 
     const nextCombat = { ...s.combat, round: nextRound, turnIndex: nextIdx };
     set((st) => ({
       combat: nextCombat,
-      pendingPrompts: [...processedTurnPrompts, ...st.pendingPrompts],
-      pendingReactions:
-        autoNpcReactions.length > 0 ? [...autoNpcReactions, ...st.pendingReactions] : st.pendingReactions,
       obrStats: computeStats(st.settings, nextCombat, st.tokens, st.actors, st.perspective, st.obrStats.batchWriteCount, st.settings.lockedBeforePause, true),
     }));
     if (s.settings.turnChimeEnabled) {
@@ -3134,17 +3624,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     if (s.liveObrMode) {
       livePersistSceneCombat({ combat: nextCombat, mapAuras: s.mapAuras, lockedBeforePause: s.settings.lockedBeforePause });
-      processedTurnPrompts.forEach((p) => liveBroadcastEvent({ type: 'prompt_add', prompt: p }));
-      autoNpcReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
     }
-    if (autoNpcReactions.length > 0) {
-      get().pushAlertBanner(`⚡ Reaction: ${autoNpcReactions[0].title}`, 'reaction', []);
-    } else if (processedTurnPrompts.length > 0) {
-      const pOwners = getPromptOwnerIds(processedTurnPrompts, s.tokens, s.actors);
-      if (pOwners.length > 0) {
-        get().pushAlertBanner(`🎲 Roll request: ${formatPromptTitleForRole(processedTurnPrompts[0], 'PLAYER')}`, 'prompt', pOwners);
-      }
-    }
+    const rolled = newPrompts.map((p) => rollForNpcs(p));
+    get().publishResults({
+      prompts: rolled.flatMap((x) => x.prompts),
+      reactions: rolled.flatMap((x) => x.reactions),
+    });
     const isLair = Boolean(nextEntry?.isLairAction || nextEntry?.tokenId === 'lair-action');
     get().addLog({
       id: `log-turn-${Date.now()}`,
@@ -3309,188 +3794,163 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   clearActorConcentration: (actorId) => {
-    const s = get();
-    const actor = s.actors[actorId];
+    const actor = get().actors[actorId];
+    const spellName = actor?.concentratingOn?.spellName;
     if (!actor) return;
-    const prevSpell = actor.concentratingOn?.spellName;
-    get().updateActor(actorId, (a) => ({
-      ...a,
-      concentratingOn: undefined,
-      updatedAt: Date.now(),
-    }));
-    if (prevSpell) {
-      const lower = prevSpell.toLowerCase();
-      for (const [id, other] of Object.entries(get().actors)) {
-        const hasLinked = other.activeEffects.some(
-          (e) => e.linkedConcentration?.toLowerCase() === lower
-        );
-        if (!hasLinked) continue;
-        get().updateActor(id, (a) => {
-          const nextActor = {
-            ...a,
-            activeEffects: a.activeEffects.filter(
-              (e) => e.linkedConcentration?.toLowerCase() !== lower
-            ),
-            updatedAt: Date.now(),
-          };
-          return { ...nextActor, ac: recalculateActorAc(nextActor) };
-        });
-      }
-      const prevAuras = get().mapAuras;
-      const nextMapAuras = prevAuras.filter(
-        (a) =>
-          !(
-            a.ownerActorId === actorId &&
-            a.linkedConcentration?.toLowerCase() === lower
-          )
-      );
-      if (nextMapAuras.length !== prevAuras.length) {
-        set({ mapAuras: nextMapAuras });
-        const cur = get();
-        if (cur.liveObrMode) {
-          livePersistSceneCombat({ combat: cur.combat, mapAuras: nextMapAuras, lockedBeforePause: cur.settings.lockedBeforePause });
-        }
-      }
-    }
+    get().updateActor(actorId, (a) => ({ ...a, concentratingOn: undefined, updatedAt: Date.now() }));
+    // The spell may be on creatures this user cannot edit.
+    if (spellName) get().requestGmCommand({ op: 'end_concentration', actorId, spellName });
   },
 
-  useActorResourceAction: (tokenId, action) => {
+  useActorResourceAction: (tokenId, action, options = {}) => {
     const s = get();
     const { role, playerId } = currentRoleAndPlayer(s);
     if (!canUserAct(s.settings, role)) return;
     const tok = s.tokens.find((t) => t.id === tokenId);
-    const actor = tok ? s.actors[tok.metadata.actorId as string] : undefined;
+    const actor = actorOfToken(s, tokenId);
     if (!tok || !actor || !canEditActor(actor, role, playerId, s.settings.paused)) return;
 
-    if (action.resourceId) {
-      const pool = (actor.resources || []).find((r) => r.id === action.resourceId);
-      if (pool && pool.current <= 0) {
-        get().pushToast(tokenId, `${pool.name} is used up!`, 'amber');
-        return;
-      }
-      if (pool) {
-        get().adjustActorResource(actor.id, pool.id, -1);
-      }
+    const pool = action.resourceId ? (actor.resources || []).find((x) => x.id === action.resourceId) : undefined;
+    if (pool && pool.current <= 0) {
+      get().pushToast(tokenId, `${pool.name} is used up!`, 'amber');
+      return;
+    }
+
+    const healsSelf = Boolean(action.healDice) && HEALS_SELF_ONLY.test(`${action.name} ${action.description}`);
+    const needsTarget = Boolean(action.saveAbility || (action.healDice && !healsSelf));
+    const marked = (options.targetIds ?? get().getMyTargets()).filter((id) => id !== tokenId || !action.saveAbility);
+    const targetIds =
+      options.originOverride && action.aoe
+        ? tokensInArea(options.originOverride, action.aoe.sizeFt).filter((id) => id !== tokenId)
+        : healsSelf
+          ? [tokenId]
+          : marked;
+    const targets = creaturesFor(targetIds);
+    if (needsTarget && targets.length === 0 && !options.originOverride) {
+      if (action.aoe) {
+        get().startMapPlacement({
+          kind: 'aoe',
+          shape: action.aoe.shape,
+          sizeFt: action.aoe.sizeFt,
+          label: action.name,
+          color: '#ef4444',
+          casterTokenId: tokenId,
+          action,
+        });
+      } else askForTarget(tokenId, action.name);
+      return;
+    }
+
+    if (
+      !options.asReaction &&
+      !payFor(tokenId, actor, options, [], {
+        label: action.name,
+        cost: /action surge/i.test(action.name) ? 'none' : costOfAction(action),
+        action,
+        intent: { kind: 'ability', tokenId, action, targetIds },
+      })
+    ) {
+      return;
+    }
+    if (pool) get().adjustActorResource(actor.id, pool.id, -1);
+
+    if (/action surge/i.test(action.name) && isTrackedInCombat(s.combat, tokenId)) {
+      get().updateActor(actor.id, (a) => {
+        const usage = getTurnUsage(a);
+        return { ...a, turnUsage: { ...usage, extraActions: usage.extraActions + 1 } };
+      });
     }
 
     if (action.saveAbility) {
-      const targetIds = get().getMyTargets();
-      const targets = (targetIds.length ? targetIds : s.tokens.filter((t) => t.id !== tokenId && t.metadata.kind !== tok.metadata.kind).map((t) => t.id))
-        .map((id) => {
-          const t = s.tokens.find((tk) => tk.id === id);
-          const a = t ? s.actors[t.metadata.actorId as string] : undefined;
-          return t && a ? { tokenId: t.id, actor: a } : null;
-        })
-        .filter(Boolean) as { tokenId: string; actor: ActorSheet }[];
-
-      if (action.aoe) get().placeAoeTemplate(action.aoe.shape, action.aoe.sizeFt, action.name, tok.position);
-      const spellLike: ActorSpellEntry = {
-        spellId: action.id,
-        name: action.name,
-        level: 0,
-        school: 'Evocation',
-        castingTime: '1 Action',
-        range: 'Self',
-        concentration: false,
-        ritual: false,
-        prepared: true,
-        saveAbility: action.saveAbility,
-        halfOnSave: action.halfOnSave,
-        damageDice: action.damageDice,
-        damageType: action.damageType,
-        aoe: action.aoe,
-        conditionOnFail: action.autoTriggers?.[0]?.conditionOnFail,
-        description: action.description,
-      };
-      const res = resolveSpellCast(actor, spellLike, targets, { casterTokenId: tokenId });
+      if (action.aoe) {
+        get().placeAoeTemplate(action.aoe.shape, action.aoe.sizeFt, action.name, options.originOverride || targets[0]?.token.position);
+      }
+      const res = resolveSpellCast(actor, saveActionAsSpell(action), targets, { casterTokenId: tokenId });
       if (res.pendingPrompt && action.saveDc) {
         res.pendingPrompt.dc = action.saveDc;
         res.pendingPrompt.title = `${action.name} (DC ${action.saveDc} ${action.saveAbility.toUpperCase()} Save)`;
         res.pendingPrompt.targets = res.pendingPrompt.targets.map((pt) => ({ ...pt, dc: action.saveDc! }));
         if (res.logs[0]) {
-          res.logs[0] = {
-            ...res.logs[0],
-            body: res.logs[0].body.replace(/DC\s+\d+/, `DC ${action.saveDc}`),
-          };
+          res.logs[0] = { ...res.logs[0], body: res.logs[0].body.replace(/DC\s+\d+/, `DC ${action.saveDc}`) };
         }
       }
-      let finalPrompt = res.pendingPrompt;
-      let autoNpcReactions: ReactionPrompt[] = [];
-      if (finalPrompt) {
-        const autoRes = autoRollNpcTargetsInPrompt(
-          finalPrompt,
-          s.tokens,
-          s.actors,
-          s.mapAuras,
-          s.sceneGridDpi,
-          s.settings.autoRollNpcSaves !== false
-        );
-        finalPrompt = autoRes.prompt;
-        autoNpcReactions = autoRes.reactions;
-      }
-      set((st) => ({
-        logs: [...res.logs, ...st.logs].slice(0, 80),
-        pendingPrompts: finalPrompt ? [finalPrompt, ...st.pendingPrompts] : st.pendingPrompts,
-        pendingReactions:
-          autoNpcReactions.length > 0 ? [...autoNpcReactions, ...st.pendingReactions] : st.pendingReactions,
-      }));
-      if (finalPrompt) {
-        if (s.liveObrMode) {
-          liveBroadcastEvent({ type: 'prompt_add', prompt: finalPrompt });
-          autoNpcReactions.forEach((reaction) => liveBroadcastEvent({ type: 'reaction_add', reaction }));
-        }
-        const owners = getPromptOwnerIds([finalPrompt], s.tokens, s.actors);
-        if (owners.length > 0 || autoNpcReactions.length > 0) {
-          get().pushAlertBanner(`🎲 Roll request: ${formatPromptTitleForRole(finalPrompt, owners.length > 0 ? 'PLAYER' : 'GM')}`, autoNpcReactions.length > 0 ? 'reaction' : 'prompt', owners);
-        }
-      }
+      const saves = res.pendingPrompt ? rollForNpcs(res.pendingPrompt) : { prompts: [], reactions: [] };
+      get().publishResults({ logs: res.logs, ...saves });
       get().pushToast(tokenId, `${action.name}!`, 'amber');
       return;
     }
 
+    const rollNamed = (dice: string) => rollDiceExpression(dice, { label: action.name, actorName: actor.name, actorId: actor.id });
+    const logUse = (kind: CombatLogEntry['kind'], body: string, roll?: VirtualDiceRoll) =>
+      get().publishResults({
+        logs: [
+          { id: newId('log-act'), timestamp: Date.now(), actorName: actor.name, actorTokenId: tokenId, kind, title: `${actor.name} uses ${action.name}`, body, roll },
+        ],
+        roll,
+      });
+
     if (action.healDice) {
-      const roll = rollDiceExpression(action.healDice, { label: action.name, actorName: actor.name, actorId: actor.id });
-      const targetId = get().getMyTargets()[0] || tokenId;
-      get().adjustTokenHp(targetId, roll.total);
-      set((st) => ({ latestRoll: roll, showDiceOverlay: true, logs: [{ id: `log-hres-${Date.now()}`, timestamp: Date.now(), actorName: actor.name, actorTokenId: tokenId, kind: 'heal' as const, title: `${actor.name} uses ${action.name}`, body: `Restored ${roll.total} HP`, roll }, ...st.logs].slice(0, 80) }));
+      const roll = rollNamed(action.healDice);
+      logUse('heal', `Restored ${roll.total} HP`, roll);
+      targets.forEach((t) => get().requestGmCommand({ op: 'heal', tokenId: t.tokenId, amount: roll.total }));
       return;
     }
-
     if (action.tempHpDice) {
-      const gained = /^\d+$/.test(action.tempHpDice.trim())
-        ? Number(action.tempHpDice.trim())
-        : rollDiceExpression(action.tempHpDice, { label: action.name, actorName: actor.name, actorId: actor.id }).total;
+      const dice = action.tempHpDice.trim();
+      const gained = /^\d+$/.test(dice) ? Number(dice) : rollNamed(dice).total;
       get().updateActor(actor.id, (a) => ({ ...a, tempHp: Math.max(a.tempHp, gained), updatedAt: Date.now() }));
       get().pushToast(tokenId, `+${gained} Temp HP`, 'cyan');
-      get().addLog({ id: `log-thp-${Date.now()}`, timestamp: Date.now(), actorName: actor.name, actorTokenId: tokenId, kind: 'system', title: `${actor.name} uses ${action.name}`, body: `Gained +${gained} Temporary HP` });
+      logUse('system', `Gained +${gained} Temporary HP`);
       return;
     }
-
     if (action.damageDice) {
-      const roll = rollDiceExpression(action.damageDice, { label: action.name, actorName: actor.name, actorId: actor.id });
-      set((st) => ({ latestRoll: roll, showDiceOverlay: true, logs: [{ id: `log-dres-${Date.now()}`, timestamp: Date.now(), actorName: actor.name, actorTokenId: tokenId, kind: 'damage' as const, title: `${actor.name} uses ${action.name}`, body: `Bonus damage ${roll.total} ${action.damageType || ''}`, roll }, ...st.logs].slice(0, 80) }));
+      const roll = rollNamed(action.damageDice);
+      logUse('damage', `Bonus damage ${roll.total} ${action.damageType || ''}`, roll);
       return;
     }
-
     get().pushToast(tokenId, `Used ${action.name}`, 'cyan');
-    get().addLog({ id: `log-act-${Date.now()}`, timestamp: Date.now(), actorName: actor.name, actorTokenId: tokenId, kind: 'system', title: `${actor.name} uses ${action.name}`, body: action.description });
+    logUse('system', action.description);
   },
 
   resolveReactionPrompt: (promptId, accept) => {
     const s = get();
     const rxn = s.pendingReactions.find((r) => r.id === promptId);
     if (!rxn || rxn.resolved) return;
+    const actor = s.actors[rxn.actorId];
+    const { role, playerId } = currentRoleAndPlayer(s);
+    if (actor && !canEditActor(actor, role, playerId, s.settings.paused)) return;
 
     set((st) => ({
       pendingReactions: st.pendingReactions.map((r) => (r.id === promptId ? { ...r, resolved: true } : r)),
     }));
-    if (s.liveObrMode) {
-      liveBroadcastEvent({ type: 'reaction_resolve', promptId, accept });
-    }
-    if (!accept) return;
+    /** Tells the other windows, once the reaction has taken effect, and lets go of what was waiting for it. */
+    const finish = (stopped: boolean) => {
+      if (s.liveObrMode) liveBroadcastEvent({ type: 'reaction_resolve', promptId, accept });
+      const waiting =
+        rxn.kind === 'counterspell' &&
+        get().pendingReactions.some((x) => x.kind === 'counterspell' && x.castId === rxn.castId && !x.resolved);
+      if (!stopped && !waiting) rxn.heldCommands?.forEach((c) => get().requestGmCommand(c));
+      if (isAuthority(get())) {
+        for (const id of [rxn.promptId, rxn.spellPromptId]) if (id) get().settlePrompt(id);
+      }
+    };
 
-    const actor = s.actors[rxn.actorId];
-    if (!actor) return;
+    const spendsReaction = SPENDS_REACTION.includes(rxn.kind) && isTrackedInCombat(s.combat, rxn.tokenId);
+    if (accept && actor && spendsReaction && actor.turnUsage?.reactionUsed) {
+      tellUser(s, `${actor.name} has already used the Reaction this round`);
+      if (areLimitsEnforced(s.settings, role)) {
+        finish(false);
+        return;
+      }
+    }
+    if (!accept || !actor) {
+      finish(false);
+      return;
+    }
+    if (spendsReaction) {
+      get().updateActor(actor.id, (a) => ({ ...a, turnUsage: { ...getTurnUsage(a), reactionUsed: true } }));
+    }
+    let stopped = rxn.kind === 'shield_spell';
 
     if (rxn.kind === 'relentless_endurance') {
       if (rxn.resourceId) get().adjustActorResource(actor.id, rxn.resourceId, -1);
@@ -3700,14 +4160,20 @@ export const useAppStore = create<AppState>((set, get) => ({
         checkNote = `Rolled ${roll.total} vs DC ${dc} → ${success ? 'SUCCESS!' : 'FAIL'}`;
         set({ latestRoll: roll, showDiceOverlay: true });
       }
+      stopped = success;
       if (success) {
-        if (rxn.spellPromptId) {
-          get().dismissPrompt(rxn.spellPromptId);
+        if (rxn.spellPromptId) get().requestGmCommand({ op: 'cancel_prompt', promptId: rxn.spellPromptId });
+        const casterActor = rxn.casterTokenId ? actorOfToken(s, rxn.casterTokenId) : undefined;
+        if (casterActor?.concentratingOn && casterActor.concentratingOn.spellName === rxn.spellName) {
+          get().requestGmCommand({ op: 'end_concentration', actorId: casterActor.id, spellName: rxn.spellName });
         }
-        if (rxn.casterTokenId) {
-          const casterTok = s.tokens.find((t) => t.id === rxn.casterTokenId);
-          const casterActorId = casterTok?.metadata.actorId as string | undefined;
-          if (casterActorId) get().clearActorConcentration(casterActorId);
+        // Nobody else needs to answer for a spell that no longer happens.
+        const others = get().pendingReactions.filter((x) => x.castId && x.castId === rxn.castId && !x.resolved);
+        set((st) => ({
+          pendingReactions: st.pendingReactions.map((x) => (others.includes(x) ? { ...x, resolved: true } : x)),
+        }));
+        if (s.liveObrMode) {
+          others.forEach((x) => liveBroadcastEvent({ type: 'reaction_resolve', promptId: x.id, accept: false }));
         }
       }
       get().pushToast(rxn.tokenId, success ? '✨ Counterspelled!' : 'Counterspell Failed', success ? 'purple' : 'amber');
@@ -3808,17 +4274,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         body: 'Changed the Save from FAIL → PASS (Condition removed and damage reduced by the Save Pass rules)',
       });
     } else if (rxn.kind === 'opportunity_attack') {
+      const attack = bestMeleeAttack(actor);
       get().pushToast(rxn.tokenId, '⚔️ Opportunity Attack!', 'amber');
-      get().addLog({
-        id: `log-oa-${Date.now()}`,
-        timestamp: Date.now(),
-        actorName: actor.name,
-        actorTokenId: rxn.tokenId,
-        kind: 'system',
-        title: `${actor.name} uses an Opportunity Attack (Reaction)!`,
-        body: `${rxn.description} — make a melee weapon attack now`,
-      });
+      if (attack && rxn.targetTokenId) {
+        get().rollTokenAttack(rxn.tokenId, attack, 'normal', { asReaction: true, targetIds: [rxn.targetTokenId] });
+      }
     }
+    finish(stopped);
   },
 
   grantSpellToActor: (actorId, spell) => {
@@ -3846,8 +4308,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   addLog: (entry) => {
     set((s) => ({ logs: [entry, ...s.logs].slice(0, 80) }));
-    if (get().liveObrMode) liveBroadcastEvent({ type: 'log', entry });
+    shareLog(get(), 'log', entry);
   },
 
-  clearLogs: () => set({ logs: [] }),
-}));
+  clearLogs: () => {
+    if (currentRoleAndPlayer(get()).role === 'GM') set({ logs: [] });
+  },
+  };
+});

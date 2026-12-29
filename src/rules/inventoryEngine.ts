@@ -289,6 +289,7 @@ export function buildWeaponActionsFromInventory(actor: ActorSheet): MonsterActio
         secondaryDamageDice: w.extraDamageDice,
         secondaryDamageType: w.extraDamageType,
         isHeavyWeapon: isHeavy,
+        isLightWeapon: w.properties.some((p) => /^light\b/i.test(p)),
         usesFinesseOrMental: usesDex,
         mastery: w.mastery,
         mastered: item.mastered,

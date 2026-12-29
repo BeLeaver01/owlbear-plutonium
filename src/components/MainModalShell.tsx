@@ -22,13 +22,13 @@ const DmToolsView = React.lazy(() =>
   import('../features/dm-tools/DmToolsView').then((m) => ({ default: m.DmToolsView }))
 );
 
-const TABS: { id: ModalTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+const TABS: { id: ModalTab; label: string; icon: React.ComponentType<{ className?: string }>; gmOnly?: boolean }[] = [
   { id: 'bookshelf', label: 'Book Shelf', icon: Library },
   { id: 'compendium', label: '5e.tools Compendium', icon: BookOpen },
   { id: 'charactermancer', label: 'Charactermancer', icon: UserPlus },
   { id: 'vault', label: 'Character Vault', icon: Users },
-  { id: 'blocklist', label: 'Blocklist & Mirror', icon: ShieldAlert },
-  { id: 'dm_tools', label: 'DM Tools', icon: Wrench },
+  { id: 'blocklist', label: 'Blocklist & Mirror', icon: ShieldAlert, gmOnly: true },
+  { id: 'dm_tools', label: 'DM Tools', icon: Wrench, gmOnly: true },
 ];
 
 export const MainModalShell: React.FC<{ fullPage?: boolean }> = ({ fullPage = false }) => {
@@ -36,8 +36,12 @@ export const MainModalShell: React.FC<{ fullPage?: boolean }> = ({ fullPage = fa
   const setActiveModalTab = useAppStore((s) => s.setActiveModalTab);
   const streamerMode = useAppStore((s) => s.settings.streamerMode);
 
-  const tab = fullPage ? activeTab || 'compendium' : activeTab;
-  if (!tab) return null;
+  const isGm = useAppStore((s) => (s.liveObrMode ? s.obrRole : s.perspective) === 'GM');
+
+  const tabs = TABS.filter((t) => isGm || !t.gmOnly);
+  const wanted = fullPage ? activeTab || 'compendium' : activeTab;
+  if (!wanted) return null;
+  const tab = tabs.some((t) => t.id === wanted) ? wanted : 'compendium';
 
   const handleClose = () => closePlutoniumModal(setActiveModalTab);
 
@@ -46,7 +50,7 @@ export const MainModalShell: React.FC<{ fullPage?: boolean }> = ({ fullPage = fa
       {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-950 px-4 py-2.5">
         <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap">
-          {TABS.map(({ id, label, icon: Icon }) => (
+          {tabs.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               onClick={() => setActiveModalTab(id)}

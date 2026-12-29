@@ -32,7 +32,7 @@ import {
 import { detectEdition } from './deepParser5e';
 import { getOfficialBookTitle } from './sourceRegistry';
 
-const STARTER_SEED_VERSION = 'starter_v2.1.0-en';
+const STARTER_SEED_VERSION = 'starter_v2.2.0-en';
 
 class PlutoniumDB extends Dexie {
   entities!: Table<StoredEntity, string>;

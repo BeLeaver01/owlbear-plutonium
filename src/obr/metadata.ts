@@ -73,6 +73,8 @@ export const DEFAULT_ROOM_SETTINGS: RoomSettings = {
   turnChimeEnabled: false,
   autoRollNpcSaves: true,
   alertChimeEnabled: true,
+  damageMode: 'auto',
+  enforceLimits: true,
   paused: false,
   blocklist: EMPTY_BLOCKLIST,
 };

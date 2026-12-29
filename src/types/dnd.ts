@@ -161,6 +161,7 @@ export interface MonsterAction {
   mastery?: WeaponMasteryType;
   mastered?: boolean;
   abilityModForGraze?: number;
+  isLightWeapon?: boolean;
   conditionalTargetBonus?: ConditionalTargetBonus;
 }
 
@@ -344,6 +345,11 @@ export interface ReactionPrompt {
     | 'deflect_attacks'
     | 'opportunity_attack'
     | 'legendary_resistance';
+  /** Who an opportunity attack is made against. */
+  targetTokenId?: string;
+  /** Results of the spell, held back until everyone who could counter it has answered. */
+  castId?: string;
+  heldCommands?: GmCommand[];
   tokenId: string;
   actorId: string;
   actorName: string;
@@ -695,6 +701,8 @@ export interface InventoryItem {
 }
 
 export interface ActorSpellEntry {
+  /** Set while casting from a wand or scroll: the item pays instead of a slot. */
+  paidByItemId?: string;
   spellId: string;
   name: string;
   level: number;
@@ -800,6 +808,21 @@ export interface PolymorphBackup {
   mode: 'wild_shape' | 'polymorph' | 'custom';
   formName: string;
   formTokenUrl?: string;
+  /**
+   * 'form': the form has its own HP and extra damage carries over (2014).
+   * 'own': the creature keeps its HP (2024 Wild Shape). 'temp': the form ends when its Temp HP run out (2024 Polymorph).
+   */
+  hpModel?: 'form' | 'own' | 'temp';
+}
+
+/** What a creature has used since its last turn began. Kept on the sheet so every window agrees. */
+export interface TurnUsage {
+  actionsUsed: number;
+  extraActions: number;
+  attacksLeft: number;
+  bonusUsed: boolean;
+  reactionUsed: boolean;
+  nickUsed?: boolean;
 }
 
 export interface ActorSheet {
@@ -865,6 +888,9 @@ export interface ActorSheet {
   polymorph?: PolymorphBackup;
   legendaryMax?: number;
   legendaryCurrent?: number;
+  turnUsage?: TurnUsage;
+  /** Classes the GM allowed without meeting the ability requirement. */
+  allowedMulticlass?: string[];
   tokenUrl?: string;
   notes?: string;
   updatedAt: number;
@@ -889,6 +915,9 @@ export interface PendingCheckTarget {
   isConcentration?: boolean;
   isDeathSave?: boolean;
   legendaryResistanceUsed?: boolean;
+  /** A repeat save or escape check that ends this condition on a success. */
+  endsConditionOnPass?: string;
+  repeatSave?: AppliedCondition['repeatSave'];
 }
 
 export interface PendingCheckPrompt {
@@ -912,6 +941,9 @@ export interface PendingCheckPrompt {
   hideDc?: boolean;
   blindRoll?: boolean;
   requestedByDm?: boolean;
+  repeatSaveTiming?: 'start_of_turn' | 'end_of_turn';
+  /** This copy had its hidden DC and results removed before it was sent to players. */
+  redacted?: boolean;
 }
 
 export interface DiceDieResult {
@@ -977,6 +1009,9 @@ export interface CombatLogEntry {
     applied?: boolean;
     grazeApplied?: boolean;
     blockedByShield?: boolean;
+    /** Damage by type, so each part meets its own resistance. */
+    parts?: DamagePart[];
+    conditionOnHit?: AppliedCondition;
   };
   undoSnapshot?: {
     tokenId: string;
@@ -985,10 +1020,54 @@ export interface CombatLogEntry {
     prevTempHp: number;
     prevConditions: AppliedCondition[];
     prevConcentratingOn?: { spellName: string; targetTokenIds?: string[] };
+    prevDeathSaves?: { successes: number; failures: number };
+    /** HP and Temp HP right after the change, so undoing an older entry keeps newer damage. */
+    nextHp?: number;
+    nextTempHp?: number;
+    /** Conditions this change added and removed. */
+    addedConditions?: string[];
+    removedConditions?: AppliedCondition[];
+    /** The whole sheet in saved form, kept when the change also ended a transformation. */
+    prevSheet?: unknown;
     undone?: boolean;
   };
   pendingPromptId?: string;
   isHidden?: boolean;
+  /** Text for players when the full text would give away a monster's exact HP. */
+  publicBody?: string;
+}
+
+export interface DamagePart {
+  amount: number;
+  type: DamageType;
+}
+
+/** A change to a creature that only the GM's window may make. Players' windows send these as requests. */
+export type GmCommand =
+  | { op: 'damage'; tokenId: string; amount: number; damageType: DamageType; parts?: DamagePart[]; isAttack?: boolean; isCrit?: boolean; logId?: string; condition?: AppliedCondition }
+  | { op: 'heal'; tokenId: string; amount: number }
+  | { op: 'effects'; tokenId: string; effects: ActiveEffect[] }
+  | { op: 'condition'; tokenId: string; condition: AppliedCondition; logId?: string }
+  | { op: 'move'; tokenId: string; position: { x: number; y: number } }
+  | { op: 'roll_prompt'; promptId: string; tokenId: string }
+  | { op: 'cancel_prompt'; promptId: string }
+  | { op: 'end_concentration'; actorId: string; spellName: string }
+  | { op: 'end_turn'; tokenId: string };
+
+/** Something a player tried that a rule blocks, waiting for the GM to allow or refuse it. */
+export interface OverrideRequest {
+  id: string;
+  playerId: string;
+  actorId: string;
+  actorName: string;
+  label: string;
+  reasons: string[];
+  intent:
+    | { kind: 'attack'; tokenId: string; action: MonsterAction; mode: 'normal' | 'adv' | 'dis'; targetIds: string[] }
+    | { kind: 'spell'; tokenId: string; spell: ActorSpellEntry; slotLevel: number; targetIds: string[]; origin?: { x: number; y: number } }
+    | { kind: 'ability'; tokenId: string; action: MonsterAction; targetIds: string[] }
+    | { kind: 'multiclass'; className: string };
+  createdAt: number;
 }
 
 export interface RoomSettings {
@@ -1002,6 +1081,10 @@ export interface RoomSettings {
   turnChimeEnabled?: boolean;
   autoRollNpcSaves?: boolean;
   alertChimeEnabled?: boolean;
+  /** 'auto' applies damage and failed saves at once (with Undo); 'confirm' waits for the GM. */
+  damageMode?: 'auto' | 'confirm';
+  /** Players are stopped by range, slot, action and multiclass limits until the GM allows it. */
+  enforceLimits?: boolean;
   paused: boolean;
   pausedBy?: string;
   pausedAt?: number;
@@ -1146,6 +1229,8 @@ export interface PendingMapPlacement {
   casterTokenId?: string;
   spell?: ActorSpellEntry;
   slotLevel?: number;
+  /** A monster action or class ability with an area, used once the point is chosen. */
+  action?: MonsterAction;
 }
 
 export interface CampaignBackupFile {

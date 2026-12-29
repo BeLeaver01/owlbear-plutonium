@@ -20,7 +20,8 @@ import {
   syncActionBadgeFromState,
   syncPauseBannerModal,
 } from './obr/liveBridge';
-import { buildSessionSnapshots } from './obr/liveSync';
+import { loadGmSecrets, saveGmSecrets } from './obr/gmSecrets';
+import { buildSessionSnapshots, sessionForPlayers } from './obr/liveSync';
 import { openPlutoniumModal, openPlutoniumSheet } from './obr/windowManager';
 import {
   formatPromptTitleForRole,
@@ -41,6 +42,9 @@ function useLiveObrBootstrap(isBackground = false) {
   const attachLiveState = useAppStore((s) => s.attachLiveState);
   const applyLiveBroadcast = useAppStore((s) => s.applyLiveBroadcast);
   const setLiveOverlayStats = useAppStore((s) => s.setLiveOverlayStats);
+  const noticeTokenMoves = useAppStore((s) => s.noticeTokenMoves);
+  const targetFromSelection = useAppStore((s) => s.targetFromSelection);
+  const logs = useAppStore((s) => s.logs);
 
   const liveObrMode = useAppStore((s) => s.liveObrMode);
   const obrRole = useAppStore((s) => s.obrRole);
@@ -48,6 +52,7 @@ function useLiveObrBootstrap(isBackground = false) {
   const paused = useAppStore((s) => s.settings.paused);
   const pendingPrompts = useAppStore((s) => s.pendingPrompts);
   const pendingReactions = useAppStore((s) => s.pendingReactions);
+  const overrideCount = useAppStore((s) => (s.obrRole === 'GM' ? s.overrideRequests.length : 0));
   const tokens = useAppStore((s) => s.tokens);
   const actors = useAppStore((s) => s.actors);
 
@@ -60,15 +65,17 @@ function useLiveObrBootstrap(isBackground = false) {
     const requestId = crypto.randomUUID();
     const requestTimers: number[] = [];
     OBR.onReady(async () => {
+      // Read before connecting, because the copy is replaced as soon as this window is live.
+      const gmSecrets = loadGmSecrets();
       cleanup = await startLiveObrBridge({
         onIdentity: (role, playerId) =>
-          attachLiveState({ liveObrMode: true, obrRole: role, obrPlayerId: playerId, perspective: role === 'GM' ? 'GM' : 'player-aldric' }),
+          attachLiveState({ liveObrMode: true, isBackgroundWindow: isBackground, obrRole: role, obrPlayerId: playerId, perspective: role === 'GM' ? 'GM' : 'player-aldric' }),
         onPartyChange: (partyPlayers) => attachLiveState({ partyPlayers }),
         onGridDpiChange: (sceneGridDpi) => attachLiveState({ sceneGridDpi }),
         onRoomSettings: (settings) => {
           const st = useAppStore.getState();
           attachLiveState({ settings });
-          syncPauseBannerModal(settings.paused, st.obrRole);
+          if (isBackground) syncPauseBannerModal(settings.paused, st.obrRole);
           const visPrompts = getVisiblePendingPrompts(st.pendingPrompts, st.tokens, st.actors, st.obrRole, st.obrPlayerId);
           const visRxns = getVisiblePendingReactions(st.pendingReactions, st.actors, st.obrRole, st.obrPlayerId);
           if (isBackground) syncActionBadgeFromState(settings.paused, visPrompts.length + visRxns.length);
@@ -91,21 +98,28 @@ function useLiveObrBootstrap(isBackground = false) {
               ...useAppStore.getState().combat.targetsByPlayer,
             }).map(([playerId, ids]) => [playerId, ids.filter((id) => tokenIds.has(id))])
           );
+          const before = useAppStore.getState().tokens;
           attachLiveState({ tokens, actors, combat: { ...combat, targetsByPlayer }, mapAuras: mapAuras || [] });
+          noticeTokenMoves(before, tokens);
         },
         onBroadcast: (ev) => {
           if (ev.type === 'state_request') {
             const st = useAppStore.getState();
             const canAnswer = ev.scope === 'LOCAL' || st.obrRole === 'GM' || ev.requesterRole === 'GM';
             if (!isBackground || !canAnswer) return;
+            const session = {
+              prompts: st.pendingPrompts,
+              reactions: st.pendingReactions,
+              logs: st.logs,
+              targetsByPlayer: st.combat.targetsByPlayer,
+              overrides: st.overrideRequests,
+            };
+            // An answer to another person reaches every player, so it never holds the GM's secrets.
+            const isPlayerToken = (id: string) =>
+              st.tokens.some((t) => t.id === id && t.metadata.kind === 'pc');
             buildSessionSnapshots(
-              {
-                prompts: st.pendingPrompts,
-                reactions: st.pendingReactions,
-                logs: st.logs,
-                targetsByPlayer: st.combat.targetsByPlayer,
-              },
-              { includeHiddenLogs: ev.scope === 'LOCAL' || ev.requesterRole === 'GM' }
+              ev.scope === 'LOCAL' ? session : sessionForPlayers(session, isPlayerToken, (id) => st.actors[id]?.kind === 'pc'),
+              { includeHiddenLogs: ev.scope === 'LOCAL' }
             ).forEach((state) =>
               liveBroadcastEvent({ type: 'state_snapshot', requestId: ev.requestId, state }, ev.scope)
             );
@@ -121,14 +135,18 @@ function useLiveObrBootstrap(isBackground = false) {
             liveActivateAoeTool().catch(() => {});
             notifyObrAlert(`📍 Click the map to place ${ev.request.label} (${ev.request.sizeFt} ft)`, 'INFO');
           } else if (ev.type === 'roll') {
-            openDiceToastOverlay(ev.roll);
-          } else if (ev.type === 'reaction_add') {
+            if (isBackground) openDiceToastOverlay(ev.roll);
+          } else if (ev.type === 'override_add' && isBackground && st.obrRole === 'GM') {
+            notifyObrAlert(`✋ ${ev.request.actorName} asks to use ${ev.request.label}: ${ev.request.reasons.join(', ')}`, 'WARNING');
+          } else if (ev.type === 'override_resolve' && isBackground && ev.playerId === st.obrPlayerId) {
+            notifyObrAlert(`${ev.allowed ? '✅ The GM allowed' : '🚫 The GM refused'} ${ev.label}`, ev.allowed ? 'SUCCESS' : 'WARNING');
+          } else if (ev.type === 'reaction_add' && isBackground) {
             const vis = getVisiblePendingReactions([ev.reaction], st.actors, st.obrRole, st.obrPlayerId);
             if (vis.length > 0) {
               notifyObrAlert(`⚡ Reaction: ${ev.reaction.title}`, 'WARNING');
               if (st.settings.alertChimeEnabled !== false) playAlertChime('reaction');
             }
-          } else if (ev.type === 'prompt_add') {
+          } else if (ev.type === 'prompt_add' && isBackground) {
             const vis = getVisiblePendingPrompts([ev.prompt], st.tokens, st.actors, st.obrRole, st.obrPlayerId);
             if (vis.length > 0) {
               notifyObrAlert(`🎲 Roll request: ${formatPromptTitleForRole(vis[0], st.obrRole)}`, 'INFO');
@@ -136,8 +154,13 @@ function useLiveObrBootstrap(isBackground = false) {
             }
           }
         },
+        onSelection: isBackground ? targetFromSelection : undefined,
         onOverlayStats: (shapeCount, changed) => setLiveOverlayStats(shapeCount, changed),
       }, { isBackground });
+
+      if (isBackground && useAppStore.getState().obrRole === 'GM') {
+        applyLiveBroadcast({ type: 'state_snapshot', requestId, state: gmSecrets });
+      }
 
       // Prompts, reactions, logs and targets are only broadcast. Ask for the ones sent before this window opened:
       // other windows ask this user's background, and the background asks the other people in the room.
@@ -156,14 +179,19 @@ function useLiveObrBootstrap(isBackground = false) {
       requestTimers.forEach((id) => window.clearTimeout(id));
       cleanup?.();
     };
-  }, [applyLiveBroadcast, attachLiveState, bootstrap, isBackground, setLiveOverlayStats]);
+  }, [applyLiveBroadcast, attachLiveState, bootstrap, isBackground, noticeTokenMoves, setLiveOverlayStats, targetFromSelection]);
+
+  // Players never receive hidden rolls, so after a reload the GM can only get them back from this browser.
+  useEffect(() => {
+    if (isBackground && liveObrMode && obrRole === 'GM') saveGmSecrets(pendingPrompts, logs);
+  }, [isBackground, liveObrMode, logs, obrRole, pendingPrompts]);
 
   useEffect(() => {
     if (!isBackground || !liveObrMode || !OBR.isAvailable) return;
     const visPrompts = getVisiblePendingPrompts(pendingPrompts, tokens, actors, obrRole, obrPlayerId);
     const visRxns = getVisiblePendingReactions(pendingReactions, actors, obrRole, obrPlayerId);
-    syncActionBadgeFromState(paused, visPrompts.length + visRxns.length);
-  }, [actors, isBackground, liveObrMode, obrPlayerId, obrRole, paused, pendingPrompts, pendingReactions, tokens]);
+    syncActionBadgeFromState(paused, visPrompts.length + visRxns.length + overrideCount);
+  }, [actors, isBackground, liveObrMode, obrPlayerId, obrRole, overrideCount, paused, pendingPrompts, pendingReactions, tokens]);
 }
 
 function BackgroundController() {

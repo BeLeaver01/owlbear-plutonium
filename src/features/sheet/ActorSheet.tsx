@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { knownSlotLevels, usableSlotLevels } from '../../rules/turnRules';
 import {
   X,
   Swords,
@@ -56,6 +57,7 @@ import { canEditActor, getSheetAccessLevel } from '../../rules/permissions';
 import { closePlutoniumSheet } from '../../obr/windowManager';
 import { LevelUpModal } from './LevelUpModal';
 import type {
+  ActorSpellEntry,
   AbilityKey,
   ActiveEffectModifier,
   Condition5e,
@@ -133,6 +135,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
 
   const [tab, setTab] = useState<'main' | 'actions' | 'spells' | 'feats' | 'inventory' | 'effects'>('actions');
   const [hpInput, setHpInput] = useState('');
+  const [castLevels, setCastLevels] = useState<Record<string, number>>({});
   const [showSpellBrowser, setShowSpellBrowser] = useState(false);
   const [showOnlyEligibleSpells, setShowOnlyEligibleSpells] = useState(true);
   const [spellSearch, setSpellSearch] = useState('');
@@ -213,6 +216,9 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
   const totalWeight = getTotalWeightLb(actor);
   const carryCap = getCarryingCapacityLb(actor);
 
+  /** The slot level picked for a spell, or else the lowest one that still has a slot. */
+  const castLevelFor = (sp: ActorSpellEntry) => castLevels[sp.spellId] ?? usableSlotLevels(actor, sp)[0] ?? knownSlotLevels(actor, sp)[0] ?? sp.level;
+
   const notify = (msg: string) => {
     setFeedback(msg);
     setTimeout(() => setFeedback(null), 2600);
@@ -230,16 +236,21 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
       notify(res.error);
       return;
     }
-    updateActor(actor.id, () => res.actor);
     const it = res.item;
+    const linked = !it?.consumableEffect?.healDice && it?.linkedSpell;
+    const spDef = linked ? compendiumSpells.find((s) => s.name.toLowerCase() === linked.toLowerCase()) : undefined;
+    if (spDef) {
+      // The charge is spent by the cast itself, so nothing is lost when a target is missing.
+      castTokenSpell(tok.id, { ...spellToActorEntry(spDef), paidByItemId: instanceId }, spDef.level);
+      return;
+    }
+    updateActor(actor.id, () => res.actor);
     if (it?.consumableEffect?.healDice) {
       const r = rollAvrae(`!r ${it.consumableEffect.healDice}`, tok.id);
       if (r) adjustTokenHp(tok.id, r.total);
       notify(`Drank ${it.name} and regained ${r?.total ?? 0} HP`);
     } else if (it?.linkedSpell) {
-      const spDef = compendiumSpells.find((s) => s.name.toLowerCase() === it.linkedSpell?.toLowerCase());
-      if (spDef) castTokenSpell(tok.id, spellToActorEntry(spDef, { freeUsesMax: 1 }), spDef.level);
-      notify(`Used ${it.name} to cast ${it.linkedSpell}!`);
+      notify(`${it.linkedSpell} is not in your books, so ${it.name} only used a charge`);
     } else {
       notify(`Used ${it?.name}`);
     }
@@ -1220,6 +1231,20 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                       {!sp.prepared && <span className="text-[10px] text-slate-500">(not prepared)</span>}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
+                      {knownSlotLevels(actor, sp).length > 1 && (
+                        <select
+                          aria-label={`Slot level for ${sp.name}`}
+                          value={castLevelFor(sp)}
+                          onChange={(e) => setCastLevels((prev) => ({ ...prev, [sp.spellId]: Number(e.target.value) }))}
+                          className="rounded border border-slate-700 bg-slate-900 px-1 py-0.5 text-[10px] text-slate-200"
+                        >
+                          {knownSlotLevels(actor, sp).map((lv) => (
+                            <option key={lv} value={lv}>
+                              Lv {lv}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       {(sp.aoe || sp.grantsAuraOrZone) && (
                         <button
                           disabled={isFrozenForUser}
@@ -1232,7 +1257,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                               color: sp.grantsAuraOrZone?.color || '#ef4444',
                               casterTokenId: tok.id,
                               spell: sp,
-                              slotLevel: sp.level,
+                              slotLevel: castLevelFor(sp),
                             });
                             closePlutoniumSheet(setActiveSheetTokenId);
                           }}
@@ -1244,7 +1269,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                       )}
                       <button
                         disabled={isFrozenForUser}
-                        onClick={() => castTokenSpell(tok.id, sp, sp.level)}
+                        onClick={() => castTokenSpell(tok.id, sp, castLevelFor(sp))}
                         className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-500 cursor-pointer disabled:opacity-40"
                       >
                         Cast{sp.aoe ? ` (${sp.aoe.sizeFt}ft)` : ''}

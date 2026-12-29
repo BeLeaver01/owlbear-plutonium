@@ -5,6 +5,7 @@ import type {
   ActorSpellEntry,
   AutoTriggerEffect,
   CombatLogEntry,
+  DamagePart,
   DamageType,
   MonsterAction,
   PendingCheckPrompt,
@@ -13,10 +14,12 @@ import type {
   SkillKey,
 } from '../../types/dnd';
 import {
+  abilityMod,
   formatSigned,
   getAbilityCheckModifier,
   getCritThreshold,
   getDiceModifierFormulas,
+  getEffectiveAbilities,
   getEffectiveImmunities,
   getEffectiveResistances,
   getFlatModifierBonus,
@@ -32,7 +35,10 @@ import {
   hasPbToHeavyDamage,
   hasRerollNat1,
 } from '../../rules/actorMath';
+import { restoreTransformation } from '../../rules/characterBuilders';
 import { recalculateActorAc } from '../../rules/inventoryEngine';
+import { scaleCantripDiceForLevel } from '../../rules/levelUpEngine';
+import { canReact } from '../../rules/turnRules';
 import { rollDiceExpression } from '../dice/avraeParser';
 
 export function getCoverBonus(actor: ActorSheet): number {
@@ -52,13 +58,25 @@ export interface DamageCalcResult {
   newTempHp: number;
   droppedToZero: boolean;
   concentrationDc?: number;
+  /** Name of the form this damage ended, if any. */
+  formEnded?: string;
+  died?: boolean;
 }
 
 export function calculateDamageWithDefenses(
   target: ActorSheet,
   amount: number,
-  damageType: DamageType
+  damageType: DamageType,
+  parts?: DamagePart[]
 ): DamageCalcResult {
+  if (parts && new Set(parts.map((p) => p.type)).size > 1) {
+    // Each damage type meets its own resistance, then the total hits as one blow.
+    const each = parts.map((p) => calculateDamageWithDefenses({ ...target, tempHp: 0 }, p.amount, p.type));
+    return finishDamage(target, amount, each.reduce((sum, c) => sum + c.final, 0), {
+      multiplier: 1,
+      reason: each.find((c) => c.reason)?.reason,
+    });
+  }
   let multiplier = 1;
   let reason: DamageCalcResult['reason'];
 
@@ -87,6 +105,15 @@ export function calculateDamageWithDefenses(
     reason = 'dr';
   }
 
+  return finishDamage(target, amount, final, { multiplier, reason });
+}
+
+function finishDamage(
+  target: ActorSheet,
+  amount: number,
+  final: number,
+  { multiplier, reason }: Pick<DamageCalcResult, 'multiplier' | 'reason'>
+): DamageCalcResult {
   const tempHpAbsorbed = Math.min(target.tempHp, final);
   const newTempHp = target.tempHp - tempHpAbsorbed;
   const remaining = final - tempHpAbsorbed;
@@ -114,14 +141,55 @@ export function applyDamageToActor(
   actor: ActorSheet,
   amount: number,
   damageType: DamageType,
-  options: { tokenId?: string; isAttackDamage?: boolean } = {}
+  options: { tokenId?: string; isAttackDamage?: boolean; isCrit?: boolean; parts?: DamagePart[] } = {}
 ): {
   actor: ActorSheet;
   calc: DamageCalcResult;
   concentrationPrompt?: PendingCheckPrompt;
   reactionPrompts: ReactionPrompt[];
 } {
-  const calc = calculateDamageWithDefenses(actor, amount, damageType);
+  const calc = calculateDamageWithDefenses(actor, amount, damageType, options.parts);
+  const beforeDamage = actor;
+  let hp = calc.newHp;
+  let tempHp = calc.newTempHp;
+
+  // A transformation ends when its hit points run out. In the 2014 rules the rest of the damage carries over.
+  if (actor.polymorph) {
+    const model = actor.polymorph.hpModel || 'form';
+    const ends = model === 'temp' ? actor.tempHp > 0 && calc.newTempHp === 0 : calc.droppedToZero;
+    if (ends) {
+      const excess = calc.final - calc.tempHpAbsorbed - calc.hpLost;
+      calc.formEnded = actor.polymorph.formName;
+      actor = restoreTransformation(actor);
+      if (model === 'form') {
+        const own = Math.max(0, actor.hp - Math.max(0, excess - actor.tempHp));
+        tempHp = Math.max(0, actor.tempHp - excess);
+        calc.droppedToZero = own === 0;
+        hp = own;
+      }
+    }
+  }
+
+  // Damage at 0 HP is a failed death save, two on a critical hit. Damage of max HP or more kills outright.
+  let deathSaves = actor.deathSaves;
+  if (actor.kind === 'pc' && calc.final > 0) {
+    const wasDown = beforeDamage.hp === 0;
+    const overflow = wasDown ? calc.final - calc.tempHpAbsorbed : 0;
+    const massive = calc.droppedToZero
+      ? calc.final - calc.tempHpAbsorbed - calc.hpLost - (calc.formEnded ? actor.hp + actor.tempHp : 0) >= actor.maxHp
+      : overflow >= actor.maxHp;
+    if (massive) deathSaves = { ...deathSaves, failures: 3 };
+    else if (overflow > 0) {
+      const stable = deathSaves.successes >= 3;
+      deathSaves = {
+        successes: stable ? 0 : deathSaves.successes,
+        failures: Math.min(3, deathSaves.failures + (options.isCrit ? 2 : 1)),
+      };
+    }
+    calc.died = deathSaves.failures >= 3 && actor.deathSaves.failures < 3;
+  }
+  calc.newHp = hp;
+
   const conditions = [...actor.conditions];
   let concentratingOn = actor.concentratingOn;
 
@@ -144,15 +212,16 @@ export function applyDamageToActor(
 
   const baseUpdated: ActorSheet = {
     ...actor,
-    hp: calc.newHp,
-    tempHp: calc.newTempHp,
+    hp,
+    tempHp,
+    deathSaves,
     conditions,
     activeEffects,
     concentratingOn,
     updatedAt: Date.now(),
   };
   const updated: ActorSheet =
-    activeEffects.length !== actor.activeEffects.length
+    activeEffects.length !== actor.activeEffects.length || (calc.formEnded && actor.kind === 'pc')
       ? { ...baseUpdated, ac: recalculateActorAc(baseUpdated) }
       : baseUpdated;
 
@@ -205,7 +274,7 @@ export function applyDamageToActor(
   }
 
   // Stone's Endurance (Goliath) on taking damage
-  if (calc.final > 0) {
+  if (calc.final > 0 && beforeDamage.hp > 0 && canReact(beforeDamage)) {
     const stones = resources.find(
       (r) => r.id.toLowerCase().includes('stones_endurance') && r.current > 0
     );
@@ -585,6 +654,7 @@ export function resolveAttackAction(
   let dmgTotal = 0;
   const dmgExpr = action.damageDice || '1d4';
   const dmgParts: string[] = [];
+  const typedParts: DamagePart[] = [];
   if (hit && action.damageDice) {
     const finalDmgExpr =
       toggleDmgDelta !== 0
@@ -599,10 +669,12 @@ export function resolveAttackAction(
     const baseDmg = Math.max(0, dmgRoll.total);
     dmgTotal = baseDmg;
     dmgParts.push(`${baseDmg} ${dmgType}`);
+    typedParts.push({ amount: baseDmg, type: dmgType });
     if (action.secondaryDamageDice) {
       const sec = rollDiceExpression(action.secondaryDamageDice, { isCrit, rng: options.rng });
       dmgTotal += sec.total;
       dmgParts.push(`+${sec.total}${action.secondaryDamageType ? ` ${action.secondaryDamageType}` : ''}`);
+      typedParts.push({ amount: sec.total, type: action.secondaryDamageType || dmgType });
     }
     for (const extra of bonusDiceEntries) {
       const extraRoll = rollDiceExpression(extra.expr, {
@@ -614,6 +686,7 @@ export function resolveAttackAction(
       const val = Math.max(0, extraRoll.total);
       dmgTotal += val;
       dmgParts.push(`+${val}${extra.type ? ` ${extra.type}` : ''} (${extra.label})`);
+      typedParts.push({ amount: val, type: extra.type || dmgType });
     }
   }
 
@@ -720,7 +793,7 @@ export function resolveAttackAction(
     const hasFree = target.spells.some(
       (sp) => sp.prepared && sp.name.toLowerCase() === 'shield' && (sp.freeUsesCurrent ?? 0) > 0
     );
-    if (hasShieldSpell && (hasSlot || hasFree)) {
+    if (hasShieldSpell && (hasSlot || hasFree) && canReact(target)) {
       reactionPrompts.push({
         id: `rxn-sh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         kind: 'shield_spell',
@@ -772,6 +845,7 @@ export function resolveAttackAction(
         damageType: dmgType,
         damageDice: dmgExpr,
         grazeApplied: grazeApplied || undefined,
+        parts: typedParts.length > 1 ? typedParts : undefined,
       },
       pendingPromptId: autoPrompts[0]?.id,
     },
@@ -809,6 +883,7 @@ export function createPendingPromptFromTrigger(
     halfOnSuccess: trig.halfOnSuccess,
     conditionOnFail: trig.conditionOnFail,
     conditionDuration: trig.conditionDuration,
+    repeatSaveTiming: trig.repeatSaveEndOfTurn ? 'end_of_turn' : undefined,
     targets: [
       {
         tokenId: targetTokenId,
@@ -825,6 +900,29 @@ export function createPendingPromptFromTrigger(
   };
 }
 
+const HEALS_WITH_MODIFIER = /^(mass )?(cure wounds|healing word)$|^prayer of healing$/i;
+
+/** Characters saved before this rule existed have no flag, so the common healing spells are known by name. */
+const healAddsSpellMod = (spell: ActorSpellEntry): boolean => spell.healAddsMod ?? HEALS_WITH_MODIFIER.test(spell.name);
+
+/** "1d8+2" three times is "3d8+6". */
+function multiplyDice(expr: string, times: number): string {
+  return expr
+    .replace(/\s+/g, '')
+    .replace(/(\d+)d(\d+)|(\d+)/g, (_, count, sides, flat) =>
+      sides ? `${Number(count) * times}d${sides}` : String(Number(flat) * times)
+    );
+}
+
+/** Cantrip damage at the caster's level (5, 11 and 17), from the printed steps or by adding dice. */
+export function cantripDamageDice(spell: ActorSpellEntry, caster: ActorSheet): string | undefined {
+  if (!spell.damageDice) return undefined;
+  const level = caster.level;
+  const steps = Object.keys(spell.cantripDice || {}).map(Number).filter((l) => l <= level);
+  if (steps.length > 0) return spell.cantripDice![Math.max(...steps)];
+  return scaleCantripDiceForLevel(spell.damageDice, level);
+}
+
 export function resolveSpellCast(
   caster: ActorSheet,
   spell: ActorSpellEntry,
@@ -838,26 +936,27 @@ export function resolveSpellCast(
   logs: CombatLogEntry[];
   pendingPrompt?: PendingCheckPrompt;
   appliedEffects?: { targetTokenIds: string[]; effect: ActiveEffect }[];
+  /** Damage that needs no roll to hit, such as Magic Missile, split between its targets. */
+  autoHits?: { tokenId: string; amount: number; damageType: DamageType }[];
+  reactionPrompts?: ReactionPrompt[];
 } {
   const dc = getSpellSaveDc(caster);
   const atkBonus = getSpellAttackBonus(caster);
   const logs: CombatLogEntry[] = [];
 
-  // Scale damage/heal dice with upcast
+  // Scale damage and healing with the slot level, and cantrips with the caster's level
   const castLevel = options.slotLevel ?? spell.level;
-  const upcastSteps = Math.max(0, castLevel - spell.level);
-  const scaledDmgDice =
-    spell.damageDice && spell.upcastDice && upcastSteps > 0
-      ? `${spell.damageDice}+${upcastSteps}x(${spell.upcastDice})`.replace(
-          /(\d+)x\((\d+)d(\d+)(?:\+(\d+))?\)/g,
-          (_, steps, cnt, s, flat) =>
-            `${Number(steps) * Number(cnt)}d${s}${flat ? `+${Number(steps) * Number(flat)}` : ''}`
-        )
-      : spell.damageDice;
+  const upcastSteps = Math.floor(Math.max(0, castLevel - spell.level) / (spell.upcastEvery || 1));
+  const upcast = (dice: string | undefined) =>
+    dice && spell.upcastDice && upcastSteps > 0 ? `${dice}+${multiplyDice(spell.upcastDice, upcastSteps)}` : dice;
+  const scaledDmgDice = spell.level === 0 ? cantripDamageDice(spell, caster) : upcast(spell.damageDice);
 
   // Healing spell
   if (spell.healDice) {
-    const healRoll = rollDiceExpression(spell.healDice, {
+    const healMod = healAddsSpellMod(spell)
+      ? abilityMod(getEffectiveAbilities(caster)[caster.spellcastingAbility || 'wis'])
+      : 0;
+    const healRoll = rollDiceExpression(`${upcast(spell.healDice)}${healMod ? formatSigned(healMod) : ''}`, {
       label: `${spell.name} Heal`,
       actorName: caster.name,
       rng: options.rng,
@@ -869,7 +968,7 @@ export function resolveSpellCast(
       actorTokenId: options.casterTokenId,
       kind: 'heal',
       title: `${caster.name} casts ${spell.name} (Heal)`,
-      body: `Restored ${healRoll.total} HP${targets.length ? ` to ${targets.map((t) => t.actor.name).join(', ')}` : ''}`,
+      body: `Restored ${healRoll.total} HP${upcastSteps > 0 ? ` with a level ${castLevel} slot` : ''}${targets.length ? ` to ${targets.map((t) => t.actor.name).join(', ')}` : ''}`,
       roll: healRoll,
     });
     return { logs };
@@ -877,6 +976,7 @@ export function resolveSpellCast(
 
   // Spell Attack
   if (spell.attackType) {
+    const reactionPrompts: ReactionPrompt[] = [];
     for (const t of targets) {
       const actionLike: MonsterAction = {
         id: spell.spellId,
@@ -893,8 +993,9 @@ export function resolveSpellCast(
         rng: options.rng,
       });
       logs.push(res.log);
+      reactionPrompts.push(...res.reactionPrompts);
     }
-    return { logs };
+    return { logs, reactionPrompts };
   }
 
   // Save-based Spell (Single or AoE!)
@@ -931,6 +1032,7 @@ export function resolveSpellCast(
       halfOnSuccess: spell.halfOnSave,
       conditionOnFail: spell.conditionOnFail,
       conditionDuration: spell.conditionDuration,
+      repeatSaveTiming: spell.autoTriggers?.some((t) => t.repeatSaveEndOfTurn) ? 'end_of_turn' : undefined,
       targets: promptTargets,
       createdAt: Date.now(),
     };
@@ -962,10 +1064,19 @@ export function resolveSpellCast(
       actorName: caster.name,
       kind: 'spell',
       title: `${caster.name} casts ${spell.name}`,
-      body: `Hits automatically: ${roll.total} ${spell.damageType || 'force'}`,
+      body: `Hits automatically: ${roll.total} ${spell.damageType || 'force'}${targets.length ? ` to ${targets.map((t) => t.actor.name).join(', ')}` : ''}`,
       roll,
     });
-    return { logs };
+    const share = Math.floor(roll.total / Math.max(1, targets.length));
+    const rest = roll.total - share * targets.length;
+    return {
+      logs,
+      autoHits: targets.map((t, i) => ({
+        tokenId: t.tokenId,
+        amount: share + (i < rest ? 1 : 0),
+        damageType: spell.damageType || 'force',
+      })),
+    };
   }
 
   if (spell.grantsEffect) {
@@ -1132,7 +1243,8 @@ export function buildTurnTransitionChecks(
     });
 
     // Death Saving Throw at 0 HP
-    if (actor.hp === 0 && actor.kind === 'pc') {
+    const settled = actor.deathSaves.successes >= 3 || actor.deathSaves.failures >= 3;
+    if (actor.hp === 0 && actor.kind === 'pc' && !settled) {
       prompts.push({
         id: `death-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         title: `Death Saving Throw (${actor.name})`,
@@ -1156,7 +1268,15 @@ export function buildTurnTransitionChecks(
         checkType: 'save',
         dc: cond.repeatSave.dc,
         ability: cond.repeatSave.ability,
-        targets: [{ tokenId, tokenName: actor.name, ability: cond.repeatSave.ability, dc: cond.repeatSave.dc }],
+        targets: [
+          {
+            tokenId,
+            tokenName: actor.name,
+            ability: cond.repeatSave.ability,
+            dc: cond.repeatSave.dc,
+            endsConditionOnPass: cond.name,
+          },
+        ],
         createdAt: Date.now(),
       });
     }
@@ -1176,6 +1296,7 @@ export function buildTurnTransitionChecks(
             ability: cond.escapeCheck.ability,
             skill: cond.escapeCheck.skill,
             dc: cond.escapeCheck.dc,
+            endsConditionOnPass: cond.name,
           },
         ],
         createdAt: Date.now(),

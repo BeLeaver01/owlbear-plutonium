@@ -174,3 +174,32 @@ export function evaluateAurasForTurn(
 
   return { prompts, tempHpGrants };
 }
+
+/**
+ * The square closest to `start` that no token stands on, searched in growing rings.
+ * `cells` is the width of the new token in squares.
+ */
+export function findFreePosition(
+  start: { x: number; y: number },
+  cells: number,
+  occupied: { x: number; y: number; cells: number }[],
+  cellPx: number,
+  isAllowed: (p: { x: number; y: number }) => boolean = () => true
+): { x: number; y: number } {
+  const isFree = (p: { x: number; y: number }) =>
+    isAllowed(p) &&
+    occupied.every((o) => {
+      const minGap = ((o.cells + cells) / 2) * cellPx - 1;
+      return Math.abs(o.x - p.x) >= minGap || Math.abs(o.y - p.y) >= minGap;
+    });
+  for (let ring = 0; ring <= 30; ring++) {
+    for (let row = -ring; row <= ring; row++) {
+      for (let col = -ring; col <= ring; col++) {
+        if (Math.max(Math.abs(row), Math.abs(col)) !== ring) continue;
+        const p = { x: Math.round(start.x + col * cellPx), y: Math.round(start.y + row * cellPx) };
+        if (isFree(p)) return p;
+      }
+    }
+  }
+  return start;
+}

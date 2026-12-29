@@ -13,6 +13,8 @@ import {
   Upload,
   Volume2,
   Settings,
+  ShieldCheck,
+  Crosshair,
 } from 'lucide-react';
 import { useCompendiumCategory } from '../../data/compendiumHooks';
 import {
@@ -203,6 +205,45 @@ export const DmToolsView: React.FC = () => {
           <div className="space-y-4">
             {/* Quick Toggles */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3 cursor-pointer">
+                <div>
+                  <div className="flex items-center gap-2 font-bold">
+                    <Swords className="h-4 w-4 text-rose-400" /> Apply damage automatically
+                  </div>
+                  <div className="text-[10px] text-slate-400">On: damage and failed saves apply at once, with Undo in the log. Off: the GM confirms each one.</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.damageMode !== 'confirm'}
+                  onChange={(e) => updateSettings({ damageMode: e.target.checked ? 'auto' : 'confirm' })}
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3 cursor-pointer">
+                <div>
+                  <div className="flex items-center gap-2 font-bold">
+                    <ShieldCheck className="h-4 w-4 text-emerald-400" /> Players must stay within the limits
+                  </div>
+                  <div className="text-[10px] text-slate-400">On: range, spell slots, actions and multiclass rules stop players until the GM allows it. Off: they only get a warning.</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.enforceLimits !== false}
+                  onChange={(e) => updateSettings({ enforceLimits: e.target.checked })}
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3 cursor-pointer">
+                <div>
+                  <div className="flex items-center gap-2 font-bold">
+                    <Crosshair className="h-4 w-4 text-sky-400" /> Target by clicking tokens
+                  </div>
+                  <div className="text-[10px] text-slate-400">Selecting an opposing token on the map also marks it as the target.</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.autoTargetOnSelect}
+                  onChange={(e) => updateSettings({ autoTargetOnSelect: e.target.checked })}
+                />
+              </label>
               <label className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 p-3 cursor-pointer">
                 <div className="flex items-center gap-2 font-bold">
                   <Ruler className="h-4 w-4 text-sky-400" /> Metric Converter (m/kg)

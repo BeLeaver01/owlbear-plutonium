@@ -158,6 +158,10 @@ export function applyPolymorph(
     formName: form.name,
     formTokenUrl: form.tokenUrl,
   };
+  const is2024 = actor.edition === '2024';
+  const hpModel = is2024 && mode === 'wild_shape' ? 'own' : is2024 && mode === 'polymorph' ? 'temp' : 'form';
+  const druid = actor.classes.find((c) => c.className === 'Druid');
+  const wildShapeTempHp = (druid?.level ?? actor.level) * (/moon/i.test(druid?.subclass || '') ? 3 : 1);
 
   const nextAbilities: AbilityScores =
     mode === 'wild_shape'
@@ -177,13 +181,13 @@ export function applyPolymorph(
     size: form.size,
     ac: form.ac,
     acBaseOverride: form.ac,
-    hp: form.hp,
-    maxHp: form.hp,
-    tempHp: 0,
+    hp: hpModel === 'form' ? form.hp : actor.hp,
+    maxHp: hpModel === 'form' ? form.hp : actor.maxHp,
+    tempHp: hpModel === 'form' ? 0 : Math.max(actor.tempHp, hpModel === 'own' ? wildShapeTempHp : form.hp),
     speed: form.speed,
     abilities: nextAbilities,
     actions: form.actions.map((a) => ({ ...a })),
-    polymorph: { ...backup, mode, formName: form.name },
+    polymorph: { ...backup, mode, formName: form.name, hpModel },
     updatedAt: Date.now(),
   };
 }
@@ -191,16 +195,16 @@ export function applyPolymorph(
 export function restoreTransformation(actor: ActorSheet): ActorSheet {
   if (!actor.polymorph) return actor;
   const p = actor.polymorph;
-  // Carry over excess damage if form dropped below 0 (handled as caller passes damage or keeps original HP)
+  const ownHp = Boolean(p.hpModel && p.hpModel !== 'form');
   return {
     ...actor,
     name: p.originalName,
     size: p.originalSize,
     ac: p.originalAc,
     acBaseOverride: actor.kind === 'npc' ? p.originalAc : undefined,
-    hp: p.originalHp,
+    hp: ownHp ? Math.min(actor.hp, p.originalMaxHp) : p.originalHp,
     maxHp: p.originalMaxHp,
-    tempHp: p.originalTempHp,
+    tempHp: p.hpModel === 'temp' ? 0 : ownHp ? actor.tempHp : p.originalTempHp,
     speed: p.originalSpeed,
     abilities: { ...p.originalAbilities },
     actions: [...p.originalActions],

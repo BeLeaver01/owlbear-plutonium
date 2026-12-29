@@ -1632,7 +1632,13 @@ describe('v1.5.0 Full Tabletop Automation Parity', () => {
   it('triggers Counterspell within 60 ft (spends Lv3 slot & dismisses prompt) and deduped Opportunity Attack on moveToken', async () => {
     const { useAppStore } = await import('../store/useAppStore');
     useAppStore.getState().switchScene('scene-v13-arena');
-    useAppStore.setState({ pendingPrompts: [], pendingReactions: [] });
+    // It is the Lich's turn, and nobody has used their reaction yet this round.
+    useAppStore.setState((st) => ({
+      pendingPrompts: [],
+      pendingReactions: [],
+      combat: { ...st.combat, turnIndex: st.combat.order.findIndex((o) => o.tokenId === 'tok-dread-lich') },
+      actors: Object.fromEntries(Object.entries(st.actors).map(([id, a]) => [id, { ...a, turnUsage: undefined }])),
+    }));
 
     const s = useAppStore.getState();
     const lichTok = s.tokens.find((t) => t.id === 'tok-dread-lich')!;

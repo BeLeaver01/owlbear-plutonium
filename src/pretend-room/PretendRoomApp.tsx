@@ -41,6 +41,7 @@ export const PretendRoomApp: React.FC = () => {
   const switchScene = useAppStore((s) => s.switchScene);
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
+  const targetFromSelection = useAppStore((s) => s.targetFromSelection);
   const togglePause = useAppStore((s) => s.togglePause);
   const tokens = useAppStore((s) => s.tokens);
   const actors = useAppStore((s) => s.actors);
@@ -107,6 +108,7 @@ export const PretendRoomApp: React.FC = () => {
     if (pendingMapPlacement) return;
     e.stopPropagation();
     setSelectedTokenId(tokenId);
+    targetFromSelection([tokenId]);
     const tok = tokens.find((t) => t.id === tokenId);
     if (!tok) return;
     if (!isGm && (settings.paused || tok.locked)) return;

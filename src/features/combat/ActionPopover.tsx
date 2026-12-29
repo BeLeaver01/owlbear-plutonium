@@ -46,6 +46,8 @@ export const ActionPopover: React.FC = () => {
   const pendingPrompts = useAppStore((s) => s.pendingPrompts);
   const pendingReactions = useAppStore((s) => s.pendingReactions);
   const resolveReactionPrompt = useAppStore((s) => s.resolveReactionPrompt);
+  const overrideRequests = useAppStore((s) => s.overrideRequests);
+  const resolveOverrideRequest = useAppStore((s) => s.resolveOverrideRequest);
   const liveObrMode = useAppStore((s) => s.liveObrMode);
   const obrRole = useAppStore((s) => s.obrRole);
   const obrPlayerId = useAppStore((s) => s.obrPlayerId);
@@ -86,8 +88,15 @@ export const ActionPopover: React.FC = () => {
   const unresolvedReactions = getVisiblePendingReactions(pendingReactions, actors, role, activePlayerId);
   const visiblePrompts = getVisiblePendingPrompts(pendingPrompts, tokens, actors, role, activePlayerId);
   const visibleLogs = logs.filter((l) => isGm || !l.isHidden);
-  const activePromptCount = visiblePrompts.length + unresolvedReactions.length;
+  const activePromptCount = visiblePrompts.length + unresolvedReactions.length + (isGm ? overrideRequests.length : 0);
   const brandLabel = settings.streamerMode ? 'SRD Companion' : 'Plutonium OBR';
+  const canEdit = (actorId: string | undefined) => {
+    const actor = actorId ? actors[actorId] : undefined;
+    return Boolean(actor && canEditActor(actor, role, activePlayerId, settings.paused));
+  };
+  const currentTok = tokens.find((t) => t.id === combat.order[combat.turnIndex]?.tokenId);
+  const isMyTurn = combat.active && canEdit(currentTok?.metadata.actorId as string | undefined);
+  const openOverrides = isGm ? overrideRequests : [];
   const missingFromInit = tokens.filter((t) => !combat.order.some((o) => o.tokenId === t.id));
 
   const installedSlugs = new Set(books.map((b) => b.slug).filter(Boolean));
@@ -144,7 +153,7 @@ export const ActionPopover: React.FC = () => {
       </div>
 
       {/* Quick Feature Launchers */}
-      <div className="grid grid-cols-6 gap-1 border-b border-slate-800 bg-slate-950/50 p-1.5 text-[10px]">
+      <div className={`grid ${isGm ? 'grid-cols-6' : 'grid-cols-4'} gap-1 border-b border-slate-800 bg-slate-950/50 p-1.5 text-[10px]`}>
         <button
           onClick={() => openPlutoniumModal('bookshelf', setActiveModalTab)}
           className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-cyan-300 cursor-pointer"
@@ -173,20 +182,24 @@ export const ActionPopover: React.FC = () => {
           <Users className="h-3.5 w-3.5" />
           <span>PC Vault</span>
         </button>
-        <button
-          onClick={() => openPlutoniumModal('blocklist', setActiveModalTab)}
-          className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-amber-300 cursor-pointer"
-        >
-          <ShieldAlert className="h-3.5 w-3.5" />
-          <span>Blocklist</span>
-        </button>
-        <button
-          onClick={() => openPlutoniumModal('dm_tools', setActiveModalTab)}
-          className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-rose-300 cursor-pointer"
-        >
-          <Wrench className="h-3.5 w-3.5" />
-          <span>DM Tools</span>
-        </button>
+        {isGm && (
+          <>
+            <button
+              onClick={() => openPlutoniumModal('blocklist', setActiveModalTab)}
+              className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-amber-300 cursor-pointer"
+            >
+              <ShieldAlert className="h-3.5 w-3.5" />
+              <span>Blocklist</span>
+            </button>
+            <button
+              onClick={() => openPlutoniumModal('dm_tools', setActiveModalTab)}
+              className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-rose-300 cursor-pointer"
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              <span>DM Tools</span>
+            </button>
+          </>
+        )}
       </div>
 
       {missingSyncedSlugs.length > 0 && (
@@ -247,6 +260,30 @@ export const ActionPopover: React.FC = () => {
 
       {/* Main Content */}
       <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
+        {/* Things players tried that a limit blocks */}
+        {openOverrides.map((o) => (
+          <div key={o.id} className="rounded-lg border border-rose-500/60 bg-rose-500/10 p-2.5 space-y-1.5">
+            <div className="text-[11px] font-bold text-rose-200">
+              ✋ {o.actorName} wants to use {o.label}
+            </div>
+            <div className="text-[11px] text-slate-300 leading-snug">{o.reasons.join(' • ')}</div>
+            <div className="flex gap-1.5 pt-0.5">
+              <button
+                onClick={() => resolveOverrideRequest(o.id, true)}
+                className="flex-1 rounded-md bg-emerald-600 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-500 cursor-pointer"
+              >
+                Allow
+              </button>
+              <button
+                onClick={() => resolveOverrideRequest(o.id, false)}
+                className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 cursor-pointer"
+              >
+                Deny
+              </button>
+            </div>
+          </div>
+        ))}
+
         {/* Pending Reaction Prompts (Relentless Endurance / Stone's Endurance / Halfling Lucky) */}
         {unresolvedReactions.map((rxn) => (
           <div
@@ -384,20 +421,24 @@ export const ActionPopover: React.FC = () => {
           <>
             {/* Combat controls */}
             <div className="flex items-center gap-1.5">
-              <button
-                onClick={rollInitiativeAll}
-                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-slate-800 py-1.5 text-[11px] font-semibold hover:bg-slate-700 cursor-pointer"
-              >
-                <Dices className="h-3.5 w-3.5 text-sky-400" />
-                Roll All Init
-              </button>
-              <button
-                onClick={nextTurn}
-                className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-sky-600 py-1.5 text-[11px] font-bold text-white hover:bg-sky-500 cursor-pointer"
-              >
-                <SkipForward className="h-3.5 w-3.5" />
-                Next Turn
-              </button>
+              {isGm && (
+                <button
+                  onClick={rollInitiativeAll}
+                  className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-slate-800 py-1.5 text-[11px] font-semibold hover:bg-slate-700 cursor-pointer"
+                >
+                  <Dices className="h-3.5 w-3.5 text-sky-400" />
+                  Roll All Init
+                </button>
+              )}
+              {(isGm || isMyTurn) && (
+                <button
+                  onClick={nextTurn}
+                  className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-sky-600 py-1.5 text-[11px] font-bold text-white hover:bg-sky-500 cursor-pointer"
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                  {isGm ? 'Next Turn' : 'End My Turn'}
+                </button>
+              )}
               {isGm && (
                 <button
                   onClick={toggleLairAction}
@@ -626,14 +667,16 @@ export const ActionPopover: React.FC = () => {
 
         {tab === 'log' && (
           <div className="space-y-2">
-            <div className="flex justify-end">
-              <button
-                onClick={clearLogs}
-                className="inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-rose-300 cursor-pointer"
-              >
-                <Trash2 className="h-3 w-3" /> Clear Log
-              </button>
-            </div>
+            {isGm && (
+              <div className="flex justify-end">
+                <button
+                  onClick={clearLogs}
+                  className="inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-rose-300 cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" /> Clear Log
+                </button>
+              </div>
+            )}
             {visibleLogs.map((log) => (
               <div
                 key={log.id}
@@ -651,7 +694,7 @@ export const ActionPopover: React.FC = () => {
                     {log.title}
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {log.undoSnapshot && !log.undoSnapshot.undone && (
+                    {log.undoSnapshot && !log.undoSnapshot.undone && canEdit(log.undoSnapshot.actorId) && (
                       <button
                         onClick={() => undoCombatLog(log.id)}
                         className="rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[9px] font-bold text-cyan-200 hover:bg-cyan-500/30 cursor-pointer"
@@ -678,7 +721,7 @@ export const ActionPopover: React.FC = () => {
                     </span>
                   </div>
                 )}
-                {log.attackSummary && (log.attackSummary.hit || log.attackSummary.grazeApplied) && !log.attackSummary.applied && !log.attackSummary.blockedByShield && (
+                {isGm && log.attackSummary && (log.attackSummary.hit || log.attackSummary.grazeApplied) && !log.attackSummary.applied && !log.attackSummary.blockedByShield && (
                   <div className="flex gap-1 pt-1">
                     <button
                       onClick={() => applyAttackDamageFromLog(log.id, 1)}
