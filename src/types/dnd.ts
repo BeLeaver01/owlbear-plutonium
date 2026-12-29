@@ -577,7 +577,9 @@ export interface ActiveEffectModifier {
     // A creature that hits this one in melee takes this damage: "2d4 necrotic"
     | 'melee_thorns'
     /** 2 for Half Cover, 5 for Three-Quarters Cover. */
-    | 'cover';
+    | 'cover'
+    /** Melee weapon attacks may use this ability. */
+    | 'weapon_ability';
   value: number | string; // supports numbers, formulas like "+1d4", or tags like "fire"/"save_poison"
   /** The roll must carry every one of these tags, e.g. ["weapon", "str"]. Such modifiers never count in general totals. */
   only?: string[];

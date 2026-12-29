@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, Wand2, RotateCcw } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { useCompendiumCategory } from '../../data/compendiumHooks';
+import { isWildShapeForm } from '../../rules/characterBuilders';
 import type { Monster5e } from '../../types/dnd';
 
 export const PolymorphModal: React.FC = () => {
@@ -11,9 +12,13 @@ export const PolymorphModal: React.FC = () => {
   const setPolymorphTokenId = useAppStore((s) => s.setPolymorphTokenId);
   const polymorphToken = useAppStore((s) => s.polymorphToken);
   const restoreTokenForm = useAppStore((s) => s.restoreTokenForm);
+  const action = useAppStore((s) => s.polymorphAction);
+  const useAction = useAppStore((s) => s.useActorResourceAction);
   const { items: monsters } = useCompendiumCategory<Monster5e>('monster');
 
-  const [mode, setMode] = useState<'wild_shape' | 'polymorph' | 'custom'>('wild_shape');
+  const [picked, setMode] = useState<'wild_shape' | 'polymorph' | 'custom'>('wild_shape');
+  // Opened by the Wild Shape button: only forms the druid may take, and it spends a use.
+  const mode = action ? 'wild_shape' : picked;
   const [search, setSearch] = useState('');
 
   if (!tokenId) return null;
@@ -24,6 +29,7 @@ export const PolymorphModal: React.FC = () => {
   const q = search.trim().toLowerCase();
   const forms = monsters
     .filter((m) => (mode === 'wild_shape' ? m.type.toLowerCase().includes('beast') : true))
+    .filter((m) => !action || isWildShapeForm(actor, m))
     .filter((m) => !q || m.name.toLowerCase().includes(q) || m.source.toLowerCase().includes(q))
     .slice(0, 80);
 
@@ -62,7 +68,7 @@ export const PolymorphModal: React.FC = () => {
               { id: 'wild_shape', label: 'Wild Shape (keep INT/WIS/CHA)' },
               { id: 'polymorph', label: 'Polymorph (replace everything)' },
               { id: 'custom', label: 'Custom' },
-            ].map((m) => (
+            ].filter((m) => !action || m.id === 'wild_shape').map((m) => (
               <button
                 key={m.id}
                 onClick={() => setMode(m.id as typeof mode)}
@@ -85,6 +91,7 @@ export const PolymorphModal: React.FC = () => {
           />
 
           <div className="max-h-64 overflow-y-auto space-y-1.5">
+            {forms.length === 0 && <p className="text-xs text-slate-400">No form fits. Import a monster book with more Beasts, or change the search.</p>}
             {forms.map((form) => (
               <div
                 key={form.id}
@@ -100,8 +107,9 @@ export const PolymorphModal: React.FC = () => {
                 </div>
                 <button
                   onClick={() => {
-                    polymorphToken(tokenId, form, mode);
                     setPolymorphTokenId(null);
+                    if (action) useAction(tokenId, action, { form });
+                    else polymorphToken(tokenId, form, mode);
                   }}
                   className="rounded-lg bg-purple-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-purple-500 cursor-pointer"
                 >

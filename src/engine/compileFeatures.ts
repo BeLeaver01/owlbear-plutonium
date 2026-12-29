@@ -10,7 +10,7 @@ import type {
   TurnLimit,
 } from '../types/dnd';
 import { rulesForClass } from '../data/rulebook';
-import { amountOf, diceOf, type Amount, type DiceText, type FormulaVars } from './formula';
+import { amountOf, diceOf, evalFormula, type Amount, type DiceText, type FormulaVars } from './formula';
 import type {
   AuraRule, FeatureRule, HitRule, ReactionRule, RuleButton, RuleCondition, RuleEffect, RuleModifier, RuleOption, RuleParts,
   RulePool, RuleSave, SpellRule, TurnRule,
@@ -96,6 +96,14 @@ export function meets(actor: ActorSheet, condition: RuleCondition): boolean {
   }
   if (condition.startsWith('slot-spent:')) return actor.spellSlots.some((p) => p.level === Number(condition.slice(11)) && !p.isPact && p.current < p.max);
   if (condition.startsWith('slot:')) return actor.spellSlots.some((p) => p.level === Number(condition.slice(5)) && !p.isPact && p.current > 0);
+  if (condition.startsWith('level:')) {
+    const [, className, level] = condition.split(':');
+    return actor.classes.some((c) => same(c.className, className) && c.level >= Number(level));
+  }
+  if (condition.startsWith('chose:')) {
+    const [, featureId, option] = condition.split(':');
+    return (actor.featureChoices?.[featureId] || []).includes(option);
+  }
   switch (condition) {
     case 'conscious': return actor.hp > 0 && !actor.conditions.some((c) => c.name.toLowerCase() === 'unconscious');
     case 'no-armor': return !wears(actor, (k) => k !== 'shield');
@@ -196,6 +204,9 @@ export const castingAbilityOf = (actor: ActorSheet, className: string): AbilityK
 
 const isFormula = (text: string) => /^[-+*/(),.\d\s]*(?:(?:lv|tl|pb|str|dex|con|int|wis|cha|cast|max|min|ceil|floor)[-+*/(),.\d\s]*)+$/.test(text);
 
+/** Here "wis" is the name of an ability, not a number. */
+const ABILITY_NAMED = new Set<string>(['save_prof', 'weapon_ability']);
+
 /** Turns a rule's modifier into the plain kind that effects and items use. */
 export function resolveModifier(m: RuleModifier, vars: FormulaVars, chosen?: string): ActiveEffectModifier {
   const { when: _when, value, ...rest } = m;
@@ -205,8 +216,7 @@ export function resolveModifier(m: RuleModifier, vars: FormulaVars, chosen?: str
     return resolveModifier({ ...m, value: step }, vars, chosen);
   }
   if (typeof value === 'string' && value.includes('{')) return { ...rest, value: diceOf(value, vars) };
-  // "wis" is the name of a save here, not a number.
-  if (typeof value === 'string' && m.target !== 'save_prof' && isFormula(value)) return { ...rest, value: amountOf(value, vars) };
+  if (typeof value === 'string' && !ABILITY_NAMED.has(m.target) && isFormula(value)) return { ...rest, value: amountOf(value, vars) };
   return { ...rest, value };
 }
 
@@ -313,7 +323,7 @@ export function buildEffect(
     source: source.name,
     enabled: true,
     durationRounds: effect.rounds,
-    modifiers: effect.mods.map((m) => resolveModifier(m, source.vars, source.chosen)),
+    modifiers: effect.mods.filter((m) => (m.when || []).every((w) => meets(source.actor, w))).map((m) => resolveModifier(m, source.vars, source.chosen)),
     once: effect.once,
     endsWhen: effect.endsWhen,
     untilTurnOf: turnLimit(source.actor.id, effect.untilMyTurn),
@@ -342,11 +352,13 @@ export function armedLabel(o: Owned<HitRule | SpellRule>): string {
   const hit = o.it as HitRule;
   const parts: string[] = [];
   if (hit.dice) parts.push(diceOf(hit.dice, o.vars));
-  const cost = o.it.poolCost ? amountOf(o.it.poolCost, o.vars) : o.it.pool ? 1 : 0;
+  // Some costs depend on the slot the spell will be cast with.
+  const bySlot = typeof o.it.poolCost === 'string' && /slot/.test(o.it.poolCost);
+  const cost = bySlot ? 0 : o.it.poolCost ? amountOf(o.it.poolCost, o.vars) : o.it.pool ? 1 : 0;
   if (hit.takesDice) parts.push(`-${hit.takesDice.dice}d6`);
   if (hit.slotDice) parts.push(slotDiceAt(hit.slotDice, hit.slotLevel || 1));
   const name = label(o.it.name, parts.filter((p) => !p.startsWith('-')).join('+'));
-  const paid = [cost ? `${cost} ${cost === 1 ? 'use' : 'points'}` : '', hit.slotLevel ? `level ${hit.slotLevel} slot` : '', hit.usesBonus ? 'Bonus Action' : '', ...parts.filter((p) => p.startsWith('-'))].filter(Boolean);
+  const paid = [bySlot ? 'points equal to the spell level' : '', cost ? `${cost} ${cost === 1 ? 'use' : 'points'}` : '', hit.slotLevel ? `level ${hit.slotLevel} slot` : '', hit.usesBonus ? 'Bonus Action' : '', ...parts.filter((p) => p.startsWith('-'))].filter(Boolean);
   return paid.length > 0 ? `${name} • ${paid.join(', ')}` : name;
 }
 
@@ -380,6 +392,12 @@ export function unarmedStrike(actor: ActorSheet, scores: AbilityScores, options:
   };
 }
 
+/** "2d8+3" stays as it is, or becomes "19" when every die counts as its highest number. */
+function healingText(dice: string, maxed: boolean): string {
+  if (!maxed) return dice;
+  return String(evalFormula(dice.replace(/(\d+)d(\d+)/g, '$1*$2'), {}));
+}
+
 const buttonCache = new WeakMap<ActorSheet, MonsterAction[]>();
 
 /** The buttons a character's features give, in the same form as every other action. */
@@ -400,7 +418,7 @@ export function featureActions(actor: ActorSheet): MonsterAction[] {
       name: b.name,
       category: b.cost === 'none' ? 'trait' : b.cost,
       resourceId: b.pool,
-      healDice: b.heal ? diceOf(b.heal, vars) : undefined,
+      healDice: b.heal ? healingText(diceOf(b.heal, vars), Boolean(b.healMaxedBy && compiled.features.some((f) => f.rule.id === b.healMaxedBy))) : undefined,
       tempHpDice: b.tempHp ? diceOf(b.tempHp, vars) : undefined,
       damageDice: b.save?.dice ? diceOf(b.save.dice, vars) : b.roll ? diceOf(b.roll, vars) : undefined,
       damageTypes: b.types,

@@ -1,4 +1,5 @@
 import type {
+  AbilityKey,
   ActorSheet,
   Currency,
   InventoryItem,
@@ -286,6 +287,8 @@ export function buildWeaponActionsFromInventory(actor: ActorSheet): MonsterActio
   const atkExtra = getFlatModifierBonus(actor, 'attack_bonus');
   const dmgExtra = getFlatModifierBonus(actor, 'damage_bonus');
   const monkDie = collectActiveModifiers(actor).find((m) => m.target === 'monk_die')?.value as string | undefined;
+  // A warlock's pact weapon may use another ability.
+  const otherAbility = collectActiveModifiers(actor).find((m) => m.target === 'weapon_ability')?.value as AbilityKey | undefined;
   const weaponsHeld = actor.inventory.filter((i) => i.equipped && i.weapon).length;
 
   return actor.inventory
@@ -299,7 +302,8 @@ export function buildWeaponActionsFromInventory(actor: ActorSheet): MonsterActio
       const isTwoHanded = has(/two-handed/i);
       const isMonkWeapon = Boolean(monkDie) && isMonkWeaponFor(actor.edition, item.name, w, { isHeavy, isLight, isTwoHanded });
       const anyAbility = isFinesse || isMonkWeapon;
-      const mod = w.range === 'ranged' ? dexMod : anyAbility ? Math.max(strMod, dexMod) : strMod;
+      const usual = w.range === 'ranged' ? dexMod : anyAbility ? Math.max(strMod, dexMod) : strMod;
+      const mod = otherAbility && w.range === 'melee' ? Math.max(usual, abilityMod(eff[otherAbility])) : usual;
       const usesDex = w.range === 'ranged' || (anyAbility && dexMod >= strMod);
       const weaponDice = isMonkWeapon ? betterDie(w.damageDice, monkDie!) : w.damageDice;
       const mBonus = w.magicBonus ?? 0;

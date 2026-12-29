@@ -14,6 +14,7 @@ import type {
 import {
   abilityMod,
   calculateMaxHpForClass,
+  crValue,
   proficiencyBonusForLevel,
 } from '../rules/actorMath';
 import { cantripDiceAtLevel, getSpellSlotsForClassLevels, spellToActorEntry } from '../rules/spellClassRules';
@@ -139,6 +140,15 @@ export function monsterToActorSheet(
     tokenUrl: monster.tokenUrl,
     updatedAt: Date.now(),
   };
+}
+
+/** Whether a druid of this level may take the form: Challenge Rating 1/4, 1/2 from level 4, 1 from level 8, and flying from level 8. */
+export function isWildShapeForm(actor: ActorSheet, form: Pick<Monster5e, 'cr' | 'speed' | 'type'>): boolean {
+  const level = actor.classes.find((c) => c.className === 'Druid')?.level ?? 0;
+  if (!form.type.toLowerCase().includes('beast')) return false;
+  if (crValue(String(form.cr)) > (level >= 8 ? 1 : level >= 4 ? 0.5 : 0.25)) return false;
+  if (level < 8 && /fly/i.test(form.speed)) return false;
+  return !(actor.edition === '2014' && level < 4 && /swim/i.test(form.speed));
 }
 
 export function applyPolymorph(

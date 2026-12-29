@@ -1,5 +1,6 @@
 import type { Amount } from '../../engine/formula';
-import type { FeatureRule, RuleButton, RuleEffect, RuleOption, RuleParts } from '../../engine/featureTypes';
+import type { FeatureRule, HitRule, RuleButton, RuleEffect, RuleOption, RuleParts } from '../../engine/featureTypes';
+import type { DamageType } from '../../types/dnd';
 
 type Extra = RuleParts & Pick<FeatureRule, 'choice' | 'choiceOf' | 'replaces' | 'reason'>;
 
@@ -105,3 +106,16 @@ export function fightingStyle(
 
 export const RAGE = 'effect:Rage' as const;
 export const BPS = ['bludgeoning', 'piercing', 'slashing'] as const;
+
+/** Half the class level (rounded up) in spell slot levels comes back, once each Long Rest. */
+export const slotRecovery = (id: string, name: string, level: number, when: string): FeatureRule =>
+  ask(id, name, level, `${when} regain spell slots with a combined level of up to half your class level (rounded up), none above level 5. Once each Long Rest.`, {
+    reason: 'Choose all the slots at one time. The app counts the slot levels, not the rest they belong to.',
+    pools: [{ id: `res-${id}`, name: `${name} (slot levels)`, max: 'ceil(lv/2)', reset: 'long_rest' }],
+    buttons: [1, 2, 3, 4, 5].map((n) =>
+      button(`${id}-${n}`, `${name}: Level ${n} slot`, 'none', { pool: `res-${id}`, poolCost: n, regainSlot: n, when: [`slot-spent:${n}`, `pool:res-${id}:${n}`] })),
+  });
+
+/** One switch for each damage type a rule may deal. A switch stays on until it is changed. */
+export const typedHits = (id: string, name: string, types: DamageType[], rule: Omit<HitRule, 'id' | 'name'>): HitRule[] =>
+  types.map((type) => ({ ...rule, id: `${id}-${type}`, name: `${name}: ${type}`, type, armed: true, staysOn: true, group: { id, max: 1 } }));

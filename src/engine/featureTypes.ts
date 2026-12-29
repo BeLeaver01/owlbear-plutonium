@@ -20,6 +20,10 @@ export type RuleCondition =
   /** A spell slot of this level that is spent, or one that is left. */
   | `slot-spent:${number}`
   | `slot:${number}`
+  /** At least this many levels in a class: "level:Sorcerer:7". */
+  | `level:${string}:${number}`
+  /** This was chosen for a feature: "chose:blessed-strikes:potent-spellcasting". */
+  | `chose:${string}:${string}`
   | `effect:${string}`
   | `no-effect:${string}`
   // Only for attacks
@@ -97,6 +101,8 @@ export interface RuleButton {
   maxTargets?: Amount;
   rangeFt?: number;
   heal?: DiceText;
+  /** A feature that turns every die of this healing into its highest number. */
+  healMaxedBy?: string;
   tempHp?: DiceText;
   askAmount?: boolean;
   share?: boolean;
@@ -210,7 +216,7 @@ export interface SpellRule {
   /** One more target for a spell that has a single one. */
   extraTargets?: number;
   /** At most this many armed rules of the same group on one cast; more while the condition holds. */
-  group?: { id: string; max: number; more?: { when: RuleCondition; max: number } };
+  group?: { id: string; max: number; more?: { when: RuleCondition[]; max: number } };
   /** Once per turn, one armed rule costs nothing from this pool. */
   waives?: string;
   selfEffect?: RuleEffect;

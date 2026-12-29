@@ -15,7 +15,7 @@ const poolMax = (a: ActorSheet, id: string) => a.resources!.find((r) => r.id ===
 const firstPicks = (rules: FeatureRule[]) =>
   Object.fromEntries(rules.filter((r) => r.choice).map((r) => {
     const { options, from, list } = r.choice!;
-    const all = options?.map((o) => o.id) || list || (from === 'damage-types' ? ['fire', 'cold', 'acid', 'thunder'] : ['stealth', 'perception', 'arcana', 'athletics']);
+    const all = options?.map((o) => o.id) || list || (from === 'my-spells' ? ['Shield', 'Haste'] : from === 'damage-types' ? ['fire', 'cold', 'acid', 'thunder'] : ['stealth', 'perception', 'arcana', 'athletics']);
     return [r.id, all.slice(0, 20)];
   }));
 
@@ -70,8 +70,8 @@ describe('Class tables', () => {
   it('number of attacks', () => {
     for (const edition of ['2014', '2024'] as const) {
       expect(attacks('Fighter', edition)).toEqual(steps([1, 1], [5, 2], [11, 3], [20, 4]));
-      for (const c of ['Barbarian', 'Monk']) expect(attacks(c, edition)).toEqual(steps([1, 1], [5, 2]));
-      expect(attacks('Rogue', edition)).toEqual(steps([1, 1]));
+      for (const c of ['Barbarian', 'Monk', 'Paladin', 'Ranger']) expect(attacks(c, edition)).toEqual(steps([1, 1], [5, 2]));
+      for (const c of ['Rogue', 'Bard', 'Cleric', 'Druid', 'Sorcerer', 'Warlock', 'Wizard']) expect(attacks(c, edition), c).toEqual(steps([1, 1]));
     }
   });
 
@@ -86,5 +86,39 @@ describe('Class tables', () => {
       expect(table('Monk', edition, 'res-ki-points')).toEqual([0, ...LEVELS.slice(1)]);
       expect(table('Rogue', edition, 'res-stroke-of-luck')).toEqual(steps([20, 1]));
     }
+  });
+
+  it('uses of the half and full casters', () => {
+    const half = LEVELS.map((l) => Math.ceil(l / 2));
+    for (const edition of ['2014', '2024'] as const) {
+      expect(table('Paladin', edition, 'res-lay-on-hands')).toEqual(LEVELS.map((l) => l * 5));
+      expect(table('Sorcerer', edition, 'res-sorcery-points')).toEqual([0, ...LEVELS.slice(1)]);
+      expect(table('Wizard', edition, 'res-arcane-recovery')).toEqual(half);
+      expect(table('Bard', edition, 'res-bardic-insp')).toEqual(steps([1, 3]));
+    }
+    expect(table('Paladin', '2024', 'res-channel-divinity-paladin')).toEqual(steps([3, 2], [11, 3]));
+    expect(table('Paladin', '2014', 'res-channel-divinity-paladin', 'Oath of Devotion')).toEqual(steps([3, 1]));
+    expect(table('Cleric', '2024', 'res-channel-divinity')).toEqual(steps([2, 2], [6, 3], [18, 4]));
+    expect(table('Cleric', '2014', 'res-channel-divinity')).toEqual(steps([2, 1], [6, 2], [18, 3]));
+    expect(table('Druid', '2024', 'res-wild-shape')).toEqual(steps([2, 2], [6, 3], [17, 4]));
+    expect(table('Druid', '2014', 'res-wild-shape').slice(0, 19)).toEqual(steps([2, 2]).slice(0, 19));
+    expect(table('Sorcerer', '2024', 'res-innate-sorcery')).toEqual(steps([1, 2]));
+  });
+
+  it('choices grow with the level', () => {
+    const picks = (className: string, edition: '2014' | '2024', id: string) =>
+      LEVELS.map((l) => compileFeatures(at(className, edition, l)).features.find((f) => f.rule.id === id)?.toPick ?? 0);
+    expect(picks('Warlock', '2024', 'eldritch-invocations')).toEqual(steps([1, 1], [2, 3], [5, 5], [7, 6], [9, 7], [12, 8], [15, 9], [18, 10]));
+    expect(picks('Warlock', '2014', 'eldritch-invocations')).toEqual(steps([2, 2], [5, 3], [7, 4], [9, 5], [12, 6], [15, 7], [18, 8]));
+    expect(picks('Sorcerer', '2024', 'metamagic')).toEqual(steps([2, 2], [10, 4], [17, 6]));
+    expect(picks('Sorcerer', '2014', 'metamagic')).toEqual(steps([3, 2], [10, 3], [17, 4]));
+    expect(picks('Bard', '2024', 'expertise')).toEqual(steps([2, 2], [9, 4]));
+    expect(picks('Bard', '2014', 'expertise')).toEqual(steps([3, 2], [10, 4]));
+    expect(picks('Ranger', '2014', 'favored-enemy')).toEqual(steps([1, 1], [6, 2], [14, 3]));
+  });
+
+  it('has all twelve classes with their free subclass in both editions', () => {
+    expect(RULEBOOK).toHaveLength(24);
+    for (const c of RULEBOOK) expect(c.subclasses, `${c.className} ${c.edition}`).toHaveLength(1);
   });
 });

@@ -936,6 +936,8 @@ export interface ActOptions {
   damageType?: DamageType;
   /** How much of a pool to spend, for features that let the player choose. */
   amount?: number;
+  /** The form picked for a shape change. */
+  form?: Monster5e;
 }
 
 interface NewResults {
@@ -990,6 +992,8 @@ interface AppState {
   activeSheetTokenId: string | null;
   activeModalTab: ModalTab | null;
   polymorphTokenId: string | null;
+  /** The feature button that opened the window for choosing a form. */
+  polymorphAction?: MonsterAction;
   vaultEntries: CharacterVaultEntry[];
   journals: JournalEntry[];
   entitiesVersion: number;
@@ -1677,6 +1681,49 @@ export const useAppStore = create<AppState>((set, get) => {
     if (command) get().requestGmCommand(command);
   };
 
+  /** Gives a creature another form: its numbers, size and picture. */
+  const takeForm = (tokenId: string, form: Monster5e, mode: 'wild_shape' | 'polymorph' | 'custom') => {
+    const s = get();
+    const tok = s.tokens.find((t) => t.id === tokenId);
+    const actorId = tok?.metadata?.actorId as string | undefined;
+    if (!actorId || !s.actors[actorId]) return;
+    const scale = sizeToGridCells(form.size);
+    const transformed = applyPolymorph(s.actors[actorId], form, mode);
+    if (transformed.polymorph && !transformed.polymorph.originalImage) {
+      const hosted = typeof tok?.metadata.hostedTokenUrl === 'string' ? tok.metadata.hostedTokenUrl : undefined;
+      const prevUrl = hosted || (tok?.imageUrl.startsWith('http') ? tok.imageUrl : undefined);
+      if (prevUrl) {
+        transformed.polymorph.originalImage = {
+          url: prevUrl,
+          width: 256,
+          height: 256,
+          mime: 'image/png',
+          dpi: 256,
+        };
+      }
+    }
+    const formUrl = form.tokenUrl || getHostedTokenUrl(form.type, false);
+    set({
+      actors: { ...s.actors, [actorId]: transformed },
+      tokens: s.tokens.map((t) =>
+        t.id === tokenId
+          ? {
+              ...t,
+              scale: { x: scale, y: scale },
+              imageUrl: s.liveObrMode
+                ? formUrl
+                : generateSvgTokenDataUrl({ name: form.name, type: form.type, cr: form.cr, accentColor: '#f59e0b' }),
+            }
+          : t
+      ),
+    });
+    if (s.liveObrMode) {
+      livePersistActor(tokenId, transformed);
+      liveUpdateTokenImage(tokenId, formUrl, getHostedTokenUrl(form.type, false), scale);
+    }
+    get().pushToast(tokenId, `→ ${form.name}`, 'purple');
+  };
+
   /** Carries out a button that a class feature or an ongoing spell gives. */
   const runFeatureButton = (tokenId: string, action: MonsterAction, options: ActOptions) => {
     const s = get();
@@ -1684,6 +1731,10 @@ export const useAppStore = create<AppState>((set, get) => {
     const [self] = creaturesFor([tokenId]);
     if (!self) return;
     const { actor } = self;
+    if (rule.opensForms && !options.form) {
+      set({ polymorphTokenId: tokenId, polymorphAction: action });
+      return;
+    }
     const type = options.damageType && action.damageTypes?.includes(options.damageType) ? options.damageType : action.damageType;
     const label = action.name;
     const stamp = turnStamp(s);
@@ -1795,6 +1846,7 @@ export const useAppStore = create<AppState>((set, get) => {
       return next;
     });
     if (rule.endEffect) endEffectNamed(actor.id, rule.endEffect);
+    if (options.form) takeForm(tokenId, options.form, 'wild_shape');
 
     const notes: string[] = [];
     let shown: VirtualDiceRoll | undefined;
@@ -2496,7 +2548,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
   setActiveSheetTokenId: (activeSheetTokenId) => set({ activeSheetTokenId }),
   setActiveModalTab: (activeModalTab) => set({ activeModalTab }),
-  setPolymorphTokenId: (polymorphTokenId) => set({ polymorphTokenId }),
+  setPolymorphTokenId: (polymorphTokenId) => set({ polymorphTokenId, polymorphAction: undefined }),
   dismissDiceOverlay: () => set({ showDiceOverlay: false }),
 
   moveToken: (tokenId, pos) => {
@@ -3465,47 +3517,7 @@ export const useAppStore = create<AppState>((set, get) => {
   },
 
   polymorphToken: (tokenId, form, mode) => {
-    const s = get();
-    const { role } = currentRoleAndPlayer(s);
-    if (role !== 'GM') return;
-    const tok = s.tokens.find((t) => t.id === tokenId);
-    const actorId = tok?.metadata?.actorId as string | undefined;
-    if (!actorId || !s.actors[actorId]) return;
-    const scale = sizeToGridCells(form.size);
-    const transformed = applyPolymorph(s.actors[actorId], form, mode);
-    if (transformed.polymorph && !transformed.polymorph.originalImage) {
-      const hosted = typeof tok?.metadata.hostedTokenUrl === 'string' ? tok.metadata.hostedTokenUrl : undefined;
-      const prevUrl = hosted || (tok?.imageUrl.startsWith('http') ? tok.imageUrl : undefined);
-      if (prevUrl) {
-        transformed.polymorph.originalImage = {
-          url: prevUrl,
-          width: 256,
-          height: 256,
-          mime: 'image/png',
-          dpi: 256,
-        };
-      }
-    }
-    const formUrl = form.tokenUrl || getHostedTokenUrl(form.type, false);
-    set({
-      actors: { ...s.actors, [actorId]: transformed },
-      tokens: s.tokens.map((t) =>
-        t.id === tokenId
-          ? {
-              ...t,
-              scale: { x: scale, y: scale },
-              imageUrl: s.liveObrMode
-                ? formUrl
-                : generateSvgTokenDataUrl({ name: form.name, type: form.type, cr: form.cr, accentColor: '#f59e0b' }),
-            }
-          : t
-      ),
-    });
-    if (s.liveObrMode) {
-      livePersistActor(tokenId, transformed);
-      liveUpdateTokenImage(tokenId, formUrl, getHostedTokenUrl(form.type, false), scale);
-    }
-    get().pushToast(tokenId, `→ ${form.name}`, 'purple');
+    if (currentRoleAndPlayer(get()).role === 'GM') takeForm(tokenId, form, mode);
   },
 
   restoreTokenForm: (tokenId) => {

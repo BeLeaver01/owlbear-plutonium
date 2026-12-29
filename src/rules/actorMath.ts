@@ -297,7 +297,7 @@ export function hasCondition(actor: ActorSheet, name: string): boolean {
 
 export function getInitiativeModifier(actor: ActorSheet): number {
   const eff = getEffectiveAbilities(actor);
-  const base = typeof actor.initiativeBonus === 'number' ? actor.initiativeBonus : abilityMod(eff.dex);
+  const base = typeof actor.initiativeBonus === 'number' ? actor.initiativeBonus : abilityMod(eff.dex) + unskilledBonus(actor, ['dex']);
   const hasPbInit = collectActiveModifiers(actor).some((m) => m.target === 'pb_to_initiative');
   return base + getFlatModifierBonus(actor, 'initiative') + (hasPbInit ? actor.proficiencyBonus : 0);
 }

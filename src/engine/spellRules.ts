@@ -82,7 +82,7 @@ export function planCast(actor: ActorSheet, cast: ActorSpellEntry, slotLevel: nu
     if (it.waives) continue;
     if (it.group) {
       const used = groupCount.get(it.group.id) || 0;
-      const max = it.group.more && meets(actor, it.group.more.when) ? it.group.more.max : it.group.max;
+      const max = it.group.more?.when.every((w) => meets(actor, w)) ? it.group.more.max : it.group.max;
       if (used >= max) continue;
       groupCount.set(it.group.id, used + 1);
     }
