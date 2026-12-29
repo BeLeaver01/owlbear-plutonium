@@ -32,8 +32,8 @@ import type { AnyEntity5e, EntityCategory, Monster5e, Spell5e, Item5e, Feat5e } 
 const PAGE_SIZE = 50;
 
 const CATEGORIES: { id: EntityCategory; label: string }[] = [
-  { id: 'monster', label: 'Bestiary (มอนสเตอร์)' },
-  { id: 'spell', label: 'Spells (เวทมนตร์)' },
+  { id: 'monster', label: 'Bestiary (Monsters)' },
+  { id: 'spell', label: 'Spells' },
   { id: 'item', label: 'Items / Magic' },
   { id: 'feat', label: 'Feats' },
   { id: 'optionalfeature', label: 'Optional Features' },
@@ -205,7 +205,7 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="ค้นหาชื่อ / Source..."
+            placeholder="Search name / source..."
             className="w-full rounded-lg border border-slate-700 bg-slate-950 pl-8 pr-2.5 py-1.5 text-xs focus:border-sky-500 focus:outline-none"
           />
         </div>
@@ -217,10 +217,10 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
         <select
           value={sourceFilter}
           onChange={(e) => setSourceFilter(e.target.value)}
-          aria-label="กรองตามหนังสือ"
+          aria-label="Filter by book"
           className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px]"
         >
-          <option value="all">ทุกเล่ม ({sources.length})</option>
+          <option value="all">All books ({sources.length})</option>
           {sources.map((s) => (
             <option key={s} value={s}>{s}</option>
           ))}
@@ -228,10 +228,10 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
         <select
           value={editionFilter}
           onChange={(e) => setEditionFilter(e.target.value as typeof editionFilter)}
-          aria-label="กรองตาม Edition"
+          aria-label="Filter by Edition"
           className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px]"
         >
-          <option value="all">ทุก Edition</option>
+          <option value="all">All Editions</option>
           <option value="2014">2014 (5e)</option>
           <option value="2024">2024 (5.5e)</option>
           <option value="homebrew">Homebrew</option>
@@ -242,10 +242,10 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
             <select
               value={crRange}
               onChange={(e) => setCrRange(e.target.value)}
-              aria-label="กรองตาม CR"
+              aria-label="Filter by CR"
               className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px]"
             >
-              <option value="all">ทุก CR</option>
+              <option value="all">All CRs</option>
               <option value="0-1">CR 0–1</option>
               <option value="2-4">CR 2–4</option>
               <option value="5-10">CR 5–10</option>
@@ -255,10 +255,10 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
             <select
               value={monsterTypeFilter}
               onChange={(e) => setMonsterTypeFilter(e.target.value)}
-              aria-label="กรองตามชนิดมอนสเตอร์"
+              aria-label="Filter by monster type"
               className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] capitalize"
             >
-              <option value="all">ทุก Type</option>
+              <option value="all">All Types</option>
               {monsterTypes.map((t) => (
                 <option key={t} value={t}>{t}</option>
               ))}
@@ -271,10 +271,10 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
             <select
               value={spellLevelFilter}
               onChange={(e) => setSpellLevelFilter(e.target.value)}
-              aria-label="กรองตามระดับคาถา"
+              aria-label="Filter by spell level"
               className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px]"
             >
-              <option value="all">ทุก Spell Level</option>
+              <option value="all">All Spell Levels</option>
               <option value="0">Cantrip (0)</option>
               {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((lv) => (
                 <option key={lv} value={String(lv)}>Level {lv}</option>
@@ -283,10 +283,10 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
             <select
               value={spellClassFilter}
               onChange={(e) => setSpellClassFilter(e.target.value)}
-              aria-label="กรองตามคลาส"
+              aria-label="Filter by class"
               className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px]"
             >
-              <option value="all">ทุก Class</option>
+              <option value="all">All Classes</option>
               {spellClasses.map((cl) => (
                 <option key={cl} value={cl}>{cl}</option>
               ))}
@@ -299,10 +299,10 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
             <select
               value={itemRarityFilter}
               onChange={(e) => setItemRarityFilter(e.target.value)}
-              aria-label="กรองตามความหายาก"
+              aria-label="Filter by rarity"
               className="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] capitalize"
             >
-              <option value="all">ทุก Rarity</option>
+              <option value="all">All Rarities</option>
               {itemRarities.map((r) => (
                 <option key={r} value={r}>{r}</option>
               ))}
@@ -319,15 +319,15 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
         <div className="flex items-center justify-between gap-2 rounded-lg border border-cyan-500/50 bg-cyan-950/50 px-3 py-2 text-cyan-200">
           <div className="flex items-center gap-1.5 font-semibold">
             <Link2 className="h-3.5 w-3.5 text-cyan-400" />
-            โหมด Bind-to-Token: กำลังผูก Statblock เข้ากับ Token{' '}
+            Bind-to-Token mode: binding a Statblock to Token{' '}
             <strong>{tokens.find((t) => t.id === pendingBindTokenId)?.name || pendingBindTokenId}</strong>{' '}
-            (คงรูป Token เดิมไว้)
+            (keeps the current Token image)
           </div>
           <button
             onClick={() => setPendingBindTokenId(null)}
             className="text-[10px] text-slate-300 hover:text-white underline cursor-pointer"
           >
-            ยกเลิก
+            Cancel
           </button>
         </div>
       )}
@@ -342,7 +342,7 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
         {/* Left List with Pagination */}
         <div className="sm:col-span-2 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/70 p-2 space-y-1">
           <div className="flex items-center justify-between px-1 pb-1 text-[10px] text-slate-400">
-            <span>{loading ? 'กำลังโหลด...' : `พบ ${filtered.length} รายการ (แสดง ${pageItems.length})`}</span>
+            <span>{loading ? 'Loading...' : `Found ${filtered.length} entries (showing ${pageItems.length})`}</span>
             <span>Ruleset: {settings.ruleset}</span>
           </div>
           {pageItems.map((item) => (
@@ -383,7 +383,7 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
               onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
               className="w-full rounded-lg border border-slate-700 bg-slate-900 py-2 text-[11px] font-bold text-sky-300 hover:bg-slate-800 cursor-pointer"
             >
-              โหลดเพิ่มอีก {Math.min(PAGE_SIZE, filtered.length - visibleCount)} รายการ (เหลือ {filtered.length - visibleCount})
+              Load {Math.min(PAGE_SIZE, filtered.length - visibleCount)} more (remaining: {filtered.length - visibleCount})
             </button>
           )}
         </div>
@@ -391,7 +391,7 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
         {/* Right Preview */}
         <div className="sm:col-span-3 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/90 p-3.5 space-y-3">
           {!selected ? (
-            <div className="text-center text-slate-500 py-10">เลือกรายการทางซ้ายเพื่อดูรายละเอียด</div>
+            <div className="text-center text-slate-500 py-10">Choose an entry on the left to see its details</div>
           ) : (
             <>
               <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-800 pb-2.5">
@@ -439,7 +439,7 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
                         onClick={() => {
                           const targetTokId = pendingBindTokenId || activeSheetTokenId!;
                           bindMonsterToToken(targetTokId, selected as Monster5e);
-                          setStatusMsg(`ผูก ${selected.name} เข้ากับ Token แล้ว (คงรูปเดิม)!`);
+                          setStatusMsg(`Bound ${selected.name} to the Token (image kept)!`);
                           onSpawned?.();
                         }}
                         className="inline-flex items-center gap-1 rounded-lg bg-cyan-600 px-3 py-1.5 font-bold text-white hover:bg-cyan-500 cursor-pointer"
@@ -454,10 +454,10 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
                         try {
                           const res = await spawnMonsterToken(selected as Monster5e, { count: spawnCount, rollHp });
                           if (res.ok) {
-                            setStatusMsg(`เสก ${selected.name} ×${spawnCount} ลงแมพแล้ว!`);
+                            setStatusMsg(`Placed ${selected.name} ×${spawnCount} on the map!`);
                             onSpawned?.();
                           } else {
-                            setStatusMsg(`⚠️ ${res.error || 'เสก Token ไม่สำเร็จ'}`);
+                            setStatusMsg(`⚠️ ${res.error || 'Could not place the Token'}`);
                           }
                         } finally {
                           setSpawning(false);
@@ -465,7 +465,7 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
                       }}
                       className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 font-bold text-white hover:bg-sky-500 cursor-pointer disabled:opacity-50"
                     >
-                      <Plus className="h-3.5 w-3.5" /> {spawning ? 'กำลังเสก...' : 'Spawn Token'}
+                      <Plus className="h-3.5 w-3.5" /> {spawning ? 'Placing...' : 'Spawn Token'}
                     </button>
                   </div>
                 )}
@@ -474,7 +474,7 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
                   <button
                     onClick={() => {
                       grantSpellToActor(targetActorId, selected as Spell5e);
-                      setStatusMsg(`DM มอบคาถา ${selected.name} แล้ว!`);
+                      setStatusMsg(`DM granted the spell ${selected.name}!`);
                     }}
                     className="rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
                   >
@@ -486,7 +486,7 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
                   <button
                     onClick={() => {
                       grantFeatToActor(targetActorId, selected as Feat5e);
-                      setStatusMsg(`DM มอบ Feat ${selected.name} (ข้าม Prerequisite) แล้ว!`);
+                      setStatusMsg(`DM granted the Feat ${selected.name} (Prerequisite skipped)!`);
                     }}
                     className="rounded-lg bg-amber-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
                   >
@@ -498,11 +498,11 @@ export const CompendiumView: React.FC<{ onSpawned?: () => void }> = ({ onSpawned
                   <button
                     onClick={() => {
                       grantItemToActor(targetActorId, selected as Item5e);
-                      setStatusMsg(`เพิ่ม ${selected.name} เข้า Inventory แล้ว!`);
+                      setStatusMsg(`Added ${selected.name} to the Inventory!`);
                     }}
                     className="rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-500 cursor-pointer"
                   >
-                    + ใส่ Inventory
+                    + Add to Inventory
                   </button>
                 )}
               </div>
@@ -614,7 +614,7 @@ export const BlocklistAndMirrorView: React.FC = () => {
 
   const handleLoadMirror = async () => {
     setLoading(true);
-    setStatus('กำลังเชื่อมต่อ 5e.tools Mirror...');
+    setStatus('Connecting to the 5e.tools mirror...');
     const res = await loadFromMirrorUrl(mirrorUrl, setStatus);
     setLoading(false);
     if (res.error) {
@@ -622,7 +622,7 @@ export const BlocklistAndMirrorView: React.FC = () => {
     } else {
       updateSettings({ mirrorUrl });
       bumpEntitiesVersion();
-      setStatus(`✅ นำเข้าข้อมูลจาก Mirror สำเร็จ ${res.importedCount} รายการ (แคชใน IndexedDB แล้ว)`);
+      setStatus(`✅ Imported ${res.importedCount} entries from the mirror (cached in IndexedDB)`);
     }
   };
 
@@ -633,9 +633,9 @@ export const BlocklistAndMirrorView: React.FC = () => {
       const text = await file.text();
       const pack = await importHomebrewJsonText(text);
       bumpEntitiesVersion();
-      setStatus(`✅ นำเข้า Homebrew "${pack.name}" (${pack.entities.length} รายการ) สำเร็จ!`);
+      setStatus(`✅ Imported Homebrew "${pack.name}" (${pack.entities.length} entries)!`);
     } catch (err) {
-      setStatus(`❌ ${err instanceof Error ? err.message : 'นำเข้าไฟล์ไม่สำเร็จ'}`);
+      setStatus(`❌ ${err instanceof Error ? err.message : 'Could not import the file'}`);
     }
   };
 
@@ -655,9 +655,9 @@ export const BlocklistAndMirrorView: React.FC = () => {
     try {
       const parsed = parseBlocklistJson(await file.text());
       updateSettings({ blocklist: parsed });
-      setStatus(`✅ นำเข้า Blocklist (${parsed.blocklist.length} กฎ) สำเร็จ!`);
+      setStatus(`✅ Imported Blocklist (${parsed.blocklist.length} rules)!`);
     } catch (err) {
-      setStatus(`❌ ${err instanceof Error ? err.message : 'ไฟล์ Blocklist ไม่ถูกต้อง'}`);
+      setStatus(`❌ ${err instanceof Error ? err.message : 'Invalid Blocklist file'}`);
     }
   };
 
@@ -671,12 +671,12 @@ export const BlocklistAndMirrorView: React.FC = () => {
 
       {/* Ruleset Switcher */}
       <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-2">
-        <div className="font-bold text-sm text-white">โหมดกฎ D&amp;D (Ruleset)</div>
+        <div className="font-bold text-sm text-white">D&amp;D Ruleset</div>
         <div className="grid grid-cols-3 gap-2">
           {[
-            { id: 'both', label: 'ทั้ง 2014 + 2024' },
-            { id: '2014', label: 'เฉพาะ 2014 (5e)' },
-            { id: '2024', label: 'เฉพาะ 2024 (5.5e)' },
+            { id: 'both', label: 'Both 2014 + 2024' },
+            { id: '2014', label: '2014 only (5e)' },
+            { id: '2024', label: '2024 only (5.5e)' },
           ].map((m) => (
             <button
               key={m.id}
@@ -698,9 +698,9 @@ export const BlocklistAndMirrorView: React.FC = () => {
             <ShieldAlert className="h-4 w-4" /> World Content Blocklist (Plutonium JSON)
           </div>
           <div className="flex gap-1.5">
-            <button onClick={() => updateSettings({ blocklist: BLOCK_2024_PRESET })} className="rounded bg-amber-600 px-2 py-1 font-bold text-white cursor-pointer">บล็อก 2024 ทั้งหมด</button>
-            <button onClick={() => updateSettings({ blocklist: BLOCK_2014_PRESET })} className="rounded bg-slate-700 px-2 py-1 font-bold text-white cursor-pointer">บล็อก 2014 ทั้งหมด</button>
-            <button onClick={() => updateSettings({ blocklist: EMPTY_BLOCKLIST })} className="rounded bg-slate-800 px-2 py-1 text-slate-300 cursor-pointer">ล้างทั้งหมด</button>
+            <button onClick={() => updateSettings({ blocklist: BLOCK_2024_PRESET })} className="rounded bg-amber-600 px-2 py-1 font-bold text-white cursor-pointer">Block all 2024</button>
+            <button onClick={() => updateSettings({ blocklist: BLOCK_2014_PRESET })} className="rounded bg-slate-700 px-2 py-1 font-bold text-white cursor-pointer">Block all 2014</button>
+            <button onClick={() => updateSettings({ blocklist: EMPTY_BLOCKLIST })} className="rounded bg-slate-800 px-2 py-1 text-slate-300 cursor-pointer">Clear all</button>
           </div>
         </div>
 
@@ -736,7 +736,7 @@ export const BlocklistAndMirrorView: React.FC = () => {
 
         <div className="space-y-1">
           {settings.blocklist.blocklist.length === 0 ? (
-            <div className="text-slate-500">ยังไม่มีกฎ Blocklist (แสดงเนื้อหาทั้งหมด)</div>
+            <div className="text-slate-500">No Blocklist rules yet (all content is shown)</div>
           ) : (
             settings.blocklist.blocklist.map((rule, idx) => (
               <div key={idx} className="flex items-center justify-between rounded bg-slate-900 px-2.5 py-1.5 font-mono">
@@ -756,7 +756,7 @@ export const BlocklistAndMirrorView: React.FC = () => {
       {/* 5e.tools Mirror Loader */}
       <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-2">
         <div className="flex items-center gap-1.5 font-bold text-sm text-sky-300">
-          <Globe className="h-4 w-4" /> 5e.tools Mirror URL (แคชลง IndexedDB)
+          <Globe className="h-4 w-4" /> 5e.tools Mirror URL (cached in IndexedDB)
         </div>
         <div className="flex gap-2">
           <input
@@ -766,7 +766,7 @@ export const BlocklistAndMirrorView: React.FC = () => {
             className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono"
           />
           <button disabled={loading} onClick={handleLoadMirror} className="rounded-lg bg-sky-600 px-4 py-1.5 font-bold text-white cursor-pointer disabled:opacity-50">
-            {loading ? 'กำลังโหลด...' : 'ดึงข้อมูล'}
+            {loading ? 'Loading...' : 'Fetch data'}
           </button>
         </div>
       </div>
@@ -774,10 +774,10 @@ export const BlocklistAndMirrorView: React.FC = () => {
       {/* Homebrew Importer */}
       <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-2">
         <div className="flex items-center gap-1.5 font-bold text-sm text-purple-300">
-          <FileJson className="h-4 w-4" /> นำเข้า Homebrew JSON (5e.tools Format)
+          <FileJson className="h-4 w-4" /> Import Homebrew JSON (5e.tools Format)
         </div>
         <label className="inline-flex items-center gap-2 rounded-lg border border-dashed border-purple-500/60 bg-purple-500/10 px-4 py-2 font-bold text-purple-200 hover:bg-purple-500/20 cursor-pointer">
-          <Upload className="h-4 w-4" /> เลือกไฟล์ .json (Monster / Spell / Item)
+          <Upload className="h-4 w-4" /> Choose .json file (Monster / Spell / Item)
           <input type="file" accept=".json" onChange={handleHomebrewFile} className="hidden" />
         </label>
       </div>

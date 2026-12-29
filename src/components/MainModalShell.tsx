@@ -64,7 +64,7 @@ export const MainModalShell: React.FC<{ fullPage?: boolean }> = ({ fullPage = fa
         <button
           onClick={handleClose}
           className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
-          aria-label="ปิดหน้าต่าง"
+          aria-label="Close window"
         >
           <X className="h-4 w-4" />
         </button>
@@ -76,7 +76,7 @@ export const MainModalShell: React.FC<{ fullPage?: boolean }> = ({ fullPage = fa
           fallback={
             <div className="flex h-full items-center justify-center gap-2 text-xs text-slate-400">
               <Loader2 className="h-4 w-4 animate-spin text-sky-400" />
-              กำลังโหลดโมดูล...
+              Loading module...
             </div>
           }
         >

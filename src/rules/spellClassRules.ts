@@ -117,7 +117,7 @@ export function evaluateSpellsForActor(
         return {
           spell,
           eligible: false,
-          reason: 'ตัวละครนี้ไม่มีคลาสที่มีสิทธิ์ร่ายเวท (ให้ DM มอบให้ได้)',
+          reason: 'This character has no spellcasting class (the DM can grant the spell)',
         };
       }
       const classOk = isSpellEligibleForClass(spell, classNames, subclassNames);
@@ -125,14 +125,14 @@ export function evaluateSpellsForActor(
         return {
           spell,
           eligible: false,
-          reason: `เฉพาะคลาส ${spell.classes.join(', ')}${spell.subclassAccess?.length ? ` (${spell.subclassAccess.join(', ')})` : ''}`,
+          reason: `${spell.classes.join(', ')} only${spell.subclassAccess?.length ? ` (${spell.subclassAccess.join(', ')})` : ''}`,
         };
       }
       if (enforceLevel && spell.level > 0 && spell.level > maxSpellLevel) {
         return {
           spell,
           eligible: false,
-          reason: `ต้องการ Spell Slot Lv ${spell.level} (สูงสุดของตัวละคร: Lv ${maxSpellLevel})`,
+          reason: `Requires a Lv ${spell.level} Spell Slot (character maximum: Lv ${maxSpellLevel})`,
         };
       }
       return { spell, eligible: true };

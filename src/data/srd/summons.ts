@@ -125,7 +125,7 @@ export function buildSummonActor(owner: ActorSheet, presetId: string): ActorShee
         id: 'sum-help',
         name: 'Help (Advantage)',
         category: 'action',
-        description: 'Flyby! มอบ Advantage ให้การโจมตีครั้งถัดไปของพันธมิตรในระยะ 5 ft โดยไม่โดน Opportunity Attack',
+        description: 'Flyby! Grants Advantage on the next attack of an ally within 5 ft without provoking an Opportunity Attack',
       },
     ];
   } else if (preset.id === 'steel-defender') {
@@ -154,7 +154,7 @@ export function buildSummonActor(owner: ActorSheet, presetId: string): ActorShee
         name: 'Repair (3/Day)',
         category: 'action',
         healDice: `2d8+${pb}`,
-        description: `ซ่อมแซม Construct หรือตัวมันเอง ฟื้นฟู 2d8+${pb} HP`,
+        description: `Repair a Construct or itself, restoring 2d8+${pb} HP`,
       },
     ];
     base.resources = [{ id: 'res-sd-repair', name: 'Repair', source: 'Steel Defender', current: 3, max: 3, reset: 'long_rest' }];
@@ -187,7 +187,7 @@ export function buildSummonActor(owner: ActorSheet, presetId: string): ActorShee
         damageDice: `1d6+${pb}`,
         damageType: 'fire',
         aoe: { shape: 'sphere', sizeFt: 10 },
-        description: `Teleport พันธมิตรในระยะ 5 ft ออกไป 15 ft และสร้างดาเมจ DC ${spellDc} DEX Save (1d6+${pb} fire).`,
+        description: `Teleport an ally within 5 ft up to 15 ft away and deal damage: DC ${spellDc} DEX Save (1d6+${pb} fire).`,
       },
     ];
   } else if (preset.id === 'beast-of-land') {

@@ -35,11 +35,11 @@ export const CharacterVaultView: React.FC<{ onSpawned?: () => void }> = ({ onSpa
     try {
       const parsed = JSON.parse(await file.text());
       const sheet = parsed.sheet || parsed;
-      if (!sheet?.name || !sheet?.abilities) throw new Error('ไฟล์ตัวละครไม่ถูกต้อง');
+      if (!sheet?.name || !sheet?.abilities) throw new Error('Invalid character file');
       await saveActorToVault({ ...sheet, id: `pc-imp-${Date.now()}` });
-      setMsg(`✅ นำเข้าตัวละคร ${sheet.name} สำเร็จ!`);
+      setMsg(`✅ Imported character ${sheet.name}!`);
     } catch (err) {
-      setMsg(`❌ ${err instanceof Error ? err.message : 'นำเข้าไม่สำเร็จ'}`);
+      setMsg(`❌ ${err instanceof Error ? err.message : 'Import failed'}`);
     }
   };
 
@@ -47,15 +47,15 @@ export const CharacterVaultView: React.FC<{ onSpawned?: () => void }> = ({ onSpa
     <div className="flex flex-col h-full gap-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2">
         <div>
-          <h3 className="font-bold text-sm text-white">คลังตัวละครใน Owlbear (Character Vault)</h3>
-          <p className="text-[11px] text-slate-400">บันทึกใน IndexedDB ข้าม Session พร้อมเสกลงแมพหรือ Bind เข้า Token เดิมได้ใน 1 คลิก</p>
+          <h3 className="font-bold text-sm text-white">Owlbear Character Vault</h3>
+          <p className="text-[11px] text-slate-400">Saved in IndexedDB across sessions, ready to place on the map or Bind to an existing Token in 1 click</p>
         </div>
         <div className="flex gap-1.5">
           <button
             onClick={() => setActiveModalTab('charactermancer')}
             className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white cursor-pointer"
           >
-            <UserPlus className="h-3.5 w-3.5" /> สร้างตัวละครใหม่
+            <UserPlus className="h-3.5 w-3.5" /> Create new character
           </button>
           <label className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 font-semibold cursor-pointer">
             <Upload className="h-3.5 w-3.5" /> Import JSON
@@ -68,10 +68,10 @@ export const CharacterVaultView: React.FC<{ onSpawned?: () => void }> = ({ onSpa
         <div className="flex items-center justify-between gap-2 rounded-lg border border-cyan-500/50 bg-cyan-950/50 px-3 py-2 text-cyan-200">
           <div className="flex items-center gap-1.5 font-semibold">
             <Link2 className="h-3.5 w-3.5 text-cyan-400" />
-            โหมด Bind-to-Token: กำลังผูกเข้ากับ Token <strong>{bindToken?.name || pendingBindTokenId}</strong> (คงรูป Token เดิมไว้)
+            Bind-to-Token mode: binding to Token <strong>{bindToken?.name || pendingBindTokenId}</strong> (keeps the current Token image)
           </div>
           <button onClick={() => setPendingBindTokenId(null)} className="text-[10px] text-slate-300 hover:text-white underline cursor-pointer">
-            ยกเลิก
+            Cancel
           </button>
         </div>
       )}
@@ -104,11 +104,11 @@ export const CharacterVaultView: React.FC<{ onSpawned?: () => void }> = ({ onSpa
                     onClick={async () => {
                       await saveActorToVault({ ...entry.sheet, tokenUrl: urlDraft.trim() || undefined });
                       setEditingUrlId(null);
-                      setMsg(`อัปเดตรูป Token URL ของ ${entry.name} แล้ว`);
+                      setMsg(`Updated the Token image URL of ${entry.name}`);
                     }}
                     className="rounded bg-sky-600 px-2 py-1 text-[10px] font-bold text-white cursor-pointer"
                   >
-                    บันทึก
+                    Save
                   </button>
                 </div>
               ) : (
@@ -119,7 +119,7 @@ export const CharacterVaultView: React.FC<{ onSpawned?: () => void }> = ({ onSpa
                   }}
                   className="mt-1.5 inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-cyan-300 cursor-pointer"
                 >
-                  <ImageIcon className="h-3 w-3" /> {entry.sheet.tokenUrl ? 'แก้ Token URL' : 'ตั้งค่า Token URL'}
+                  <ImageIcon className="h-3 w-3" /> {entry.sheet.tokenUrl ? 'Edit Token URL' : 'Set Token URL'}
                 </button>
               )}
             </div>
@@ -128,32 +128,32 @@ export const CharacterVaultView: React.FC<{ onSpawned?: () => void }> = ({ onSpa
                 <button
                   onClick={() => {
                     bindVaultCharacterToToken(pendingBindTokenId, entry);
-                    setMsg(`ผูก ${entry.name} เข้ากับ Token เรียบร้อย!`);
+                    setMsg(`Bound ${entry.name} to the Token!`);
                     onSpawned?.();
                   }}
                   className="w-full inline-flex items-center justify-center gap-1 rounded-lg bg-cyan-600 py-1.5 font-bold text-white hover:bg-cyan-500 cursor-pointer"
                 >
-                  <Link2 className="h-3.5 w-3.5" /> Bind เข้ากับ Token ที่เลือก
+                  <Link2 className="h-3.5 w-3.5" /> Bind to selected Token
                 </button>
               )}
               <button
                 onClick={async () => {
                   const res = await spawnVaultCharacter(entry);
                   if (res.ok) {
-                    setMsg(`เสก ${entry.name} ลงแมพแล้ว!`);
+                    setMsg(`Placed ${entry.name} on the map!`);
                     onSpawned?.();
                   } else {
-                    setMsg(`⚠️ ${res.error || 'เสกตัวละครไม่สำเร็จ'}`);
+                    setMsg(`⚠️ ${res.error || 'Could not place the character'}`);
                   }
                 }}
                 className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-sky-600 py-1.5 font-bold text-white hover:bg-sky-500 cursor-pointer"
               >
-                <Plus className="h-3.5 w-3.5" /> เสกลงแมพ
+                <Plus className="h-3.5 w-3.5" /> Place on map
               </button>
               <button onClick={() => exportEntry(entry)} className="rounded-lg bg-slate-800 px-2 py-1.5 text-slate-300 hover:text-white cursor-pointer" title="Export JSON">
                 <Download className="h-3.5 w-3.5" />
               </button>
-              <button onClick={() => deleteVaultEntry(entry.id)} className="rounded-lg bg-slate-800 px-2 py-1.5 text-rose-400 hover:bg-rose-500/20 cursor-pointer" title="ลบ">
+              <button onClick={() => deleteVaultEntry(entry.id)} className="rounded-lg bg-slate-800 px-2 py-1.5 text-rose-400 hover:bg-rose-500/20 cursor-pointer" title="Delete">
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>

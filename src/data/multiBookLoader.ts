@@ -131,7 +131,7 @@ export async function download5eToolsMirrorBooks(
   let spellSourcesMap: SpellSourcesMap | undefined;
 
   try {
-    onProgress?.('กำลังดึง spells/sources.json (แผนผังคลาสเวท)...', 5);
+    onProgress?.('Fetching spells/sources.json (spell class map)...', 5);
     try {
       const sr = await fetch(`${clean}/data/spells/sources.json`);
       if (sr.ok) spellSourcesMap = (await sr.json()) as SpellSourcesMap;
@@ -152,7 +152,7 @@ export async function download5eToolsMirrorBooks(
 
     for (let i = 0; i < urls.length; i++) {
       const u = urls[i];
-      onProgress?.(`กำลังดาวน์โหลด ${u.split('/').pop()}...`, Math.round(((i + 1) / urls.length) * 85));
+      onProgress?.(`Downloading ${u.split('/').pop()}...`, Math.round(((i + 1) / urls.length) * 85));
       try {
         const res = await fetch(u);
         if (!res.ok) continue;
@@ -163,20 +163,20 @@ export async function download5eToolsMirrorBooks(
       }
     }
 
-    onProgress?.('กำลังรัน Deep Automation Parser...', 92);
+    onProgress?.('Running Deep Automation Parser...', 92);
     const parsed = parseFull5eToolsDataset(merged, {
       baseUrl: clean,
       spellSourcesMap,
       allowedSources: upperSet.size > 0 ? upperSet : undefined,
     });
     const books = await saveGroupedEntitiesAsBooks(parsed.entities, '5etools_mirror', '5e.tools Mirror');
-    onProgress?.(`นำเข้าสำเร็จ ${parsed.entities.length} รายการ จาก ${books.length} เล่ม!`, 100);
+    onProgress?.(`Imported ${parsed.entities.length} entries from ${books.length} books!`, 100);
     return { books, totalCount: parsed.entities.length };
   } catch (err) {
     return {
       books: [],
       totalCount: 0,
-      error: err instanceof Error ? err.message : 'ไม่สามารถโหลดหนังสือจาก Mirror ได้ (อาจติด CORS)',
+      error: err instanceof Error ? err.message : 'Could not load books from the mirror (possibly blocked by CORS)',
     };
   }
 }
@@ -205,7 +205,7 @@ export async function importLocal5eToolsFiles(
       const bytes: Uint8Array = isBrowserFile(item) ? new Uint8Array(await item.arrayBuffer()) : item.bytes;
 
       if (name.toLowerCase().endsWith('.zip')) {
-        onProgress?.(`กำลังแตกไฟล์ ${name}...`, 20);
+        onProgress?.(`Extracting ${name}...`, 20);
         const unzipped = unzipSync(bytes);
         for (const [innerPath, content] of Object.entries(unzipped)) {
           if (innerPath.toLowerCase().endsWith('.json') && !innerPath.includes('__MACOSX')) {
@@ -218,7 +218,7 @@ export async function importLocal5eToolsFiles(
     }
 
     if (jsonEntries.length === 0) {
-      return { books: [], totalCount: 0, error: 'ไม่พบไฟล์ .json ภายในไฟล์หรือโฟลเดอร์ที่เลือก' };
+      return { books: [], totalCount: 0, error: 'No .json files found in the selected file or folder' };
     }
 
     let spellSourcesMap: SpellSourcesMap | undefined;
@@ -241,7 +241,7 @@ export async function importLocal5eToolsFiles(
       if (entry.name.toLowerCase().endsWith('index.json') || entry.name.toLowerCase().endsWith('sources.json')) {
         continue;
       }
-      onProgress?.(`กำลังอ่าน ${entry.name.split('/').pop()}...`, 25 + Math.round((i / jsonEntries.length) * 45));
+      onProgress?.(`Reading ${entry.name.split('/').pop()}...`, 25 + Math.round((i / jsonEntries.length) * 45));
       try {
         const json = JSON.parse(entry.text) as Record<string, unknown>;
         mergeBundles(merged, json);
@@ -250,13 +250,13 @@ export async function importLocal5eToolsFiles(
       }
     }
 
-    onProgress?.('กำลังแปลง _copy, Multiattack, Save DC และ Auto-Triggers...', 82);
+    onProgress?.('Processing _copy, Multiattack, Save DC and Auto-Triggers...', 82);
     const parsed = parseFull5eToolsDataset(merged, { spellSourcesMap });
     if (parsed.entities.length === 0) {
       return {
         books: [],
         totalCount: 0,
-        error: 'ไม่พบข้อมูล monster / spell / item / feat / class ในไฟล์ที่นำเข้า',
+        error: 'No monster / spell / item / feat / class data found in the imported files',
       };
     }
 
@@ -265,13 +265,13 @@ export async function importLocal5eToolsFiles(
       '5etools_local',
       parsed.metaName || '5e.tools Local'
     );
-    onProgress?.(`นำเข้าสำเร็จ ${parsed.entities.length} รายการ จาก ${books.length} เล่ม!`, 100);
+    onProgress?.(`Imported ${parsed.entities.length} entries from ${books.length} books!`, 100);
     return { books, totalCount: parsed.entities.length };
   } catch (err) {
     return {
       books: [],
       totalCount: 0,
-      error: err instanceof Error ? err.message : 'เกิดข้อผิดพลาดระหว่างนำเข้าไฟล์',
+      error: err instanceof Error ? err.message : 'An error occurred while importing the files',
     };
   }
 }
@@ -303,7 +303,7 @@ export async function importCampaignBookPack(jsonText: string): Promise<{ books:
   }
   const res = parseFull5eToolsDataset(parsed as Full5eToolsBundle);
   if (res.entities.length === 0) {
-    throw new Error('ไม่พบข้อมูลในไฟล์ Campaign Book Pack');
+    throw new Error('No data found in the Campaign Book Pack file');
   }
   const books = await saveGroupedEntitiesAsBooks(res.entities, 'campaign_pack', 'Campaign Pack');
   return { books, totalCount: res.entities.length };

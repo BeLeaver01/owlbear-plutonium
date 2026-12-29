@@ -20,7 +20,7 @@ export const SRD_SPELLS: Spell5e[] = [
     attackType: 'ranged',
     damageDice: '1d10',
     damageType: 'fire',
-    description: 'ยิงลูกไฟใส่เป้าหมาย 1 ตัว โจมตีด้วย Ranged Spell Attack สร้าง {@damage 1d10} fire damage',
+    description: 'Hurl a mote of fire at 1 target. Ranged Spell Attack for {@damage 1d10} fire damage',
   },
   {
     id: 'sp-eldritch-blast',
@@ -40,7 +40,7 @@ export const SRD_SPELLS: Spell5e[] = [
     attackType: 'ranged',
     damageDice: '1d10',
     damageType: 'force',
-    description: 'ยิงลำแสงพลังเวท Ranged Spell Attack สร้าง {@damage 1d10} force damage (เพิ่มจำนวนลำแสงที่ Lv5/11/17)',
+    description: 'Fire a beam of magical energy. Ranged Spell Attack for {@damage 1d10} force damage (more beams at Lv5/11/17)',
   },
   {
     id: 'sp-sacred-flame',
@@ -61,7 +61,7 @@ export const SRD_SPELLS: Spell5e[] = [
     halfOnSave: false,
     damageDice: '1d8',
     damageType: 'radiant',
-    description: 'เปลวเพลิงศักดิ์สิทธิ์ลงจากฟ้า เป้าหมายต้องทอย DEX Save หรือโดน {@damage 1d8} radiant damage',
+    description: 'Sacred flame falls from the sky. The target makes a DEX Save or takes {@damage 1d8} radiant damage',
   },
   {
     id: 'sp-toll-the-dead',
@@ -82,7 +82,7 @@ export const SRD_SPELLS: Spell5e[] = [
     halfOnSave: false,
     damageDice: '1d8',
     damageType: 'necrotic',
-    description: 'เสียงระฆังมรณะ เป้าหมายต้องทอย WIS Save หรือโดน {@damage 1d8} necrotic (1d12 ถ้าเลือดไม่เต็ม)',
+    description: 'A death knell. The target makes a WIS Save or takes {@damage 1d8} necrotic (1d12 if it is missing HP)',
   },
   {
     id: 'sp-guidance',
@@ -99,7 +99,7 @@ export const SRD_SPELLS: Spell5e[] = [
     concentration: true,
     ritual: false,
     classes: ['Cleric', 'Druid'],
-    description: 'เลือกสกิล 1 อย่าง เป้าหมายเพิ่ม {@dice 1d4} เมื่อทอย Ability Check สกิลนั้น',
+    description: 'Choose 1 skill. The target adds {@dice 1d4} to Ability Checks with that skill',
   },
   {
     id: 'sp-vicious-mockery',
@@ -120,7 +120,7 @@ export const SRD_SPELLS: Spell5e[] = [
     halfOnSave: false,
     damageDice: '1d6',
     damageType: 'psychic',
-    description: 'คำเยาะเย้ยพลังจิต WIS Save หรือโดน {@damage 1d6} psychic และติด Disadvantage Attack ถัดไป',
+    description: 'A psychic insult. WIS Save or take {@damage 1d6} psychic and have Disadvantage on the next Attack',
   },
   // === Level 1 ===
   {
@@ -141,7 +141,7 @@ export const SRD_SPELLS: Spell5e[] = [
     damageDice: '3d4+3',
     damageType: 'force',
     upcastDice: '1d4+1',
-    description: 'สร้างลูกดอกพลังเวท 3 ดอก โดนเป้าหมายอัตโนมัติ (ไม่ต้องทอย Attack) สร้าง {@damage 3d4+3} force',
+    description: 'Create 3 magical darts that hit automatically (no Attack roll) for {@damage 3d4+3} force',
   },
   {
     id: 'sp-shield',
@@ -158,7 +158,7 @@ export const SRD_SPELLS: Spell5e[] = [
     concentration: false,
     ritual: false,
     classes: ['Sorcerer', 'Wizard'],
-    description: 'เกราะเวทมนตร์ล่องหน เพิ่ม +5 AC จนถึงต้นเทิร์นถัดไป และกัน Magic Missile ได้ 100%',
+    description: 'An invisible magical barrier: +5 AC until the start of your next turn, and it fully blocks Magic Missile',
   },
   {
     id: 'sp-burning-hands',
@@ -182,7 +182,7 @@ export const SRD_SPELLS: Spell5e[] = [
     damageType: 'fire',
     upcastDice: '1d6',
     aoe: { shape: 'cone', sizeFt: 15 },
-    description: 'พ่นไฟรูปกรวย 15 ft ทุกตัวในพื้นที่ทอย DEX Save โดน {@damage 3d6} fire (ผ่านโดนครึ่งเดียว)',
+    description: 'Shoot flames in a 15 ft cone. Everyone in the area makes a DEX Save or takes {@damage 3d6} fire (half on a success)',
   },
   {
     id: 'sp-cure-wounds',
@@ -201,7 +201,7 @@ export const SRD_SPELLS: Spell5e[] = [
     classes: ['Bard', 'Cleric', 'Druid', 'Paladin', 'Ranger'],
     healDice: '2d8',
     upcastDice: '2d8',
-    description: '2024: ฟื้นฟู {@dice 2d8} + Spellcasting Modifier HP (2014: 1d8 + mod)',
+    description: '2024: Restores {@dice 2d8} + Spellcasting Modifier HP (2014: 1d8 + mod)',
   },
   {
     id: 'sp-healing-word',
@@ -220,7 +220,7 @@ export const SRD_SPELLS: Spell5e[] = [
     classes: ['Bard', 'Cleric', 'Druid'],
     healDice: '2d4',
     upcastDice: '2d4',
-    description: 'คำรักษาฉับไว ฟื้นฟู {@dice 2d4} + Spellcasting Modifier HP ในระยะ 60 ft',
+    description: 'A quick healing word that restores {@dice 2d4} + Spellcasting Modifier HP within 60 ft',
   },
   {
     id: 'sp-bless',
@@ -237,7 +237,7 @@ export const SRD_SPELLS: Spell5e[] = [
     concentration: true,
     ritual: false,
     classes: ['Cleric', 'Paladin'],
-    description: 'อวยพรเป้าหมายสูงสุด 3 ตัว เพิ่ม {@dice 1d4} ให้ทุก Attack Roll และ Saving Throw',
+    description: 'Bless up to 3 targets, adding {@dice 1d4} to every Attack Roll and Saving Throw',
   },
   {
     id: 'sp-hex',
@@ -256,7 +256,7 @@ export const SRD_SPELLS: Spell5e[] = [
     classes: ['Warlock'],
     damageDice: '1d6',
     damageType: 'necrotic',
-    description: 'สาปเป้าหมายให้โดน +1d6 necrotic เมื่อเราตีโดน และติด Disadvantage Ability Check 1 ค่าที่เลือก',
+    description: 'Curse a target to take +1d6 necrotic when you hit it, with Disadvantage on Ability Checks using 1 chosen ability',
   },
   {
     id: 'sp-hunters-mark',
@@ -276,7 +276,7 @@ export const SRD_SPELLS: Spell5e[] = [
     subclassAccess: ['Oath of Vengeance'],
     damageDice: '1d6',
     damageType: 'force',
-    description: 'ตีตราเหยื่อ +1d6 force เมื่อโจมตีโดน และได้ Advantage ทอย Survival/Perception แกะรอย',
+    description: 'Mark your prey: +1d6 force when you hit it, and Advantage on Survival/Perception to track it',
   },
   {
     id: 'sp-command',
@@ -297,7 +297,7 @@ export const SRD_SPELLS: Spell5e[] = [
     saveAbility: 'wis',
     conditionOnFail: 'Prone',
     conditionDuration: 1,
-    description: 'ออกคำสั่ง 1 คำ (Approach / Drop / Flee / Grovel / Halt) เป้าหมายต้องทอย WIS Save',
+    description: 'Speak a one-word command (Approach / Drop / Flee / Grovel / Halt). The target must make a WIS Save',
   },
   {
     id: 'sp-entangle',
@@ -328,10 +328,10 @@ export const SRD_SPELLS: Spell5e[] = [
         skill: 'athletics',
         dc: 15,
         escapeActionCheck: { ability: 'str', skill: 'athletics', dc: 15 },
-        notes: 'เป้าหมายที่ Restrained ใช้ Action ทอย STR Check เทียบ Spell Save DC เพื่อหลุด',
+        notes: 'A Restrained target can use an Action to make a STR Check against your Spell Save DC to escape',
       },
     ],
-    description: 'เถาวัลย์พันธนาการพื้นที่ 20 ft cube ทอย STR Save หรือติด Restrained',
+    description: 'Vines bind a 20 ft cube. STR Save or be Restrained',
   },
   {
     id: 'sp-faerie-fire',
@@ -351,7 +351,7 @@ export const SRD_SPELLS: Spell5e[] = [
     subclassAccess: ['Light Domain'],
     saveAbility: 'dex',
     aoe: { shape: 'cube', sizeFt: 20 },
-    description: 'แสงแฟรีครอบคลุม 20 ft cube ทอย DEX Save หากไม่ผ่านจะเรืองแสงและการโจมตีใส่ได้ Advantage',
+    description: 'Faerie light fills a 20 ft cube. On a failed DEX Save the target glows and attacks against it have Advantage',
   },
   {
     id: 'sp-thunderwave',
@@ -374,7 +374,7 @@ export const SRD_SPELLS: Spell5e[] = [
     damageType: 'thunder',
     upcastDice: '1d8',
     aoe: { shape: 'cube', sizeFt: 15 },
-    description: 'คลื่นเสียงกระแทก 15 ft cube ทอย CON Save โดน {@damage 2d8} thunder และผลักกระเด็น 10 ft',
+    description: 'A wave of thunder in a 15 ft cube. CON Save or take {@damage 2d8} thunder and be pushed 10 ft',
   },
   // === Level 2 ===
   {
@@ -405,10 +405,10 @@ export const SRD_SPELLS: Spell5e[] = [
         ability: 'wis',
         dc: 15,
         repeatSaveEndOfTurn: true,
-        notes: 'จบทุกเทิร์น เป้าหมายทอย WIS Save ซ้ำเพื่อหลุดจาก Paralyzed',
+        notes: 'At the end of each turn, the target repeats the WIS Save to end Paralyzed',
       },
     ],
-    description: 'ตรึงร่าง Humanoid ต้องทอย WIS Save หรือติด Paralyzed (ทอย WIS Save ซ้ำจบทุกเทิร์น)',
+    description: 'Hold a Humanoid in place. WIS Save or be Paralyzed (repeats the WIS Save at the end of each turn)',
   },
   {
     id: 'sp-web',
@@ -439,10 +439,10 @@ export const SRD_SPELLS: Spell5e[] = [
         skill: 'athletics',
         dc: 15,
         escapeActionCheck: { ability: 'str', skill: 'athletics', dc: 15 },
-        notes: 'เป้าหมายที่ติดใยใช้ Action ทอย STR Check เทียบ DC เพื่อดิ้นหลุด',
+        notes: 'A webbed target can use an Action to make a STR Check against the DC to break free',
       },
     ],
-    description: 'ใยแมงมุมเหนียวหนึบ 20 ft cube ทอย DEX Save หรือติด Restrained',
+    description: 'Sticky webbing fills a 20 ft cube. DEX Save or be Restrained',
   },
   {
     id: 'sp-misty-step',
@@ -460,7 +460,7 @@ export const SRD_SPELLS: Spell5e[] = [
     ritual: false,
     classes: ['Sorcerer', 'Warlock', 'Wizard'],
     subclassAccess: ['Oath of Vengeance'],
-    description: 'เทเลพอร์ตในหมอกสีเงินไปยังพื้นที่ว่างที่มองเห็นในระยะ 30 ft',
+    description: 'Teleport in silver mist to an unoccupied space you can see within 30 ft',
   },
   {
     id: 'sp-spiritual-weapon',
@@ -481,7 +481,7 @@ export const SRD_SPELLS: Spell5e[] = [
     damageDice: '1d8',
     damageType: 'force',
     upcastDice: '1d8',
-    description: 'เรียกอาวุธวิญญาณโจมตีด้วย Melee Spell Attack สร้าง {@damage 1d8} + mod force',
+    description: 'Summon a spectral weapon that makes a Melee Spell Attack for {@damage 1d8} + mod force',
   },
   {
     id: 'sp-fog-cloud',
@@ -499,7 +499,7 @@ export const SRD_SPELLS: Spell5e[] = [
     ritual: false,
     classes: ['Druid', 'Ranger', 'Sorcerer', 'Wizard'],
     aoe: { shape: 'sphere', sizeFt: 20 },
-    description: 'สร้างหมอกหนารัศมี 20 ft บดบังการมองเห็นทั้งหมด (Heavily Obscured)',
+    description: 'Create thick fog in a 20 ft radius that blocks all sight (Heavily Obscured)',
   },
   // === Level 3 ===
   {
@@ -524,7 +524,7 @@ export const SRD_SPELLS: Spell5e[] = [
     damageType: 'fire',
     upcastDice: '1d6',
     aoe: { shape: 'sphere', sizeFt: 20 },
-    description: 'ลูกไฟระเบิดรัศมี 20 ft ทุกตัวในพื้นที่ทอย DEX Save โดน {@damage 8d6} fire (ผ่านโดนครึ่งเดียว)',
+    description: 'A fireball explodes in a 20 ft radius. Everyone in the area makes a DEX Save or takes {@damage 8d6} fire (half on a success)',
   },
   {
     id: 'sp-fireball-2024',
@@ -548,7 +548,7 @@ export const SRD_SPELLS: Spell5e[] = [
     damageType: 'fire',
     upcastDice: '1d6',
     aoe: { shape: 'sphere', sizeFt: 20 },
-    description: '2024: ลูกไฟระเบิดรัศมี 20 ft DEX Save โดน {@damage 8d6} fire (ผ่านโดนครึ่งเดียว)',
+    description: '2024: A fireball explodes in a 20 ft radius. DEX Save or take {@damage 8d6} fire (half on a success)',
   },
   {
     id: 'sp-spirit-guardians',
@@ -571,7 +571,7 @@ export const SRD_SPELLS: Spell5e[] = [
     damageType: 'radiant',
     upcastDice: '1d8',
     aoe: { shape: 'sphere', sizeFt: 15 },
-    description: 'วิญญาณผู้พิทักษ์รอบตัว 15 ft ศัตรูทอย WIS Save โดน {@damage 3d8} radiant (ผ่านครึ่งเดียว)',
+    description: 'Guardian spirits surround you out to 15 ft. Enemies make a WIS Save or take {@damage 3d8} radiant (half on a success)',
   },
   {
     id: 'sp-counterspell',
@@ -589,7 +589,7 @@ export const SRD_SPELLS: Spell5e[] = [
     ritual: false,
     classes: ['Sorcerer', 'Warlock', 'Wizard'],
     saveAbility: 'con',
-    description: '2024: ขัดขวางการร่ายเวทเป้าหมายต้องทอย CON Save (2014: Ability Check) หรือเวทล้มเหลว',
+    description: '2024: Interrupt a spell being cast; the target must make a CON Save (2014: Ability Check) or the spell fails',
   },
   {
     id: 'sp-haste',
@@ -606,7 +606,7 @@ export const SRD_SPELLS: Spell5e[] = [
     concentration: true,
     ritual: false,
     classes: ['Sorcerer', 'Wizard'],
-    description: 'เร่งความเร็วเป้าหมาย 2 เท่า, +2 AC, Advantage DEX Save และได้ Extra Action พิเศษ',
+    description: 'Double the target\'s speed, +2 AC, Advantage on DEX Saves and a special Extra Action',
   },
   // === Level 4–5 ===
   {
@@ -625,7 +625,7 @@ export const SRD_SPELLS: Spell5e[] = [
     ritual: false,
     classes: ['Bard', 'Druid', 'Sorcerer', 'Wizard'],
     saveAbility: 'wis',
-    description: 'แปลงร่างเป้าหมายเป็นสัตว์ป่า Beast CR ≤ Level (กดปุ่ม Polymorph บน Token ได้เลย!)',
+    description: 'Turn the target into a Beast of CR ≤ Level (just press the Polymorph button on the Token!)',
   },
   {
     id: 'sp-banishment',
@@ -645,7 +645,7 @@ export const SRD_SPELLS: Spell5e[] = [
     saveAbility: 'cha',
     conditionOnFail: 'Incapacitated',
     conditionDuration: 10,
-    description: 'ขับไล่เป้าหมายข้ามมิติ ต้องทอย CHA Save หรือหายไปยังมิติอื่นจนกว่าจะเสีย Concentration',
+    description: 'Banish the target to another plane. CHA Save or it vanishes until Concentration ends',
   },
   {
     id: 'sp-cone-of-cold',
@@ -668,7 +668,7 @@ export const SRD_SPELLS: Spell5e[] = [
     damageType: 'cold',
     upcastDice: '1d8',
     aoe: { shape: 'cone', sizeFt: 60 },
-    description: 'ลมหนาวเยือกแข็งรูปกรวย 60 ft ทอย CON Save โดน {@damage 8d8} cold (ผ่านโดนครึ่งเดียว)',
+    description: 'Freezing wind in a 60 ft cone. CON Save or take {@damage 8d8} cold (half on a success)',
   },
   {
     id: 'sp-disintegrate',
@@ -689,7 +689,7 @@ export const SRD_SPELLS: Spell5e[] = [
     halfOnSave: false,
     damageDice: '10d6+40',
     damageType: 'force',
-    description: 'ลำแสงสลายร่าง เป้าหมายทอย DEX Save หรือโดน {@damage 10d6+40} force',
+    description: 'A disintegrating ray. The target makes a DEX Save or takes {@damage 10d6+40} force',
   },
   {
     id: 'sp-heal',
@@ -707,7 +707,7 @@ export const SRD_SPELLS: Spell5e[] = [
     ritual: false,
     classes: ['Cleric', 'Druid'],
     healDice: '70',
-    description: 'ฟื้นฟู HP ทันที 70 หน่วย พร้อมล้าง Blinded, Deafened และ Poisoned',
+    description: 'Restores 70 HP immediately and ends Blinded, Deafened and Poisoned',
   },
   {
     id: 'sp-power-word-kill',
@@ -724,7 +724,7 @@ export const SRD_SPELLS: Spell5e[] = [
     concentration: false,
     ritual: false,
     classes: ['Bard', 'Sorcerer', 'Warlock', 'Wizard'],
-    description: '2024: หากเป้าหมายมี HP ≤ 100 ตายทันที (หากมากกว่า โดน 12d12 psychic)',
+    description: '2024: If the target has HP ≤ 100 it dies instantly (otherwise it takes 12d12 psychic)',
   },
   {
     id: 'sp-wish',
@@ -741,6 +741,6 @@ export const SRD_SPELLS: Spell5e[] = [
     concentration: false,
     ritual: false,
     classes: ['Sorcerer', 'Wizard'],
-    description: 'เวทมนตร์สูงสุดแห่งจักรวาล เลียนแบบคาถาใดก็ได้ระดับ 8 ลงไป หรือเปลี่ยนความเป็นจริง',
+    description: 'The mightiest magic there is. Copy any spell of level 8 or lower, or reshape reality',
   },
 ];

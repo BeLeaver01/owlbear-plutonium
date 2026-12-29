@@ -156,7 +156,7 @@ export function toggleAttuneItem(
   if (!target.attuned && getAttunedCount(actor) >= MAX_ATTUNEMENT_SLOTS) {
     return {
       actor,
-      error: `Attunement เต็มแล้ว (${MAX_ATTUNEMENT_SLOTS}/${MAX_ATTUNEMENT_SLOTS}) — กรุณา Unattune ไอเท็มอื่นก่อน`,
+      error: `Attunement is full (${MAX_ATTUNEMENT_SLOTS}/${MAX_ATTUNEMENT_SLOTS}) — please Unattune another item first`,
     };
   }
   const inventory = actor.inventory.map((item) =>
@@ -174,12 +174,12 @@ export function spendChargeOrConsume(
   amount = 1
 ): { actor: ActorSheet; item?: InventoryItem; error?: string } {
   const target = actor.inventory.find((i) => i.instanceId === instanceId);
-  if (!target) return { actor, error: 'ไม่พบไอเท็ม' };
+  if (!target) return { actor, error: 'Item not found' };
 
   if (typeof target.chargesMax === 'number') {
     const cur = target.chargesCurrent ?? 0;
     if (cur < amount) {
-      return { actor, error: `${target.name} Charges ไม่พอ (${cur}/${target.chargesMax})` };
+      return { actor, error: `${target.name} does not have enough Charges (${cur}/${target.chargesMax})` };
     }
     const inventory = actor.inventory.map((i) =>
       i.instanceId === instanceId ? { ...i, chargesCurrent: cur - amount } : i
@@ -189,7 +189,7 @@ export function spendChargeOrConsume(
 
   // Consumable quantity
   if (target.quantity <= 0) {
-    return { actor, error: `${target.name} หมดแล้ว` };
+    return { actor, error: `${target.name} is used up` };
   }
   const inventory = actor.inventory
     .map((i) => (i.instanceId === instanceId ? { ...i, quantity: i.quantity - amount } : i))
@@ -212,7 +212,7 @@ export function purchaseItem(
   if (totalGp < cost) {
     return {
       actor,
-      error: `เงินไม่พอสำหรับ ${item.name} ×${quantity} (ต้องการ ${cost} gp, มี ${totalGp.toFixed(1)} gp)`,
+      error: `Not enough money for ${item.name} ×${quantity} (requires ${cost} gp, has ${totalGp.toFixed(1)} gp)`,
     };
   }
 

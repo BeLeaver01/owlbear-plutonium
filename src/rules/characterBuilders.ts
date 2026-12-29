@@ -295,7 +295,7 @@ export function applySpeciesToActor(
       saveDc: speciesDc,
       halfOnSave: true,
       aoe: { shape, sizeFt },
-      description: `พ่นพลัง ${dmgType} ${sizeFt}-ft ${shape} (${dice} ${dmgType}, DC ${speciesDc} DEX Save, Half on Save)`,
+      description: `Exhale ${dmgType} in a ${sizeFt}-ft ${shape} (${dice} ${dmgType}, DC ${speciesDc} DEX Save, Half on Save)`,
     };
     if (!nextActions.some((a) => a.id === breathAction.id)) nextActions.push(breathAction);
   }

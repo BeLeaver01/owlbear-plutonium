@@ -89,7 +89,7 @@ export function parseBlocklistJson(jsonText: string): BlocklistFile {
     parsed.fileType !== 'content-blocklist' ||
     !Array.isArray(parsed.blocklist)
   ) {
-    throw new Error('รูปแบบไฟล์ไม่ตรงกับ Plutonium content-blocklist.json');
+    throw new Error('The file does not match the Plutonium content-blocklist.json format');
   }
   return {
     fileType: 'content-blocklist',

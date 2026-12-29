@@ -42,7 +42,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'tob',
     sourceCode: 'TOB',
     title: 'Tome of Beasts',
-    subtitle: 'Kobold Press — มอนสเตอร์ระดับตำนาน 400+ ตัว',
+    subtitle: 'Kobold Press — 400+ legendary monsters',
     license: 'OGL',
     endpoints: ['monsters'],
   },
@@ -50,7 +50,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'tob2',
     sourceCode: 'TOB2',
     title: 'Tome of Beasts 2',
-    subtitle: 'Kobold Press — มอนสเตอร์ใหม่ 400+ ตัว',
+    subtitle: 'Kobold Press — 400+ new monsters',
     license: 'OGL',
     endpoints: ['monsters'],
   },
@@ -58,7 +58,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'tob3',
     sourceCode: 'TOB3',
     title: 'Tome of Beasts 3',
-    subtitle: 'Kobold Press — มอนสเตอร์ภาค 3 กว่า 400+ ตัว',
+    subtitle: 'Kobold Press — 400+ monsters, volume 3',
     license: 'OGL',
     endpoints: ['monsters'],
   },
@@ -66,7 +66,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'tob-2023',
     sourceCode: 'TOB-2023',
     title: 'Tome of Beasts 2023',
-    subtitle: 'Kobold Press — ฉบับปรับปรุงใหม่ปี 2023',
+    subtitle: 'Kobold Press — revised 2023 edition',
     license: 'OGL',
     endpoints: ['monsters'],
   },
@@ -74,7 +74,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'cc',
     sourceCode: 'CC',
     title: 'Creature Codex',
-    subtitle: 'Kobold Press — รวมมอนสเตอร์และบอสหลากหลาย CR',
+    subtitle: 'Kobold Press — monsters and bosses across many CRs',
     license: 'OGL',
     endpoints: ['monsters'],
   },
@@ -82,7 +82,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'dmag',
     sourceCode: 'DMAG',
     title: 'Deep Magic 5e',
-    subtitle: 'Kobold Press — คาถาเวทมนตร์เพิ่มเติมกว่า 700+ บท',
+    subtitle: 'Kobold Press — 700+ additional spells',
     license: 'OGL',
     endpoints: ['spells'],
   },
@@ -90,7 +90,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'dmag-e',
     sourceCode: 'DMAG-E',
     title: 'Deep Magic Extended',
-    subtitle: 'Kobold Press — คาถาภาคเสริมสายพิเศษ',
+    subtitle: 'Kobold Press — supplementary spells for special traditions',
     license: 'OGL',
     endpoints: ['spells'],
   },
@@ -98,7 +98,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'vom',
     sourceCode: 'VOM',
     title: 'Vault of Magic',
-    subtitle: 'Kobold Press — คลัง Magic Items กว่า 900+ ชิ้น',
+    subtitle: 'Kobold Press — library of 900+ Magic Items',
     license: 'OGL',
     endpoints: ['magicitems'],
   },
@@ -106,7 +106,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'toh',
     sourceCode: 'TOH',
     title: 'Tome of Heroes',
-    subtitle: 'Kobold Press — ตัวเลือกตัวละคร เผ่า ไอเท็ม และคาถา',
+    subtitle: 'Kobold Press — character options, ancestries, items and spells',
     license: 'OGL',
     endpoints: ['spells', 'magicitems', 'feats', 'races', 'backgrounds'],
   },
@@ -114,7 +114,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'a5e',
     sourceCode: 'A5E',
     title: 'Level Up Advanced 5e',
-    subtitle: 'EN Publishing — คลังเวทมนตร์และไอเท็ม CC-BY-4.0',
+    subtitle: 'EN Publishing — CC-BY-4.0 library of spells and items',
     license: 'CC-BY-4.0',
     endpoints: ['spells', 'magicitems', 'feats'],
   },
@@ -122,7 +122,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'menagerie',
     sourceCode: 'MENAGERIE',
     title: 'A5E Monstrous Menagerie',
-    subtitle: 'EN Publishing — มอนสเตอร์ออกแบบกลยุทธ์เข้มข้น',
+    subtitle: 'EN Publishing — monsters designed for deep tactics',
     license: 'OGL',
     endpoints: ['monsters'],
   },
@@ -130,7 +130,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'taldorei',
     sourceCode: 'TALDOREI',
     title: "Critical Role: Tal'Dorei",
-    subtitle: 'มอนสเตอร์และตัวเลือกจากโลก Exandria',
+    subtitle: 'Monsters and options from the world of Exandria',
     license: 'OGL',
     endpoints: ['monsters', 'feats', 'backgrounds'],
   },
@@ -138,7 +138,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'blackflag',
     sourceCode: 'BFRD',
     title: 'Black Flag SRD',
-    subtitle: 'Tales of the Valiant — ระบบ 5e ORC License',
+    subtitle: 'Tales of the Valiant — 5e system under the ORC License',
     license: 'ORC',
     endpoints: ['monsters', 'spells', 'magicitems'],
   },
@@ -146,7 +146,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'kp',
     sourceCode: 'KP',
     title: 'Kobold Press Compilation',
-    subtitle: 'รวมมอนสเตอร์ คาถา และไอเท็มคัดสรร',
+    subtitle: 'Curated monsters, spells and items',
     license: 'OGL',
     endpoints: ['monsters', 'spells', 'magicitems'],
   },
@@ -154,7 +154,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'warlock',
     sourceCode: 'WARLOCK',
     title: 'Warlock Archives',
-    subtitle: 'คอลเลกชันมอนสเตอร์และเวทมนตร์ดาร์กแฟนตาซี',
+    subtitle: 'Dark fantasy monster and spell collection',
     license: 'OGL',
     endpoints: ['monsters', 'spells'],
   },
@@ -162,7 +162,7 @@ export const OPEN5E_CATALOG: Open5eBookDef[] = [
     slug: 'o5e',
     sourceCode: 'O5E',
     title: 'Open5e Original Content',
-    subtitle: 'เนื้อหาเสริมดั้งเดิมจาก Open5e',
+    subtitle: 'Original supplementary content from Open5e',
     license: 'OGL',
     endpoints: ['monsters', 'spells', 'magicitems'],
   },
@@ -410,7 +410,7 @@ async function fetchOpen5ePages(
     if (typeof data.count === 'number') totalCount = data.count;
     if (Array.isArray(data.results)) results.push(...data.results);
     const pct = totalCount > 0 ? Math.min(99, Math.round((results.length / totalCount) * 100)) : undefined;
-    onProgress?.(`กำลังดาวน์โหลด ${endpoint}: ${results.length}${totalCount ? `/${totalCount}` : ''}`, pct);
+    onProgress?.(`Downloading ${endpoint}: ${results.length}${totalCount ? `/${totalCount}` : ''}`, pct);
     url = data.next || null;
   }
   return results;
@@ -422,14 +422,14 @@ export async function installOpen5eBook(
 ): Promise<{ book: InstalledBookRecord; error?: string }> {
   const def = OPEN5E_CATALOG.find((b) => b.slug === slug);
   if (!def) {
-    throw new Error(`ไม่พบหนังสือ Open5e slug: ${slug}`);
+    throw new Error(`Open5e book not found, slug: ${slug}`);
   }
 
   const collected: AnyEntity5e[] = [];
   try {
     for (let i = 0; i < def.endpoints.length; i++) {
       const ep = def.endpoints[i];
-      onProgress?.(`[${def.sourceCode}] กำลังดึงหมวด ${ep}...`, Math.round((i / def.endpoints.length) * 100));
+      onProgress?.(`[${def.sourceCode}] Fetching category ${ep}...`, Math.round((i / def.endpoints.length) * 100));
       const rows = await fetchOpen5ePages(ep, slug, (m) => onProgress?.(`[${def.sourceCode}] ${m}`, Math.round(((i + 0.5) / def.endpoints.length) * 100)));
       if (ep === 'monsters') {
         collected.push(...rows.map((r) => normalizeOpen5eMonster(r, def.sourceCode)));
@@ -556,7 +556,7 @@ export async function installOpen5eBook(
       slug: def.slug,
     };
     await saveInstalledBook(book);
-    onProgress?.(`ติดตั้ง ${def.title} สำเร็จ (${collected.length} รายการ)`, 100);
+    onProgress?.(`Installed ${def.title} (${collected.length} entries)`, 100);
     return { book };
   } catch (err) {
     return {
@@ -572,7 +572,7 @@ export async function installOpen5eBook(
         installedAt: Date.now(),
         slug: def.slug,
       },
-      error: err instanceof Error ? err.message : 'ไม่สามารถเชื่อมต่อ Open5e API ได้',
+      error: err instanceof Error ? err.message : 'Could not connect to the Open5e API',
     };
   }
 }

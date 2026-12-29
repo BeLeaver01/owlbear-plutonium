@@ -365,7 +365,7 @@ export async function liveSpawnTokens(
   entries: { actor: ActorSheet; imageUrl?: string }[]
 ): Promise<{ ok: boolean; ids: string[]; error?: string }> {
   if (!OBR.isAvailable) {
-    return { ok: false, ids: [], error: 'ไม่ได้อยู่ในห้อง Owlbear Rodeo' };
+    return { ok: false, ids: [], error: 'Not inside an Owlbear Rodeo room' };
   }
   if (entries.length === 0) {
     return { ok: true, ids: [] };
@@ -375,7 +375,7 @@ export async function liveSpawnTokens(
       return {
         ok: false,
         ids: [],
-        error: 'กรุณาเปิดแมพ (Scene) ใน Owlbear Rodeo ก่อนเสก Token',
+        error: 'Please open a map (Scene) in Owlbear Rodeo before placing Tokens',
       };
     }
 
@@ -442,8 +442,8 @@ export async function liveSpawnTokens(
     try {
       await OBR.notification.show(
         entries.length === 1
-          ? `เสก Token ${entries[0].actor.name} ลงแมพแล้ว!`
-          : `เสก Token ${entries.length} ตัวลงแมพแล้ว!`,
+          ? `Placed Token ${entries[0].actor.name} on the map!`
+          : `Placed ${entries.length} Tokens on the map!`,
         'SUCCESS'
       );
     } catch {
@@ -454,7 +454,7 @@ export async function liveSpawnTokens(
     const message = err instanceof Error ? err.message : String(err);
     console.error('[Plutonium OBR] liveSpawnTokens failed:', err);
     try {
-      await OBR.notification.show(`เสก Token ไม่สำเร็จ: ${message}`, 'ERROR');
+      await OBR.notification.show(`Could not place the Token: ${message}`, 'ERROR');
     } catch {
       // ignore
     }

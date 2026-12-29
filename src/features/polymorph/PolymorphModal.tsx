@@ -53,14 +53,14 @@ export const PolymorphModal: React.FC = () => {
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-500 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
             >
               <RotateCcw className="h-4 w-4" />
-              &laquo; Restore Transformation (กลับร่างเดิม: {actor.polymorph.originalName})
+              &laquo; Restore Transformation (original form: {actor.polymorph.originalName})
             </button>
           )}
 
           <div className="flex gap-1.5 text-xs">
             {[
-              { id: 'wild_shape', label: 'Wild Shape (คง INT/WIS/CHA)' },
-              { id: 'polymorph', label: 'Polymorph (แทนที่ทั้งหมด)' },
+              { id: 'wild_shape', label: 'Wild Shape (keep INT/WIS/CHA)' },
+              { id: 'polymorph', label: 'Polymorph (replace everything)' },
               { id: 'custom', label: 'Custom' },
             ].map((m) => (
               <button
@@ -80,7 +80,7 @@ export const PolymorphModal: React.FC = () => {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="ค้นหาร่างสัตว์ / มอนสเตอร์..."
+            placeholder="Search beasts / monsters..."
             className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs focus:border-purple-400 focus:outline-none"
           />
 
@@ -105,7 +105,7 @@ export const PolymorphModal: React.FC = () => {
                   }}
                   className="rounded-lg bg-purple-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-purple-500 cursor-pointer"
                 >
-                  แปลงร่าง
+                  Transform
                 </button>
               </div>
             ))}

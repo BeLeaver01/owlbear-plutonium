@@ -15,16 +15,16 @@ export const SRD_CLASSES: Class5e[] = [
     weaponProficiencies: ['simple', 'martial'],
     skillChoices: { count: 2, from: ['animal handling', 'athletics', 'intimidation', 'nature', 'perception', 'survival'] },
     spellcastingType: 'none',
-    description: 'นักรบผู้บ้าคลั่งที่ดึงพลัง Rage มาเพิ่มความทนทานและความแรงในการโจมตี',
+    description: 'A fierce warrior who draws on Rage for greater toughness and harder hits',
     features: [
-      { level: 1, name: 'Rage', description: 'Resistance ต่อ Bludgeoning/Piercing/Slashing, โบนัสดาเมจ STR และ Advantage STR Checks/Saves' },
-      { level: 1, name: 'Unarmored Defense', description: 'AC = 10 + DEX mod + CON mod (ไม่ใส่เกราะ)' },
-      { level: 2, name: 'Reckless Attack', description: 'ได้ Advantage การโจมตี STR เทิร์นนี้ แต่ศัตรูตีเราก็ได้ Advantage' },
-      { level: 5, name: 'Extra Attack', description: 'โจมตีได้ 2 ครั้งต่อ Attack Action' },
+      { level: 1, name: 'Rage', description: 'While raging: half damage from Bludgeoning/Piercing/Slashing, bonus STR damage, and Advantage on STR Checks/Saves' },
+      { level: 1, name: 'Unarmored Defense', description: 'AC = 10 + DEX mod + CON mod (while not wearing armor)' },
+      { level: 2, name: 'Reckless Attack', description: 'Gain Advantage on STR attacks this turn, but enemies also gain Advantage against you' },
+      { level: 5, name: 'Extra Attack', description: 'Attack twice per Attack Action' },
     ],
     subclasses: [
-      { name: 'Path of the Berserker', source: 'XPHB', edition: '2024', level: 3, description: 'Frenzy เพิ่มดาเมจหนักหน่วงระหว่าง Rage', features: [{ level: 3, name: 'Frenzy', description: 'เพิ่ม d6 ดาเมจตามโบนัส Rage' }] },
-      { name: 'Path of the Wild Heart', source: 'XPHB', edition: '2024', level: 3, description: 'Bear Heart ต้านดาเมจเกือบทุกชนิดระหว่าง Rage', features: [{ level: 3, name: 'Rage of the Wilds', description: 'เลือกพลังสัตว์ป่า' }] },
+      { name: 'Path of the Berserker', source: 'XPHB', edition: '2024', level: 3, description: 'Frenzy adds heavy damage while raging', features: [{ level: 3, name: 'Frenzy', description: 'Add d6 damage based on your Rage bonus' }] },
+      { name: 'Path of the Wild Heart', source: 'XPHB', edition: '2024', level: 3, description: 'Bear Heart resists almost every damage type while raging', features: [{ level: 3, name: 'Rage of the Wilds', description: 'Choose a primal beast power' }] },
     ],
     startingEquipment: [
       { label: 'Option A: Greataxe + Handaxes + Explorer Pack', items: ['Greataxe', 'Handaxe', 'Explorer\'s Pack'], goldGp: 15 },
@@ -46,15 +46,15 @@ export const SRD_CLASSES: Class5e[] = [
     skillChoices: { count: 3, from: ['acrobatics', 'arcana', 'deception', 'insight', 'intimidation', 'investigation', 'perception', 'performance', 'persuasion', 'sleight of hand', 'stealth'] },
     spellcastingType: 'full',
     spellcastingAbility: 'cha',
-    description: 'กวีและนักดนตรีเวทมนตร์ผู้มอบแรงบันดาลใจและควบคุมสนามรบ',
+    description: 'A magical poet and musician who inspires allies and controls the battlefield',
     features: [
-      { level: 1, name: 'Bardic Inspiration', description: 'มอบเต๋า d6–d12 ให้พันธมิตรบวก d20 Test' },
-      { level: 2, name: 'Jack of All Trades', description: 'บวกครึ่งหนึ่งของ PB ให้ Ability Check ที่ไม่มี Proficiency' },
-      { level: 3, name: 'Expertise', description: 'เพิ่ม 2 เท่า PB ใน 2 สกิล' },
+      { level: 1, name: 'Bardic Inspiration', description: 'Give an ally a d6–d12 die to add to a d20 Test' },
+      { level: 2, name: 'Jack of All Trades', description: 'Add half your PB to Ability Checks you are not proficient in' },
+      { level: 3, name: 'Expertise', description: 'Double your PB for 2 skills' },
     ],
     subclasses: [
-      { name: 'College of Lore', source: 'XPHB', edition: '2024', level: 3, description: 'Cutting Words ลดผลทอยศัตรูด้วย Reaction', features: [{ level: 3, name: 'Cutting Words', description: 'หักผลทอยศัตรูด้วย Bardic Inspiration' }] },
-      { name: 'College of Valor', source: 'XPHB', edition: '2024', level: 3, description: 'ชำนาญ Medium Armor, Shield และ Martial Weapons', features: [{ level: 3, name: 'Combat Inspiration', description: 'ใช้ BI เพิ่ม AC หรือ Damage' }] },
+      { name: 'College of Lore', source: 'XPHB', edition: '2024', level: 3, description: 'Cutting Words reduces an enemy\'s roll using your Reaction', features: [{ level: 3, name: 'Cutting Words', description: 'Subtract your Bardic Inspiration from an enemy\'s roll' }] },
+      { name: 'College of Valor', source: 'XPHB', edition: '2024', level: 3, description: 'Proficiency with Medium Armor, Shields and Martial Weapons', features: [{ level: 3, name: 'Combat Inspiration', description: 'Use BI to add to AC or Damage' }] },
     ],
     startingEquipment: [
       { label: 'Option A: Leather Armor + Dagger + Rapier + Lute', items: ['Leather Armor', 'Rapier', 'Dagger'], goldGp: 19 },
@@ -76,14 +76,14 @@ export const SRD_CLASSES: Class5e[] = [
     skillChoices: { count: 2, from: ['history', 'insight', 'medicine', 'persuasion', 'religion'] },
     spellcastingType: 'full',
     spellcastingAbility: 'wis',
-    description: 'นักบวชผู้สื่อพลังเทพเจ้าเพื่อรักษา ปกป้อง และลงทัณฑ์ความชั่ว',
+    description: 'A priest who channels divine power to heal, protect and smite evil',
     features: [
-      { level: 1, name: 'Divine Order', description: 'เลือก Protector (Heavy Armor/Martial) หรือ Thaumaturge (+Cantrip)' },
-      { level: 2, name: 'Channel Divinity', description: 'Turn Undead หรือ Divine Spark' },
+      { level: 1, name: 'Divine Order', description: 'Choose Protector (Heavy Armor/Martial) or Thaumaturge (+Cantrip)' },
+      { level: 2, name: 'Channel Divinity', description: 'Turn Undead or Divine Spark' },
     ],
     subclasses: [
-      { name: 'Life Domain', source: 'XPHB', edition: '2024', level: 3, description: 'สุดยอดผู้รักษา', expandedSpells: { 1: ['Bless', 'Cure Wounds'], 3: ['Spirit Guardians'] }, features: [{ level: 3, name: 'Disciple of Life', description: 'เวทฮีลแรงขึ้น +2 + ระดับเวท' }] },
-      { name: 'Light Domain', source: 'XPHB', edition: '2024', level: 3, description: 'พลังแสงและเปลวเพลิงศักดิ์สิทธิ์', expandedSpells: { 1: ['Burning Hands', 'Faerie Fire'], 5: ['Fireball'] }, features: [{ level: 3, name: 'Warding Flare', description: 'Reaction ทำให้ศัตรูติด Disadvantage' }] },
+      { name: 'Life Domain', source: 'XPHB', edition: '2024', level: 3, description: 'The ultimate healer', expandedSpells: { 1: ['Bless', 'Cure Wounds'], 3: ['Spirit Guardians'] }, features: [{ level: 3, name: 'Disciple of Life', description: 'Healing spells restore an extra 2 + spell level' }] },
+      { name: 'Light Domain', source: 'XPHB', edition: '2024', level: 3, description: 'The power of light and sacred flame', expandedSpells: { 1: ['Burning Hands', 'Faerie Fire'], 5: ['Fireball'] }, features: [{ level: 3, name: 'Warding Flare', description: 'Use your Reaction to impose Disadvantage on an enemy' }] },
     ],
     startingEquipment: [
       { label: 'Option A: Chain Shirt + Shield + Mace', items: ['Chain Shirt', 'Shield', 'Mace'], goldGp: 7 },
@@ -105,14 +105,14 @@ export const SRD_CLASSES: Class5e[] = [
     skillChoices: { count: 2, from: ['arcana', 'animal handling', 'insight', 'medicine', 'nature', 'perception', 'religion', 'survival'] },
     spellcastingType: 'full',
     spellcastingAbility: 'wis',
-    description: 'ผู้พิทักษ์ธรรมชาติที่สามารถแปลงร่างเป็นสัตว์ป่า (Wild Shape) และใช้เวทธาตุ',
+    description: 'A guardian of nature who can take beast form (Wild Shape) and wield elemental magic',
     features: [
-      { level: 1, name: 'Druidic', description: 'ภาษาของ Druid และได้รับ Speak with Animals' },
-      { level: 2, name: 'Wild Shape', description: 'แปลงร่างเป็นสัตว์ป่าด้วย Bonus Action (ใช้ Polymorpher ของ Plutonium ได้ทันที!)' },
+      { level: 1, name: 'Druidic', description: 'Know the Druidic language and gain Speak with Animals' },
+      { level: 2, name: 'Wild Shape', description: 'Turn into a beast as a Bonus Action (use the Plutonium Polymorpher right away!)' },
     ],
     subclasses: [
-      { name: 'Circle of the Moon', source: 'XPHB', edition: '2024', level: 3, description: 'แปลงร่างสัตว์ CR สูงขึ้นและได้ Temp HP', features: [{ level: 3, name: 'Circle Forms', description: 'Wild Shape แข็งแกร่งขึ้น' }] },
-      { name: 'Circle of the Land', source: 'XPHB', edition: '2024', level: 3, description: 'ฟื้น Spell Slot และได้เวทประจำภูมิประเทศ', features: [{ level: 3, name: 'Land’s Aid', description: 'สร้างพื้นที่ฮีลและดาเมจ' }] },
+      { name: 'Circle of the Moon', source: 'XPHB', edition: '2024', level: 3, description: 'Take higher-CR beast forms and gain Temp HP', features: [{ level: 3, name: 'Circle Forms', description: 'Stronger Wild Shape' }] },
+      { name: 'Circle of the Land', source: 'XPHB', edition: '2024', level: 3, description: 'Recover Spell Slots and gain spells tied to your terrain', features: [{ level: 3, name: 'Land’s Aid', description: 'Create an area that heals and deals damage' }] },
     ],
     startingEquipment: [
       { label: 'Option A: Leather Armor + Shield + Sickle', items: ['Leather Armor', 'Shield', 'Quarterstaff'], goldGp: 9 },
@@ -133,16 +133,16 @@ export const SRD_CLASSES: Class5e[] = [
     weaponProficiencies: ['simple', 'martial'],
     skillChoices: { count: 2, from: ['acrobatics', 'animal handling', 'athletics', 'history', 'insight', 'intimidation', 'perception', 'survival'] },
     spellcastingType: 'none',
-    description: 'ยอดนักรบผู้เชี่ยวชาญอาวุธและชุดเกราะทุกรูปแบบ',
+    description: 'A master warrior skilled with every kind of weapon and armor',
     features: [
-      { level: 1, name: 'Fighting Style', description: 'เลือก Fighting Style Feat 1 อย่าง' },
-      { level: 1, name: 'Second Wind', description: 'Bonus Action ฮีล 1d10 + Fighter Level' },
-      { level: 2, name: 'Action Surge', description: 'ได้ Action เพิ่ม 1 ครั้ง (รีเซ็ต Short Rest)' },
-      { level: 5, name: 'Extra Attack', description: 'โจมตีได้ 2 ครั้ง (Lv11=3, Lv20=4)' },
+      { level: 1, name: 'Fighting Style', description: 'Choose 1 Fighting Style Feat' },
+      { level: 1, name: 'Second Wind', description: 'Bonus Action: heal 1d10 + Fighter Level' },
+      { level: 2, name: 'Action Surge', description: 'Gain 1 extra Action (resets on a Short Rest)' },
+      { level: 5, name: 'Extra Attack', description: 'Attack twice (Lv11=3, Lv20=4)' },
     ],
     subclasses: [
-      { name: 'Champion', source: 'XPHB', edition: '2024', level: 3, description: 'Improved Critical: Crit ที่ 19–20', features: [{ level: 3, name: 'Improved Critical', description: 'Crit range 19–20' }] },
-      { name: 'Eldritch Knight', source: 'XPHB', edition: '2024', level: 3, description: 'นักรบเวทมนตร์ที่ใช้เวท Wizard ได้', features: [{ level: 3, name: 'Spellcasting', description: 'เข้าถึงเวท Wizard (1/3 caster)' }] },
+      { name: 'Champion', source: 'XPHB', edition: '2024', level: 3, description: 'Improved Critical: Crit on 19–20', features: [{ level: 3, name: 'Improved Critical', description: 'Crit range 19–20' }] },
+      { name: 'Eldritch Knight', source: 'XPHB', edition: '2024', level: 3, description: 'A magical warrior who can cast Wizard spells', features: [{ level: 3, name: 'Spellcasting', description: 'Access to Wizard spells (1/3 caster)' }] },
     ],
     startingEquipment: [
       { label: 'Option A: Chain Mail + Longsword + Shield', items: ['Chain Mail', 'Longsword', 'Shield'], goldGp: 4 },
@@ -164,15 +164,15 @@ export const SRD_CLASSES: Class5e[] = [
     weaponProficiencies: ['simple'],
     skillChoices: { count: 2, from: ['acrobatics', 'athletics', 'history', 'insight', 'religion', 'stealth'] },
     spellcastingType: 'none',
-    description: 'นักพรตยอดฝีมือด้านศิลปะการต่อสู้มือเปล่าและความคล่องตัว',
+    description: 'A monk who has mastered unarmed martial arts and agility',
     features: [
       { level: 1, name: 'Unarmored Defense', description: 'AC = 10 + DEX mod + WIS mod' },
-      { level: 1, name: 'Martial Arts', description: 'ใช้ DEX แทน STR กับ Unarmed Strike และโจมตีมือเปล่า Bonus Action' },
-      { level: 5, name: 'Stunning Strike', description: 'บังคับ CON Save หรือเป้าหมายติด Stunned' },
+      { level: 1, name: 'Martial Arts', description: 'Use DEX instead of STR for Unarmed Strikes and make an unarmed attack as a Bonus Action' },
+      { level: 5, name: 'Stunning Strike', description: 'Force a CON Save or the target is Stunned' },
     ],
     subclasses: [
-      { name: 'Warrior of the Open Hand', source: 'XPHB', edition: '2024', level: 3, description: 'Open Hand Technique ผลัก/ทำให้ล้ม Prone', features: [{ level: 3, name: 'Open Hand Technique', description: 'บังคับ Save ล้ม Prone/Push' }] },
-      { name: 'Warrior of Shadow', source: 'XPHB', edition: '2024', level: 3, description: 'ควบคุมเงาและเทเลพอร์ตในความมืด', features: [{ level: 3, name: 'Shadow Arts', description: 'ร่าย Darkness และ Darkvision' }] },
+      { name: 'Warrior of the Open Hand', source: 'XPHB', edition: '2024', level: 3, description: 'Open Hand Technique: push the target or knock it Prone', features: [{ level: 3, name: 'Open Hand Technique', description: 'Force a Save against Prone/Push' }] },
+      { name: 'Warrior of Shadow', source: 'XPHB', edition: '2024', level: 3, description: 'Control shadows and teleport through darkness', features: [{ level: 3, name: 'Shadow Arts', description: 'Cast Darkness and Darkvision' }] },
     ],
     startingEquipment: [
       { label: 'Option A: Spear + Daggers', items: ['Quarterstaff', 'Dagger'], goldGp: 11 },
@@ -194,16 +194,16 @@ export const SRD_CLASSES: Class5e[] = [
     skillChoices: { count: 2, from: ['athletics', 'insight', 'intimidation', 'medicine', 'persuasion', 'religion'] },
     spellcastingType: 'half',
     spellcastingAbility: 'cha',
-    description: 'อัศวินศักดิ์สิทธิ์ผู้ผสานพลังดาบกับคำสาบานและ Divine Smite',
+    description: 'A holy knight who combines the sword with a sacred oath and Divine Smite',
     features: [
-      { level: 1, name: 'Lay on Hands', description: 'บ่อพลังรักษาเท่ากับ 5 × Paladin Level' },
-      { level: 2, name: 'Divine Smite', description: 'เติมดาเมจ 2d8 Radiant เมื่อโจมตีโดน (+1d8 ต่อเลเวลสล็อต และ +1d8 กับ Undead/Fiend)' },
-      { level: 5, name: 'Extra Attack', description: 'โจมตีได้ 2 ครั้งต่อ Action' },
-      { level: 6, name: 'Aura of Protection', description: 'เพิ่ม CHA mod ให้ Saving Throw ของคุณและเพื่อนในระยะ 10 ft' },
+      { level: 1, name: 'Lay on Hands', description: 'A healing pool equal to 5 × Paladin Level' },
+      { level: 2, name: 'Divine Smite', description: 'Add 2d8 Radiant damage on a hit (+1d8 per slot level, and +1d8 against Undead/Fiends)' },
+      { level: 5, name: 'Extra Attack', description: 'Attack twice per Action' },
+      { level: 6, name: 'Aura of Protection', description: 'Add your CHA mod to Saving Throws for you and allies within 10 ft' },
     ],
     subclasses: [
-      { name: 'Oath of Devotion', source: 'XPHB', edition: '2024', level: 3, description: 'อัศวินแห่งความยุติธรรมและแสงสว่าง', features: [{ level: 3, name: 'Sacred Weapon', description: 'บวก CHA mod ให้ Attack Roll' }] },
-      { name: 'Oath of Vengeance', source: 'XPHB', edition: '2024', level: 3, description: 'ผู้ไล่ล่าศัตรูด้วยความเด็ดขาด', expandedSpells: { 3: ['Hunter\'s Mark', 'Hold Person'], 5: ['Misty Step'] }, features: [{ level: 3, name: 'Vow of Enmity', description: 'ได้ Advantage โจมตีเป้าหมาย 1 นาที' }] },
+      { name: 'Oath of Devotion', source: 'XPHB', edition: '2024', level: 3, description: 'A knight of justice and light', features: [{ level: 3, name: 'Sacred Weapon', description: 'Add your CHA mod to Attack Rolls' }] },
+      { name: 'Oath of Vengeance', source: 'XPHB', edition: '2024', level: 3, description: 'A relentless hunter of enemies', expandedSpells: { 3: ['Hunter\'s Mark', 'Hold Person'], 5: ['Misty Step'] }, features: [{ level: 3, name: 'Vow of Enmity', description: 'Gain Advantage on attacks against the target for 1 minute' }] },
     ],
     startingEquipment: [
       { label: 'Option A: Chain Mail + Longsword + Shield', items: ['Chain Mail', 'Longsword', 'Shield'], goldGp: 9 },
@@ -225,14 +225,14 @@ export const SRD_CLASSES: Class5e[] = [
     skillChoices: { count: 3, from: ['animal handling', 'athletics', 'insight', 'investigation', 'nature', 'perception', 'stealth', 'survival'] },
     spellcastingType: 'half',
     spellcastingAbility: 'wis',
-    description: 'พรานป่าผู้เชี่ยวชาญการแกะรอย ล่าเหยื่อ และเวทธรรมชาติ',
+    description: 'A wilderness hunter skilled in tracking, hunting prey and nature magic',
     features: [
-      { level: 1, name: 'Favored Enemy', description: 'เตรียม Hunter’s Mark เสมอและร่ายฟรีได้' },
-      { level: 5, name: 'Extra Attack', description: 'โจมตีได้ 2 ครั้งต่อ Action' },
+      { level: 1, name: 'Favored Enemy', description: 'Hunter’s Mark is always prepared and can be cast for free' },
+      { level: 5, name: 'Extra Attack', description: 'Attack twice per Action' },
     ],
     subclasses: [
-      { name: 'Hunter', source: 'XPHB', edition: '2024', level: 3, description: 'Colossus Slayer เพิ่มดาเมจ 1d8 กับศัตรูที่บาดเจ็บ', features: [{ level: 3, name: 'Colossus Slayer', description: '+1d8 ดาเมจเทิร์นละครั้ง' }] },
-      { name: 'Gloom Stalker', source: 'XPHB', edition: '2024', level: 3, description: 'นักล่าในความมืด เพิ่ม Initiative และโจมตีเทิร์นแรกแรงขึ้น', features: [{ level: 3, name: 'Dread Ambusher', description: '+WIS ให้ Initiative' }] },
+      { name: 'Hunter', source: 'XPHB', edition: '2024', level: 3, description: 'Colossus Slayer adds 1d8 damage against wounded enemies', features: [{ level: 3, name: 'Colossus Slayer', description: '+1d8 damage once per turn' }] },
+      { name: 'Gloom Stalker', source: 'XPHB', edition: '2024', level: 3, description: 'A hunter in the dark with better Initiative and a stronger first turn', features: [{ level: 3, name: 'Dread Ambusher', description: '+WIS to Initiative' }] },
     ],
     startingEquipment: [
       { label: 'Option A: Studded Leather + Longbow + Shortsword', items: ['Studded Leather', 'Longbow', 'Shortsword'], goldGp: 7 },
@@ -253,15 +253,15 @@ export const SRD_CLASSES: Class5e[] = [
     weaponProficiencies: ['simple'],
     skillChoices: { count: 4, from: ['acrobatics', 'athletics', 'deception', 'insight', 'intimidation', 'investigation', 'perception', 'persuasion', 'sleight of hand', 'stealth'] },
     spellcastingType: 'none',
-    description: 'จอมโจรผู้เชี่ยวชาญการลอบโจมตี Sneak Attack และทักษะเฉพาะทาง',
+    description: 'A master thief skilled in Sneak Attack and specialist skills',
     features: [
-      { level: 1, name: 'Sneak Attack', description: 'เพิ่มดาเมจ 1d6 ต่อ 2 เลเวลเมื่อมี Advantage หรือมีเพื่อนประชิดเป้าหมาย' },
-      { level: 2, name: 'Cunning Action', description: 'Dash / Disengage / Hide ด้วย Bonus Action' },
-      { level: 5, name: 'Uncanny Dodge', description: 'ใช้ Reaction ลดดาเมจการโจมตีลงครึ่งหนึ่ง' },
+      { level: 1, name: 'Sneak Attack', description: 'Add 1d6 damage per 2 levels when you have Advantage or an ally is next to the target' },
+      { level: 2, name: 'Cunning Action', description: 'Dash / Disengage / Hide as a Bonus Action' },
+      { level: 5, name: 'Uncanny Dodge', description: 'Use your Reaction to halve an attack\'s damage' },
     ],
     subclasses: [
-      { name: 'Assassin', source: 'XPHB', edition: '2024', level: 3, description: 'ได้ Advantage ในรอบแรกต่อเป้าหมายที่ยังไม่ถึงเทิร์น', features: [{ level: 3, name: 'Assassinate', description: 'โบนัสดาเมจในรอบแรก' }] },
-      { name: 'Arcane Trickster', source: 'XPHB', edition: '2024', level: 3, description: 'จอมโจรที่ใช้เวท Wizard ได้', features: [{ level: 3, name: 'Spellcasting', description: 'ใช้เวท Wizard ได้' }] },
+      { name: 'Assassin', source: 'XPHB', edition: '2024', level: 3, description: 'Gain Advantage in the first round against targets that have not taken a turn', features: [{ level: 3, name: 'Assassinate', description: 'Bonus damage in the first round' }] },
+      { name: 'Arcane Trickster', source: 'XPHB', edition: '2024', level: 3, description: 'A rogue who can cast Wizard spells', features: [{ level: 3, name: 'Spellcasting', description: 'Can cast Wizard spells' }] },
     ],
     startingEquipment: [
       { label: 'Option A: Leather Armor + Rapier + Shortbow + Daggers', items: ['Leather Armor', 'Rapier', 'Shortbow', 'Dagger'], goldGp: 8 },
@@ -283,14 +283,14 @@ export const SRD_CLASSES: Class5e[] = [
     skillChoices: { count: 2, from: ['arcana', 'deception', 'insight', 'intimidation', 'persuasion', 'religion'] },
     spellcastingType: 'full',
     spellcastingAbility: 'cha',
-    description: 'ผู้ใช้เวทสายเลือดดั้งเดิมที่ดัดแปลงเวทด้วย Metamagic',
+    description: 'A spellcaster of innate bloodline power who alters spells with Metamagic',
     features: [
-      { level: 1, name: 'Innate Sorcery', description: '2024: Bonus Action เพิ่ม Spell Save DC +1 และ Advantage Spell Attack' },
-      { level: 2, name: 'Metamagic', description: 'ใช้ Sorcery Points ดัดแปลงเวท (Twinned, Quickened, Subtle)' },
+      { level: 1, name: 'Innate Sorcery', description: '2024: Bonus Action for Spell Save DC +1 and Advantage on Spell Attacks' },
+      { level: 2, name: 'Metamagic', description: 'Spend Sorcery Points to alter spells (Twinned, Quickened, Subtle)' },
     ],
     subclasses: [
-      { name: 'Draconic Sorcery', source: 'XPHB', edition: '2024', level: 3, description: 'AC = 10 + DEX + CHA และเพิ่ม HP +1/เลเวล', features: [{ level: 3, name: 'Draconic Resilience', description: 'เกล็ดมังกรเพิ่ม AC' }] },
-      { name: 'Wild Magic Sorcery', source: 'XPHB', edition: '2024', level: 3, description: 'พลังเวทผันผวนสุ่ม Wild Magic Surge', features: [{ level: 3, name: 'Wild Magic Surge', description: 'ทอยตาราง Wild Magic' }] },
+      { name: 'Draconic Sorcery', source: 'XPHB', edition: '2024', level: 3, description: 'AC = 10 + DEX + CHA and +1 HP per level', features: [{ level: 3, name: 'Draconic Resilience', description: 'Dragon scales increase your AC' }] },
+      { name: 'Wild Magic Sorcery', source: 'XPHB', edition: '2024', level: 3, description: 'Unstable magic that can trigger a random Wild Magic Surge', features: [{ level: 3, name: 'Wild Magic Surge', description: 'Roll on the Wild Magic table' }] },
     ],
     startingEquipment: [
       { label: 'Option A: Quarterstaff + Dagger + Arcane Focus', items: ['Quarterstaff', 'Dagger'], goldGp: 28 },
@@ -312,14 +312,14 @@ export const SRD_CLASSES: Class5e[] = [
     skillChoices: { count: 2, from: ['arcana', 'deception', 'history', 'intimidation', 'investigation', 'nature', 'religion'] },
     spellcastingType: 'pact',
     spellcastingAbility: 'cha',
-    description: 'ผู้ทำพันธสัญญากับตัวตนลึกลับเพื่อพลัง Pact Magic ที่ฟื้นทุก Short Rest',
+    description: 'One who made a pact with a mysterious being for Pact Magic that returns every Short Rest',
     features: [
-      { level: 1, name: 'Pact Magic', description: 'Spell Slots ฟื้นคืนเต็มที่เมื่อ Short Rest' },
-      { level: 1, name: 'Eldritch Invocations', description: 'Agonizing Blast, Repelling Blast ฯลฯ' },
+      { level: 1, name: 'Pact Magic', description: 'Spell Slots fully recover on a Short Rest' },
+      { level: 1, name: 'Eldritch Invocations', description: 'Agonizing Blast, Repelling Blast, etc.' },
     ],
     subclasses: [
-      { name: 'Fiend Patron', source: 'XPHB', edition: '2024', level: 3, description: 'Dark One’s Blessing มอบ Temp HP เมื่อสังหารศัตรู', expandedSpells: { 1: ['Burning Hands', 'Command'], 5: ['Fireball'] }, features: [{ level: 3, name: 'Dark One’s Blessing', description: 'ได้ Temp HP = CHA + Level' }] },
-      { name: 'Hexblade', source: 'PHB', edition: '2014', level: 1, description: 'ใช้อาวุธด้วย CHA mod และสาป Hexblade’s Curse', features: [{ level: 1, name: 'Hex Warrior', description: 'โจมตีด้วย CHA mod' }] },
+      { name: 'Fiend Patron', source: 'XPHB', edition: '2024', level: 3, description: 'Dark One’s Blessing grants Temp HP when you slay an enemy', expandedSpells: { 1: ['Burning Hands', 'Command'], 5: ['Fireball'] }, features: [{ level: 3, name: 'Dark One’s Blessing', description: 'Gain Temp HP = CHA + Level' }] },
+      { name: 'Hexblade', source: 'PHB', edition: '2014', level: 1, description: 'Use weapons with your CHA mod and curse targets with Hexblade’s Curse', features: [{ level: 1, name: 'Hex Warrior', description: 'Attack with your CHA mod' }] },
     ],
     startingEquipment: [
       { label: 'Option A: Leather Armor + Dagger + Sickle', items: ['Leather Armor', 'Dagger'], goldGp: 15 },
@@ -341,14 +341,14 @@ export const SRD_CLASSES: Class5e[] = [
     skillChoices: { count: 2, from: ['arcana', 'history', 'insight', 'investigation', 'medicine', 'religion'] },
     spellcastingType: 'full',
     spellcastingAbility: 'int',
-    description: 'จอมเวทผู้ศึกษาตำราอาคมและครอบครองคลังเวทมนตร์ที่กว้างขวางที่สุด',
+    description: 'A scholar of arcane texts with the widest library of spells',
     features: [
-      { level: 1, name: 'Arcane Recovery', description: 'ฟื้น Spell Slots ครึ่งหนึ่งของเลเวล (ปัดขึ้น) ตอน Short Rest' },
-      { level: 1, name: 'Ritual Adept', description: 'ร่ายเวท Ritual จาก Spellbook ได้โดยไม่ต้องเตรียม' },
+      { level: 1, name: 'Arcane Recovery', description: 'Recover Spell Slots equal to half your level (rounded up) on a Short Rest' },
+      { level: 1, name: 'Ritual Adept', description: 'Cast Ritual spells from your Spellbook without preparing them' },
     ],
     subclasses: [
-      { name: 'Evoker', source: 'XPHB', edition: '2024', level: 3, description: 'Sculpt Spells ปกป้องพันธมิตรจากเวท AoE อย่าง Fireball', features: [{ level: 3, name: 'Sculpt Spells', description: 'เพื่อน Pass Save และไม่โดนดาเมจจากเวท Evocation' }] },
-      { name: 'Abjurer', source: 'XPHB', edition: '2024', level: 3, description: 'Arcane Ward โล่เวทมนตร์ดูดซับดาเมจ', features: [{ level: 3, name: 'Arcane Ward', description: 'เกราะพลังเวท' }] },
+      { name: 'Evoker', source: 'XPHB', edition: '2024', level: 3, description: 'Sculpt Spells protects allies from AoE spells such as Fireball', features: [{ level: 3, name: 'Sculpt Spells', description: 'Allies pass the Save and take no damage from your Evocation spells' }] },
+      { name: 'Abjurer', source: 'XPHB', edition: '2024', level: 3, description: 'Arcane Ward is a magical shield that absorbs damage', features: [{ level: 3, name: 'Arcane Ward', description: 'A ward of magical force' }] },
     ],
     startingEquipment: [
       { label: 'Option A: Quarterstaff + Dagger + Spellbook', items: ['Quarterstaff', 'Dagger'], goldGp: 5 },
@@ -369,7 +369,7 @@ export const SRD_RACES: Race5e[] = [
     speed: 30,
     traits: ['Resourceful (Heroic Inspiration 1/LR)', 'Skillful (+1 Skill)', 'Versatile (+1 Origin Feat)'],
     languages: ['Common', 'Choice'],
-    description: 'เผ่าพันธุ์ที่ยืดหยุ่นและปรับตัวได้ดีที่สุด ได้ Heroic Inspiration หลัง Long Rest และ +1 Origin Feat',
+    description: 'The most flexible and adaptable people. Gain Heroic Inspiration after a Long Rest and +1 Origin Feat',
     resources: [
       { id: 'res-heroic_inspiration', name: 'Heroic Inspiration', source: 'Species: Human', max: 1, reset: 'long_rest' },
     ],
@@ -385,7 +385,7 @@ export const SRD_RACES: Race5e[] = [
     abilityBonuses: { str: 1, dex: 1, con: 1, int: 1, wis: 1, cha: 1 },
     traits: ['+1 All Ability Scores', 'Extra Language'],
     languages: ['Common', 'Choice'],
-    description: 'มนุษย์ฉบับ 2014 ได้รับ +1 ในทุกค่า Ability Score และ 1 ภาษาเพิ่มเติม',
+    description: '2014 Human: +1 to every Ability Score and 1 extra language',
   },
   // === 2. Elf ===
   {
@@ -399,7 +399,7 @@ export const SRD_RACES: Race5e[] = [
     darkvision: 60,
     traits: ['Darkvision 60 ft', 'Fey Ancestry (Adv vs Charmed)', 'Trance (Long Rest 4h)', 'Elven Lineage'],
     languages: ['Common', 'Elvish'],
-    description: 'เผ่าพันธุ์แห่งพงไพรที่มีประสาทสัมผัสเฉียบคม ได้ Advantage กัน Charmed และเลือก Lineage เพื่อรับคาถาประจำสายเลือด',
+    description: 'A keen-sensed people of the forest. Gain Advantage against being Charmed and choose a Lineage for its spells',
     modifiers: [{ target: 'advantage_on', value: 'save_charmed' }],
     ancestryChoices: [
       {
@@ -441,7 +441,7 @@ export const SRD_RACES: Race5e[] = [
     abilityBonuses: { dex: 2 },
     traits: ['Darkvision 60 ft', 'Fey Ancestry (Adv vs Charmed)', 'Trance'],
     languages: ['Common', 'Elvish'],
-    description: 'เอลฟ์ฉบับ 2014 ได้ DEX +2, Darkvision 60 ft และ Fey Ancestry (Advantage กัน Charmed)',
+    description: '2014 Elf: DEX +2, Darkvision 60 ft and Fey Ancestry (Advantage against being Charmed)',
     modifiers: [{ target: 'advantage_on', value: 'save_charmed' }],
   },
   // === 3. Dwarf ===
@@ -457,7 +457,7 @@ export const SRD_RACES: Race5e[] = [
     resist: ['poison'],
     traits: ['Darkvision 120 ft', 'Dwarven Resilience (Poison Resist & Adv)', 'Dwarven Toughness (+1 HP/Lv)', 'Stonecunning'],
     languages: ['Common', 'Dwarvish'],
-    description: 'นักรบแห่งขุนเขาผู้ทรหด ต้านทาน Poison พร้อม Advantage ใน Save, Darkvision 120 ft และ +1 Max HP ต่อเลเวล',
+    description: 'Hardy mountain warriors. Poison Resistance with Advantage on Saves against it, Darkvision 120 ft and +1 Max HP per level',
     modifiers: [
       { target: 'advantage_on', value: 'save_poison' },
       { target: 'hp_max_per_level', value: 1 },
@@ -476,7 +476,7 @@ export const SRD_RACES: Race5e[] = [
     resist: ['poison'],
     traits: ['Darkvision 60 ft', 'Dwarven Resilience (Poison Resist & Adv)', 'Dwarven Toughness (+1 HP/Lv)'],
     languages: ['Common', 'Dwarvish'],
-    description: 'Hill Dwarf ฉบับ 2014 ต้านทาน Poison, Advantage กัน Poison และ +1 Max HP ต่อเลเวล',
+    description: '2014 Hill Dwarf: Poison Resistance, Advantage on Saves against Poison and +1 Max HP per level',
     modifiers: [
       { target: 'advantage_on', value: 'save_poison' },
       { target: 'hp_max_per_level', value: 1 },
@@ -493,7 +493,7 @@ export const SRD_RACES: Race5e[] = [
     speed: 30,
     traits: ['Lucky (Reroll natural 1)', 'Brave (Adv vs Frightened)', 'Nimble'],
     languages: ['Common', 'Halfling'],
-    description: 'เผ่าพันธุ์ตัวเล็กผู้โชคดี รีโรลได้เมื่อทอย d20 ออก 1 และได้ Advantage กัน Frightened',
+    description: 'A small and lucky people. Reroll a d20 when it lands on 1 and gain Advantage against being Frightened',
     modifiers: [
       { target: 'reroll_nat_1', value: 1 },
       { target: 'advantage_on', value: 'save_frightened' },
@@ -510,7 +510,7 @@ export const SRD_RACES: Race5e[] = [
     abilityBonuses: { dex: 2 },
     traits: ['Lucky (Reroll natural 1)', 'Brave (Adv vs Frightened)', 'Halfling Nimbleness'],
     languages: ['Common', 'Halfling'],
-    description: 'Halfling ฉบับ 2014 รีโรลเมื่อทอยออก 1 และ Advantage กัน Frightened',
+    description: '2014 Halfling: reroll when you roll a 1 and gain Advantage against being Frightened',
     modifiers: [
       { target: 'reroll_nat_1', value: 1 },
       { target: 'advantage_on', value: 'save_frightened' },
@@ -528,7 +528,7 @@ export const SRD_RACES: Race5e[] = [
     darkvision: 60,
     traits: ['Breath Weapon (PB/LR, 1d10→4d10)', 'Damage Resistance', 'Darkvision 60 ft', 'Draconic Flight (Lv5)'],
     languages: ['Common', 'Draconic'],
-    description: 'Dragonborn ฉบับ 2024 พ่น Breath Weapon ได้ PB ครั้ง/Long Rest (สเกล 1d10→4d10), เลือกธาตุ Ancestry พร้อม Resistance และบินได้ตอน Lv5',
+    description: '2024 Dragonborn: use a Breath Weapon PB times per Long Rest (scales 1d10→4d10), choose an Ancestry element with Resistance, and fly at Lv5',
     resources: [
       { id: 'res-breath_weapon', name: 'Breath Weapon', source: 'Species: Dragonborn', max: 2, scaleWithPb: true, reset: 'long_rest' },
     ],
@@ -551,7 +551,7 @@ export const SRD_RACES: Race5e[] = [
     abilityBonuses: { str: 2, cha: 1 },
     traits: ['Breath Weapon (1/SR, 2d6→5d6)', 'Damage Resistance'],
     languages: ['Common', 'Draconic'],
-    description: 'Dragonborn ฉบับ 2014 พ่น Breath Weapon ได้ 1 ครั้ง/Short Rest (สเกล 2d6→5d6) และต้านทานธาตุตามสายเลือด',
+    description: '2014 Dragonborn: use a Breath Weapon once per Short Rest (scales 2d6→5d6) and resist the element of your bloodline',
     resources: [
       { id: 'res-breath_weapon', name: 'Breath Weapon', source: 'Species: Dragonborn (2014)', max: 1, reset: 'short_rest' },
     ],
@@ -575,7 +575,7 @@ export const SRD_RACES: Race5e[] = [
     darkvision: 60,
     traits: ['Darkvision 60 ft', 'Gnome Cunning (Adv INT/WIS/CHA Save vs Magic)'],
     languages: ['Common', 'Gnomish'],
-    description: 'โนมผู้ปราดเปรื่อง ได้รับ Advantage ในการทอย INT/WIS/CHA Saving Throws เพื่อต้านเวทมนตร์',
+    description: 'Clever gnomes with Advantage on INT/WIS/CHA Saving Throws against magic',
     modifiers: [{ target: 'advantage_on', value: 'save_magic_mental' }],
   },
   {
@@ -590,7 +590,7 @@ export const SRD_RACES: Race5e[] = [
     abilityBonuses: { int: 2 },
     traits: ['Darkvision 60 ft', 'Gnome Cunning (Adv INT/WIS/CHA Save vs Magic)'],
     languages: ['Common', 'Gnomish'],
-    description: 'โนมฉบับ 2014 ได้ INT +2 และ Gnome Cunning (Advantage ใน INT/WIS/CHA Saves vs Magic)',
+    description: '2014 Gnome: INT +2 and Gnome Cunning (Advantage on INT/WIS/CHA Saves vs Magic)',
     modifiers: [{ target: 'advantage_on', value: 'save_magic_mental' }],
   },
   // === 7. Goliath ===
@@ -604,11 +604,11 @@ export const SRD_RACES: Race5e[] = [
     speed: 35,
     traits: ['Giant Ancestry (PB/LR)', 'Large Form (Lv5)', 'Powerful Build', 'Speed 35 ft'],
     languages: ['Common', 'Giant'],
-    description: 'เผ่าพันธุ์ร่างสูงใหญ่สายเลือดยักษ์ Speed 35 ft และเลือกพลัง Giant Ancestry (ใช้ได้ PB/Long Rest)',
+    description: 'A towering people of giant blood. Speed 35 ft and a chosen Giant Ancestry power (PB uses per Long Rest)',
     ancestryChoices: [
       {
         id: 'stone',
-        label: "Stone's Endurance (Reaction ลดดาเมจ 1d12+CON)",
+        label: "Stone's Endurance (Reaction reduces damage by 1d12+CON)",
         resource: { id: 'res-stones_endurance', name: "Stone's Endurance", source: 'Species: Goliath', max: 2, scaleWithPb: true, reset: 'long_rest' },
       },
       {
@@ -620,7 +620,7 @@ export const SRD_RACES: Race5e[] = [
           name: "Cloud's Jaunt (Teleport 30 ft)",
           category: 'bonus',
           resourceId: 'res-clouds_jaunt',
-          description: 'วาร์ปไปยังพื้นที่ว่างที่มองเห็นในระยะ 30 ft ด้วย Bonus Action (PB/Long Rest)',
+          description: 'Teleport to an unoccupied space you can see within 30 ft as a Bonus Action (PB/Long Rest)',
         },
       },
       {
@@ -634,7 +634,7 @@ export const SRD_RACES: Race5e[] = [
           resourceId: 'res-fires_burn',
           damageDice: '1d10',
           damageType: 'fire',
-          description: 'เมื่อโจมตีโดนเป้าหมาย ทำความเสียหาย Fire เพิ่มเติม 1d10 (PB/Long Rest)',
+          description: 'When you hit a target, deal an extra 1d10 Fire damage (PB/Long Rest)',
         },
       },
       {
@@ -648,7 +648,7 @@ export const SRD_RACES: Race5e[] = [
           resourceId: 'res-frosts_chill',
           damageDice: '1d6',
           damageType: 'cold',
-          description: 'เมื่อโจมตีโดน ทำความเสียหาย Cold เพิ่ม 1d6 และลด Speed เป้าหมาย 10 ft (PB/Long Rest)',
+          description: 'When you hit, deal an extra 1d6 Cold damage and reduce the target\'s Speed by 10 ft (PB/Long Rest)',
         },
       },
     ],
@@ -665,7 +665,7 @@ export const SRD_RACES: Race5e[] = [
     darkvision: 120,
     traits: ['Darkvision 120 ft', 'Adrenaline Rush (PB/SR)', 'Relentless Endurance (1/LR)'],
     languages: ['Common', 'Orc'],
-    description: 'ออร์คฉบับ 2024 มี Darkvision 120 ft, Adrenaline Rush (Bonus Action Dash + Temp HP = PB, PB/SR) และ Relentless Endurance (อยู่ต่อ 1 HP)',
+    description: '2024 Orc: Darkvision 120 ft, Adrenaline Rush (Bonus Action Dash + Temp HP = PB, PB/SR) and Relentless Endurance (stay at 1 HP)',
     resources: [
       { id: 'res-adrenaline_rush', name: 'Adrenaline Rush', source: 'Species: Orc', max: 2, scaleWithPb: true, reset: 'short_rest' },
       { id: 'res-relentless_endurance', name: 'Relentless Endurance', source: 'Species: Orc', max: 1, reset: 'long_rest' },
@@ -677,7 +677,7 @@ export const SRD_RACES: Race5e[] = [
         category: 'bonus',
         resourceId: 'res-adrenaline_rush',
         tempHpDice: 'PB',
-        description: 'Dash เป็น Bonus Action และรับ Temporary HP เท่ากับ Proficiency Bonus (รีเซ็ต Short Rest)',
+        description: 'Dash as a Bonus Action and gain Temporary HP equal to your Proficiency Bonus (resets on a Short Rest)',
       },
     ],
   },
@@ -693,7 +693,7 @@ export const SRD_RACES: Race5e[] = [
     abilityBonuses: { str: 2, con: 1 },
     traits: ['Darkvision 60 ft', 'Relentless Endurance (1/LR)', 'Savage Attacks'],
     languages: ['Common', 'Orc'],
-    description: 'ลูกครึ่งออร์คฉบับ 2014 ได้ Relentless Endurance (HP ตก 0 → อยู่ต่อที่ 1 HP, 1/LR) และ Savage Attacks (+1 weapon die เมื่อ Crit)',
+    description: '2014 Half-Orc: Relentless Endurance (dropping to 0 HP → stay at 1 HP, 1/LR) and Savage Attacks (+1 weapon die on a Crit)',
     resources: [
       { id: 'res-relentless_endurance', name: 'Relentless Endurance', source: 'Species: Half-Orc', max: 1, reset: 'long_rest' },
     ],
@@ -710,7 +710,7 @@ export const SRD_RACES: Race5e[] = [
     darkvision: 60,
     traits: ['Fiendish Legacy (Resist + Innate Spells)', 'Otherworldly Presence', 'Darkvision 60 ft'],
     languages: ['Common', 'Infernal'],
-    description: 'ผู้สืบสายเลือดโลกเบื้องล่าง เลือก Fiendish Legacy เพื่อรับ Resistance และคาถาประจำตัว',
+    description: 'Descendants of the lower planes. Choose a Fiendish Legacy for a Resistance and its spells',
     ancestryChoices: [
       {
         id: 'infernal',
@@ -753,7 +753,7 @@ export const SRD_RACES: Race5e[] = [
     resist: ['fire'],
     traits: ['Darkvision 60 ft', 'Hellish Resistance (Fire)', 'Infernal Legacy'],
     languages: ['Common', 'Infernal'],
-    description: 'Tiefling ฉบับ 2014 ต้านทาน Fire และได้คาถา Infernal Legacy',
+    description: '2014 Tiefling: Fire Resistance and Infernal Legacy spells',
     grantsSpells: [
       { name: 'Hellish Rebuke', minLevel: 3, freeUsesPerLr: 1 },
       { name: 'Darkness', minLevel: 5, freeUsesPerLr: 1 },
@@ -772,7 +772,7 @@ export const SRD_RACES: Race5e[] = [
     resist: ['necrotic', 'radiant'],
     traits: ['Celestial Resistance (Necrotic & Radiant)', 'Healing Hands (1/LR)', 'Celestial Revelation (Lv3)'],
     languages: ['Common', 'Celestial'],
-    description: 'ผู้มีสายเลือดทูตสวรรค์ ต้านทาน Necrotic และ Radiant พร้อม Healing Hands (PB×d4, 1/LR)',
+    description: 'People of celestial blood. Necrotic and Radiant Resistance with Healing Hands (PB×d4, 1/LR)',
     resources: [
       { id: 'res-healing_hands', name: 'Healing Hands', source: 'Species: Aasimar', max: 1, reset: 'long_rest' },
       { id: 'res-celestial_revelation', name: 'Celestial Revelation', source: 'Species: Aasimar', max: 1, reset: 'long_rest' },
@@ -784,7 +784,7 @@ export const SRD_RACES: Race5e[] = [
         category: 'action',
         resourceId: 'res-healing_hands',
         healDice: 'PBd4',
-        description: 'สัมผัสสิ่งมีชีวิตเพื่อฟื้นฟู HP เท่ากับ d4 จำนวน Proficiency Bonus ลูก (1/Long Rest)',
+        description: 'Touch a creature to restore HP equal to a number of d4s equal to your Proficiency Bonus (1/Long Rest)',
       },
     ],
   },
@@ -801,18 +801,18 @@ export const SRD_RACES: Race5e[] = [
     abilityBonuses: { cha: 2 },
     traits: ['Darkvision 60 ft', 'Fey Ancestry (Adv vs Charmed)', 'Skill Versatility (+2 Skills)'],
     languages: ['Common', 'Elvish', 'Choice'],
-    description: 'ลูกครึ่งมนุษย์และเอลฟ์ผู้มีเสน่ห์และรอบรู้ ได้ Advantage กัน Charmed',
+    description: 'Charming and versatile descendants of humans and elves with Advantage against being Charmed',
     modifiers: [{ target: 'advantage_on', value: 'save_charmed' }],
   },
 ];
 
 export const SRD_BACKGROUNDS: Background5e[] = [
-  { id: 'bg-acolyte-2024', name: 'Acolyte', category: 'background', source: 'XPHB', edition: '2024', skills: ['insight', 'religion'], originFeat: 'Magic Initiate (Wizard)', abilityOptions: ['int', 'wis', 'cha'], startingGoldGp: 50, equipment: ['Quarterstaff', 'Healer\'s Kit'], description: 'ผู้รับใช้ในวิหารศักดิ์สิทธิ์' },
-  { id: 'bg-soldier-2024', name: 'Soldier', category: 'background', source: 'XPHB', edition: '2024', skills: ['athletics', 'intimidation'], originFeat: 'Tough', abilityOptions: ['str', 'dex', 'con'], startingGoldGp: 50, equipment: ['Spear', 'Shortbow', 'Healer\'s Kit'], description: 'อดีตทหารผ่านศึกแห่งสมรภูมิ' },
-  { id: 'bg-criminal-2024', name: 'Criminal', category: 'background', source: 'XPHB', edition: '2024', skills: ['sleight of hand', 'stealth'], originFeat: 'Alert', abilityOptions: ['dex', 'con', 'int'], startingGoldGp: 50, equipment: ['Dagger', 'Thieves\' Tools'], description: 'ผู้เชี่ยวชาญโลกมืดและกับดัก' },
-  { id: 'bg-sage-2024', name: 'Sage', category: 'background', source: 'XPHB', edition: '2024', skills: ['arcana', 'history'], originFeat: 'Magic Initiate (Wizard)', abilityOptions: ['con', 'int', 'wis'], startingGoldGp: 50, equipment: ['Quarterstaff', 'Ink & Parchment'], description: 'นักปราชญ์และนักค้นคว้าเวทมนตร์' },
-  { id: 'bg-noble-2024', name: 'Noble', category: 'background', source: 'XPHB', edition: '2024', skills: ['history', 'persuasion'], originFeat: 'Lucky', abilityOptions: ['str', 'int', 'cha'], startingGoldGp: 100, equipment: ['Fine Clothes', 'Signet Ring'], description: 'ขุนนางผู้มีอำนาจและทรัพย์สิน' },
-  { id: 'bg-wayfarer-2024', name: 'Wayfarer', category: 'background', source: 'XPHB', edition: '2024', skills: ['insight', 'stealth'], originFeat: 'Lucky', abilityOptions: ['dex', 'wis', 'cha'], startingGoldGp: 50, equipment: ['Dagger', 'Bedroll'], description: 'นักเดินทางผู้ร่ำรวยประสบการณ์ตามท้องถนน' },
+  { id: 'bg-acolyte-2024', name: 'Acolyte', category: 'background', source: 'XPHB', edition: '2024', skills: ['insight', 'religion'], originFeat: 'Magic Initiate (Wizard)', abilityOptions: ['int', 'wis', 'cha'], startingGoldGp: 50, equipment: ['Quarterstaff', 'Healer\'s Kit'], description: 'A servant of a holy temple' },
+  { id: 'bg-soldier-2024', name: 'Soldier', category: 'background', source: 'XPHB', edition: '2024', skills: ['athletics', 'intimidation'], originFeat: 'Tough', abilityOptions: ['str', 'dex', 'con'], startingGoldGp: 50, equipment: ['Spear', 'Shortbow', 'Healer\'s Kit'], description: 'A veteran of the battlefield' },
+  { id: 'bg-criminal-2024', name: 'Criminal', category: 'background', source: 'XPHB', edition: '2024', skills: ['sleight of hand', 'stealth'], originFeat: 'Alert', abilityOptions: ['dex', 'con', 'int'], startingGoldGp: 50, equipment: ['Dagger', 'Thieves\' Tools'], description: 'An expert in the underworld and traps' },
+  { id: 'bg-sage-2024', name: 'Sage', category: 'background', source: 'XPHB', edition: '2024', skills: ['arcana', 'history'], originFeat: 'Magic Initiate (Wizard)', abilityOptions: ['con', 'int', 'wis'], startingGoldGp: 50, equipment: ['Quarterstaff', 'Ink & Parchment'], description: 'A scholar and researcher of magic' },
+  { id: 'bg-noble-2024', name: 'Noble', category: 'background', source: 'XPHB', edition: '2024', skills: ['history', 'persuasion'], originFeat: 'Lucky', abilityOptions: ['str', 'int', 'cha'], startingGoldGp: 100, equipment: ['Fine Clothes', 'Signet Ring'], description: 'A noble of power and wealth' },
+  { id: 'bg-wayfarer-2024', name: 'Wayfarer', category: 'background', source: 'XPHB', edition: '2024', skills: ['insight', 'stealth'], originFeat: 'Lucky', abilityOptions: ['dex', 'wis', 'cha'], startingGoldGp: 50, equipment: ['Dagger', 'Bedroll'], description: 'A traveler rich in experience from life on the streets' },
 ];
 
 export const FULL_CASTER_SLOTS: Record<number, number[]> = {

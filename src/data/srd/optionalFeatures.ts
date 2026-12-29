@@ -10,7 +10,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     edition: '2014',
     featureType: ['EI'],
     prerequisite: 'Eldritch Blast cantrip',
-    description: 'เพิ่ม CHA modifier ลงในความเสียหายของ Eldritch Blast (หรือ Cantrip ที่เลือก)',
+    description: 'Add your CHA modifier to the damage of Eldritch Blast (or the chosen Cantrip)',
     toggles: [
       {
         id: 'tog-opt-agonizing-blast',
@@ -31,7 +31,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     edition: '2014',
     featureType: ['EI'],
     prerequisite: 'Eldritch Blast cantrip',
-    description: 'เมื่อโดนเป้าหมายด้วย Eldritch Blast สามารถผลักเป้าหมายถอยหลังได้ 10 ft',
+    description: 'When you hit with Eldritch Blast, you can push the target back 10 ft',
     toggles: [
       {
         id: 'tog-opt-repelling-blast',
@@ -50,7 +50,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     source: 'PHB',
     edition: '2014',
     featureType: ['EI'],
-    description: 'มองเห็นในความมืดทั้งธรรมดาและเวทมนตร์ได้ไกล 120 ft',
+    description: 'See in normal and magical darkness out to 120 ft',
   },
   {
     id: 'opt-phb-armor-of-shadows',
@@ -59,7 +59,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     source: 'PHB',
     edition: '2014',
     featureType: ['EI'],
-    description: 'ร่าย Mage Armor ใส่ตัวเองได้ฟรีโดยไม่เสีย Spell Slot (AC 13 + DEX)',
+    description: 'Cast Mage Armor on yourself for free without a Spell Slot (AC 13 + DEX)',
     grantsSpells: ['Mage Armor'],
     modifiers: [{ target: 'ac_set', value: '13+dex' }],
   },
@@ -72,7 +72,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     source: 'PHB',
     edition: '2014',
     featureType: ['MM'],
-    description: 'ใช้ 2 Sorcery Points เปลี่ยนคาถา Casting Time 1 Action เป็น 1 Bonus Action',
+    description: 'Spend 2 Sorcery Points to change a spell\'s Casting Time from 1 Action to 1 Bonus Action',
     toggles: [
       {
         id: 'tog-opt-quickened',
@@ -92,7 +92,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     source: 'PHB',
     edition: '2014',
     featureType: ['MM'],
-    description: 'ใช้ 1 Sorcery Point (หรือตามเลเวลเวท) เพิ่มเป้าหมายคาถาเดี่ยวเป็น 2 ตัว',
+    description: 'Spend 1 Sorcery Point (or by spell level) to give a single-target spell 2 targets',
     toggles: [
       {
         id: 'tog-opt-twinned',
@@ -112,7 +112,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     source: 'PHB',
     edition: '2014',
     featureType: ['MM'],
-    description: 'ใช้ 1 Sorcery Point ทอยเต๋าดาเมจคาถาใหม่ได้สูงสุดเท่ากับ CHA modifier',
+    description: 'Spend 1 Sorcery Point to reroll a number of spell damage dice up to your CHA modifier',
     toggles: [
       {
         id: 'tog-opt-empowered',
@@ -132,7 +132,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     source: 'PHB',
     edition: '2014',
     featureType: ['MM'],
-    description: 'ใช้ 1 Sorcery Point ร่ายคาถาโดยไม่ต้องใช้เสียง (V) หรือท่าทาง (S) กัน Counterspell',
+    description: 'Spend 1 Sorcery Point to cast a spell without Verbal (V) or Somatic (S) components, avoiding Counterspell',
     toggles: [
       {
         id: 'tog-opt-subtle',
@@ -154,7 +154,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     source: 'PHB',
     edition: '2024',
     featureType: ['FS'],
-    description: 'ได้โบนัส +2 Attack Roll เมื่อใช้อาวุธระยะไกล (Ranged Weapon)',
+    description: '+2 to Attack Rolls with Ranged Weapons',
     toggles: [
       {
         id: 'tog-opt-archery',
@@ -174,7 +174,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     source: 'PHB',
     edition: '2024',
     featureType: ['FS'],
-    description: 'ได้โบนัส +1 AC ขณะสวมใส่เกราะ',
+    description: '+1 AC while wearing armor',
     modifiers: [{ target: 'ac', value: 1 }],
   },
   {
@@ -184,7 +184,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     source: 'PHB',
     edition: '2024',
     featureType: ['FS'],
-    description: 'ได้โบนัส +2 Damage Roll เมื่อถืออาวุธประชิดมือเดียวเพียงชิ้นเดียว',
+    description: '+2 to Damage Rolls when holding a single one-handed melee weapon',
     modifiers: [{ target: 'damage_bonus', value: 2 }],
   },
   {
@@ -194,7 +194,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     source: 'PHB',
     edition: '2024',
     featureType: ['FS'],
-    description: 'ทอยลูกเต๋าดาเมจอาวุธสองมือได้ 1 หรือ 2 ปรับเป็น 3 (2024) หรือทอยซ้ำ (2014)',
+    description: 'When two-handed weapon damage dice land on 1 or 2, treat them as 3 (2024) or reroll them (2014)',
   },
 
   // === Battle Master Maneuvers (MV:B) ===
@@ -205,7 +205,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     source: 'PHB',
     edition: '2024',
     featureType: ['MV:B'],
-    description: 'ใช้ 1 Superiority Die (+1d8) บวกเข้ากับ Attack Roll',
+    description: 'Spend 1 Superiority Die (+1d8) and add it to the Attack Roll',
     resources: [
       {
         id: 'res-superiority-dice',
@@ -235,7 +235,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     source: 'PHB',
     edition: '2024',
     featureType: ['MV:B'],
-    description: 'ใช้ 1 Superiority Die เพิ่ม +1d8 ดาเมจ และเป้าหมายต้องทอย STR Save กัน Prone',
+    description: 'Spend 1 Superiority Die for +1d8 damage; the target must make a STR Save against Prone',
     resources: [
       {
         id: 'res-superiority-dice',
@@ -266,7 +266,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     source: 'PHB',
     edition: '2024',
     featureType: ['MV:B'],
-    description: 'ใช้ 1 Superiority Die เพิ่ม +1d8 ดาเมจ และเป้าหมายต้องทอย WIS Save กัน Frightened',
+    description: 'Spend 1 Superiority Die for +1d8 damage; the target must make a WIS Save against Frightened',
     resources: [
       {
         id: 'res-superiority-dice',
@@ -297,7 +297,7 @@ export const SRD_OPTIONAL_FEATURES: OptionalFeature5e[] = [
     source: 'PHB',
     edition: '2024',
     featureType: ['MV:B'],
-    description: 'เมื่อศัตรูตีพลาด ใช้ Reaction และ 1 Superiority Die ตีสวนกลับ +1d8 ดาเมจ',
+    description: 'When an enemy misses you, use your Reaction and 1 Superiority Die to strike back with +1d8 damage',
     resources: [
       {
         id: 'res-superiority-dice',

@@ -181,7 +181,7 @@ export async function loadFromMirrorUrl(
   onProgress?: (msg: string) => void
 ): Promise<{ importedCount: number; error?: string }> {
   const cleanBase = baseUrl.trim().replace(/\/$/, '');
-  if (!cleanBase) return { importedCount: 0, error: 'กรุณาระบุ URL ของ 5e.tools Mirror' };
+  if (!cleanBase) return { importedCount: 0, error: 'Please enter the URL of a 5e.tools mirror' };
 
   const collected: AnyEntity5e[] = [];
   const targets = [
@@ -195,7 +195,7 @@ export async function loadFromMirrorUrl(
   try {
     // Allow pointing directly to a single JSON file too
     if (cleanBase.endsWith('.json')) {
-      onProgress?.(`กำลังดาวน์โหลด ${cleanBase}...`);
+      onProgress?.(`Downloading ${cleanBase}...`);
       const res = await fetch(cleanBase);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as Record<string, unknown>;
@@ -203,7 +203,7 @@ export async function loadFromMirrorUrl(
       collected.push(...parsed.entities);
     } else {
       for (const url of targets) {
-        onProgress?.(`กำลังดึงข้อมูลจาก ${url.split('/').pop()}...`);
+        onProgress?.(`Fetching data from ${url.split('/').pop()}...`);
         const res = await fetch(url);
         if (!res.ok) continue;
         const json = (await res.json()) as Record<string, unknown>;
@@ -215,7 +215,7 @@ export async function loadFromMirrorUrl(
     if (collected.length === 0) {
       return {
         importedCount: 0,
-        error: 'ไม่พบข้อมูล หรือ Mirror ปฏิเสธการเข้าถึง (CORS) — แนะนำให้อัปโหลดไฟล์ JSON ในแท็บ Homebrew แทน',
+        error: 'No data found, or the mirror refused access (CORS) — try uploading a JSON file in the Homebrew tab instead',
       };
     }
 
@@ -225,7 +225,7 @@ export async function loadFromMirrorUrl(
   } catch (err) {
     return {
       importedCount: 0,
-      error: `ไม่สามารถเชื่อมต่อ Mirror ได้ (${err instanceof Error ? err.message : 'CORS / Network Error'}) — ใช้ข้อมูล SRD ในตัวหรือนำเข้าไฟล์ JSON แทนได้ทันที`,
+      error: `Could not connect to the mirror (${err instanceof Error ? err.message : 'CORS / Network Error'}) — you can use the built-in SRD data or import a JSON file instead`,
     };
   }
 }
@@ -234,7 +234,7 @@ export async function importHomebrewJsonText(jsonText: string): Promise<Homebrew
   const json = JSON.parse(jsonText) as Record<string, unknown>;
   const parsed = parse5eToolsJsonBundle(json, { isHomebrew: true });
   if (parsed.entities.length === 0) {
-    throw new Error('ไม่พบข้อมูล monster / spell / item ในไฟล์ Homebrew JSON นี้');
+    throw new Error('No monster / spell / item data found in this Homebrew JSON file');
   }
   const pack: HomebrewPack = {
     id: `hb-pack-${Date.now()}`,

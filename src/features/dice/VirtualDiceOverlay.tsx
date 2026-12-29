@@ -58,7 +58,7 @@ export const VirtualDiceOverlay: React.FC = () => {
         <button
           onClick={dismissDiceOverlay}
           className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
-          aria-label="ปิดหน้าต่างเต๋า"
+          aria-label="Close dice window"
         >
           <X className="h-4 w-4" />
         </button>

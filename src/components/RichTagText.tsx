@@ -23,7 +23,7 @@ export const RichTagText: React.FC<RichTagTextProps> = ({ text, className }) => 
               type="button"
               onClick={() => rollAvrae(tok.value)}
               className="mx-0.5 inline-flex items-center rounded bg-sky-500/20 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-sky-300 hover:bg-sky-500/35 border border-sky-400/30 cursor-pointer transition"
-              title={`คลิกเพื่อทอย ${tok.value}`}
+              title={`Click to roll ${tok.value}`}
             >
               🎲 {tok.label}
             </button>
@@ -56,7 +56,7 @@ export const RichTagText: React.FC<RichTagTextProps> = ({ text, className }) => 
               type="button"
               onClick={() => setActiveModalTab('compendium')}
               className="mx-0.5 inline-flex items-center rounded bg-indigo-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-300 underline decoration-dotted hover:bg-indigo-500/35 cursor-pointer"
-              title={`ดูข้อมูล ${tok.value} ใน 5e.tools`}
+              title={`View ${tok.value} in 5e.tools`}
             >
               {tok.label}
             </button>

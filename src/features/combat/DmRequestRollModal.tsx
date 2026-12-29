@@ -50,9 +50,9 @@ const QUICK_PRESETS: {
   { label: 'Insight', checkType: 'ability_check', ability: 'wis', skill: 'insight', title: 'Insight Check', dc: 13 },
   { label: 'Investigation', checkType: 'ability_check', ability: 'int', skill: 'investigation', title: 'Investigation Check', dc: 15 },
   { label: 'Athletics', checkType: 'ability_check', ability: 'str', skill: 'athletics', title: 'Athletics Check', dc: 14 },
-  { label: 'DEX Save (Trap)', checkType: 'save', ability: 'dex', title: 'กับดัก (DEX Save)', dc: 15 },
-  { label: 'CON Save (Poison)', checkType: 'save', ability: 'con', title: 'พิษ (CON Save)', dc: 13 },
-  { label: 'WIS Save (Charm)', checkType: 'save', ability: 'wis', title: 'ต้านมนต์สะกด (WIS Save)', dc: 14 },
+  { label: 'DEX Save (Trap)', checkType: 'save', ability: 'dex', title: 'Trap (DEX Save)', dc: 15 },
+  { label: 'CON Save (Poison)', checkType: 'save', ability: 'con', title: 'Poison (CON Save)', dc: 13 },
+  { label: 'WIS Save (Charm)', checkType: 'save', ability: 'wis', title: 'Resist charm (WIS Save)', dc: 14 },
 ];
 
 export const DmRequestRollModal: React.FC<Props> = ({ onClose }) => {
@@ -135,9 +135,9 @@ export const DmRequestRollModal: React.FC<Props> = ({ onClose }) => {
           <div className="flex items-center gap-2">
             <Megaphone className="w-4 h-4 text-amber-400" />
             <div>
-              <h3 className="font-bold text-sm text-amber-200">DM Request Roll (สั่งทอยอิสระ)</h3>
+              <h3 className="font-bold text-sm text-amber-200">DM Request Roll (free-form)</h3>
               <p className="text-[10px] text-slate-300">
-                สั่งผู้เล่นทอย Skill / Ability / Save โดยไม่ต้องมีมอนสเตอร์
+                Ask players for a Skill / Ability / Save roll without needing a monster
               </p>
             </div>
           </div>
@@ -149,7 +149,7 @@ export const DmRequestRollModal: React.FC<Props> = ({ onClose }) => {
         <div className="p-4 space-y-3 max-h-[72vh] overflow-y-auto">
           {/* Quick Presets */}
           <div>
-            <div className="text-[10px] font-semibold text-slate-400 mb-1">Preset ด่วน 1-คลิก:</div>
+            <div className="text-[10px] font-semibold text-slate-400 mb-1">1-click quick presets:</div>
             <div className="flex flex-wrap gap-1">
               {QUICK_PRESETS.map((p) => (
                 <button
@@ -190,7 +190,7 @@ export const DmRequestRollModal: React.FC<Props> = ({ onClose }) => {
           <div className="grid grid-cols-3 gap-2">
             <div className="col-span-2">
               <label className="text-[10px] text-slate-400 block mb-0.5">
-                {mode === 'skill' ? 'เลือก Skill' : 'เลือก Ability'}
+                {mode === 'skill' ? 'Choose Skill' : 'Choose Ability'}
               </label>
               {mode === 'skill' ? (
                 <select
@@ -238,11 +238,11 @@ export const DmRequestRollModal: React.FC<Props> = ({ onClose }) => {
 
           {/* Custom Title */}
           <div>
-            <label className="text-[10px] text-slate-400 block mb-0.5">ชื่อเหตุการณ์ / คำอธิบาย</label>
+            <label className="text-[10px] text-slate-400 block mb-0.5">Event name / description</label>
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="เช่น กับดักลูกดอก, สังเกตร่องรอยบนพื้น..."
+              placeholder="e.g. Dart trap, spot tracks on the ground..."
               className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs"
             />
           </div>
@@ -257,7 +257,7 @@ export const DmRequestRollModal: React.FC<Props> = ({ onClose }) => {
                 onChange={(e) => setHideDc(e.target.checked)}
               />
               <EyeOff className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-              <span className="text-[11px] font-semibold">ซ่อน DC (ไม่บอกผ่าน/ไม่ผ่าน)</span>
+              <span className="text-[11px] font-semibold">Hide DC (do not reveal pass/fail)</span>
             </label>
             <label className="flex items-center gap-2 rounded-lg border border-purple-500/40 bg-purple-950/25 px-2.5 py-2 cursor-pointer">
               <input
@@ -269,7 +269,7 @@ export const DmRequestRollModal: React.FC<Props> = ({ onClose }) => {
                 }}
               />
               <Lock className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-              <span className="text-[11px] font-semibold text-purple-200">Blind Roll (GM เห็นคนเดียว)</span>
+              <span className="text-[11px] font-semibold text-purple-200">Blind Roll (only the GM sees it)</span>
             </label>
           </div>
 
@@ -277,7 +277,7 @@ export const DmRequestRollModal: React.FC<Props> = ({ onClose }) => {
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-1">
               <span className="text-[10px] font-semibold text-slate-300">
-                เลือกเป้าหมาย ({selectedIds.length} ตัว) — ผู้เล่นจะเห็นเฉพาะตัวของตัวเอง
+                Choose targets ({selectedIds.length} selected) — players only see their own
               </span>
               <div className="flex gap-1 text-[10px]">
                 <button
@@ -285,21 +285,21 @@ export const DmRequestRollModal: React.FC<Props> = ({ onClose }) => {
                   onClick={() => setSelectedIds(pcTokenIds)}
                   className="rounded bg-slate-800 px-1.5 py-0.5 hover:bg-slate-700 cursor-pointer"
                 >
-                  PC ทั้งหมด
+                  All PCs
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedIds(getMyTargets())}
                   className="rounded bg-slate-800 px-1.5 py-0.5 hover:bg-slate-700 cursor-pointer"
                 >
-                  ที่เล็งเป้า
+                  Targeted
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedIds([])}
                   className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-400 hover:bg-slate-700 cursor-pointer"
                 >
-                  ล้าง
+                  Clear
                 </button>
               </div>
             </div>
@@ -337,18 +337,18 @@ export const DmRequestRollModal: React.FC<Props> = ({ onClose }) => {
               onClick={() => setShowHazard((v) => !v)}
               className="flex w-full items-center justify-between px-3 py-2 text-[11px] font-semibold text-amber-200 cursor-pointer"
             >
-              <span>ผลเมื่อทอยไม่ผ่าน (กับดัก / ดาเมจ / Condition)</span>
+              <span>On a failed roll (trap / damage / Condition)</span>
               {showHazard ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </button>
             {showHazard && (
               <div className="px-3 pb-3 space-y-2 border-t border-slate-800 pt-2">
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="text-[10px] text-slate-400 block mb-0.5">Damage Dice (เช่น 2d6)</label>
+                    <label className="text-[10px] text-slate-400 block mb-0.5">Damage Dice (e.g. 2d6)</label>
                     <input
                       value={damageDice}
                       onChange={(e) => setDamageDice(e.target.value)}
-                      placeholder="เว้นว่างได้"
+                      placeholder="Optional"
                       className="w-full rounded bg-slate-900 border border-slate-700 px-2 py-1 font-mono text-xs"
                     />
                   </div>
@@ -369,7 +369,7 @@ export const DmRequestRollModal: React.FC<Props> = ({ onClose }) => {
                 </div>
                 <div className="grid grid-cols-2 gap-2 items-center">
                   <div>
-                    <label className="text-[10px] text-slate-400 block mb-0.5">Condition เมื่อ Fail</label>
+                    <label className="text-[10px] text-slate-400 block mb-0.5">Condition on Fail</label>
                     <select
                       value={conditionOnFail}
                       onChange={(e) => setConditionOnFail(e.target.value)}
@@ -377,7 +377,7 @@ export const DmRequestRollModal: React.FC<Props> = ({ onClose }) => {
                     >
                       {CONDITIONS.map((c) => (
                         <option key={c || 'none'} value={c}>
-                          {c || 'ไม่มี'}
+                          {c || 'None'}
                         </option>
                       ))}
                     </select>
@@ -388,7 +388,7 @@ export const DmRequestRollModal: React.FC<Props> = ({ onClose }) => {
                       checked={halfOnSuccess}
                       onChange={(e) => setHalfOnSuccess(e.target.checked)}
                     />
-                    ผ่านโดนครึ่งเดียว
+                    Half on a success
                   </label>
                 </div>
               </div>
@@ -402,14 +402,14 @@ export const DmRequestRollModal: React.FC<Props> = ({ onClose }) => {
             onClick={onClose}
             className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-700 cursor-pointer"
           >
-            ยกเลิก
+            Cancel
           </button>
           <button
             type="submit"
             disabled={selectedIds.length === 0}
             className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-1.5 text-xs font-black text-slate-950 hover:bg-amber-400 disabled:opacity-40 cursor-pointer"
           >
-            <Megaphone className="w-3.5 h-3.5" /> ส่งคำสั่งทอย ({selectedIds.length})
+            <Megaphone className="w-3.5 h-3.5" /> Send roll request ({selectedIds.length})
           </button>
         </div>
       </form>

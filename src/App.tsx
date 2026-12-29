@@ -119,7 +119,7 @@ function useLiveObrBootstrap(isBackground = false) {
           const st = useAppStore.getState();
           if (ev.type === 'placement_start' && isBackground) {
             liveActivateAoeTool().catch(() => {});
-            notifyObrAlert(`📍 คลิกบนแมพเพื่อวาง ${ev.request.label} (${ev.request.sizeFt} ft)`, 'INFO');
+            notifyObrAlert(`📍 Click the map to place ${ev.request.label} (${ev.request.sizeFt} ft)`, 'INFO');
           } else if (ev.type === 'roll') {
             openDiceToastOverlay(ev.roll);
           } else if (ev.type === 'reaction_add') {
@@ -131,7 +131,7 @@ function useLiveObrBootstrap(isBackground = false) {
           } else if (ev.type === 'prompt_add') {
             const vis = getVisiblePendingPrompts([ev.prompt], st.tokens, st.actors, st.obrRole, st.obrPlayerId);
             if (vis.length > 0) {
-              notifyObrAlert(`🎲 คำสั่งทอย: ${formatPromptTitleForRole(vis[0], st.obrRole)}`, 'INFO');
+              notifyObrAlert(`🎲 Roll request: ${formatPromptTitleForRole(vis[0], st.obrRole)}`, 'INFO');
               if (st.settings.alertChimeEnabled !== false) playAlertChime('prompt');
             }
           }
@@ -230,8 +230,8 @@ function PauseBannerRoute() {
         </div>
         <div className="mt-1 text-xs text-slate-300">
           {role === 'GM'
-            ? 'คุณอยู่ในโหมด GM — ยังควบคุมแมพและ Token ได้ (ผู้เล่นถูก Freeze)'
-            : 'GM ได้หยุดเกมชั่วคราว — กรุณารอสักครู่'}
+            ? 'You are in GM mode — you can still control the map and tokens (players are frozen)'
+            : 'The GM has paused the game — please wait a moment'}
         </div>
       </div>
     </div>

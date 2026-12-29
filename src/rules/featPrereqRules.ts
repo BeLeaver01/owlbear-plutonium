@@ -37,14 +37,14 @@ export function evaluateFeatPrerequisites(actor: ActorSheet, feat: Feat5e): Feat
   }
 
   if (typeof p.minLevel === 'number' && actor.level < p.minLevel) {
-    unmetReasons.push(`ต้องการ Level ${p.minLevel}+ (ปัจจุบัน: Lv ${actor.level})`);
+    unmetReasons.push(`Requires Level ${p.minLevel}+ (current: Lv ${actor.level})`);
   }
 
   const effAbilities = getEffectiveAbilities(actor);
   if (p.abilities) {
     for (const [k, minVal] of Object.entries(p.abilities) as [AbilityKey, number][]) {
       if (effAbilities[k] < minVal) {
-        unmetReasons.push(`ต้องการ ${ABILITY_LABELS[k]} ${minVal}+ (ปัจจุบัน: ${effAbilities[k]})`);
+        unmetReasons.push(`Requires ${ABILITY_LABELS[k]} ${minVal}+ (current: ${effAbilities[k]})`);
       }
     }
   }
@@ -53,23 +53,23 @@ export function evaluateFeatPrerequisites(actor: ActorSheet, feat: Feat5e): Feat
     const entries = Object.entries(p.abilitiesAny) as [AbilityKey, number][];
     const anyMet = entries.some(([k, minVal]) => effAbilities[k] >= minVal);
     if (!anyMet) {
-      const desc = entries.map(([k, v]) => `${ABILITY_LABELS[k]} ${v}+`).join(' หรือ ');
-      unmetReasons.push(`ต้องการ ${desc}`);
+      const desc = entries.map(([k, v]) => `${ABILITY_LABELS[k]} ${v}+`).join(' or ');
+      unmetReasons.push(`Requires ${desc}`);
     }
   }
 
   if (p.spellcasting && !actorHasSpellcasting(actor)) {
-    unmetReasons.push('ต้องมีความสามารถร่ายเวท (Spellcasting / Pact Magic)');
+    unmetReasons.push('Requires the ability to cast spells (Spellcasting / Pact Magic)');
   }
 
   if (p.armorProficiency && !actorHasArmorProficiency(actor, p.armorProficiency)) {
-    unmetReasons.push(`ต้องมี ${p.armorProficiency} Armor Proficiency`);
+    unmetReasons.push(`Requires ${p.armorProficiency} Armor Proficiency`);
   }
 
   if (p.classes && p.classes.length > 0) {
     const hasClass = actor.classes.some((c) => p.classes!.includes(c.className));
     if (!hasClass) {
-      unmetReasons.push(`เฉพาะคลาส ${p.classes.join(' / ')}`);
+      unmetReasons.push(`${p.classes.join(' / ')} only`);
     }
   }
 
@@ -77,7 +77,7 @@ export function evaluateFeatPrerequisites(actor: ActorSheet, feat: Feat5e): Feat
     const actorRace = (actor.race || '').toLowerCase();
     const ok = p.races.some((r) => actorRace.includes(r.toLowerCase()));
     if (!ok) {
-      unmetReasons.push(`เฉพาะเผ่า ${p.races.join(' / ')} (ปัจจุบัน: ${actor.race || 'ไม่ระบุ'})`);
+      unmetReasons.push(`${p.races.join(' / ')} only (current: ${actor.race || 'Not specified'})`);
     }
   }
 

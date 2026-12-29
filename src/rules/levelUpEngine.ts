@@ -155,9 +155,7 @@ export function applyLevelUpToActor(
   updated = applyClassAndSubclassToActor(updated, classDef, finalSubclass);
   updated = { ...updated, ac: recalculateActorAc(updated) };
 
-  const summary = `${actor.name} ${
-    isMulticlassNew ? `Multiclass → ${classDef.className} 1` : `Level Up → ${classDef.className} ${newClassLevel}`
-  } (รวม Lv ${nextLevel}, +${hpGained} HP, PB +${nextPb}${asiSummary})`;
+  const summary = `${actor.name} ${isMulticlassNew ? `Multiclass → ${classDef.className} 1` : `Level Up → ${classDef.className} ${newClassLevel}`} (total Lv ${nextLevel}, +${hpGained} HP, PB +${nextPb}${asiSummary})`;
 
   return { actor: updated, summary, hpGained };
 }

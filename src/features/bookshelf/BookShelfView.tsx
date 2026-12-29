@@ -47,7 +47,7 @@ export const BookShelfView: React.FC = () => {
   const handleInstallOpen5e = async (slug: string) => {
     setBusyKey(slug);
     setProgressPct(5);
-    setProgressMsg(`กำลังเตรียมติดตั้ง ${slug}...`);
+    setProgressMsg(`Preparing to install ${slug}...`);
     const res = await installOpen5eBook(slug, (msg, pct) => {
       setProgressMsg(msg);
       if (typeof pct === 'number') setProgressPct(pct);
@@ -58,14 +58,14 @@ export const BookShelfView: React.FC = () => {
     } else {
       bumpEntitiesVersion();
       setProgressPct(100);
-      setProgressMsg(`✅ ติดตั้ง "${res.book.title}" สำเร็จ (${res.book.totalCount} รายการ)`);
+      setProgressMsg(`✅ Installed "${res.book.title}" (${res.book.totalCount} entries)`);
     }
   };
 
   const handleUninstall = async (sourceCode: string, bookId: string, title: string) => {
     const removed = await uninstallBookBySource(sourceCode, bookId);
     bumpEntitiesVersion();
-    setProgressMsg(`🗑️ ลบ "${title}" ออกแล้ว (${removed} รายการ)`);
+    setProgressMsg(`🗑️ Removed "${title}" (${removed} entries)`);
   };
 
   const handleToggleEnabled = async (bookId: string, next: boolean) => {
@@ -76,11 +76,11 @@ export const BookShelfView: React.FC = () => {
   const handleScanMirror = async () => {
     if (!mirrorUrl.trim()) return;
     setBusyKey('mirror-scan');
-    setProgressMsg('กำลังสแกน index.json จาก 5e.tools Mirror...');
+    setProgressMsg('Scanning index.json from the 5e.tools mirror...');
     const res = await scan5eToolsMirror(mirrorUrl);
     setBusyKey(null);
     if (res.sources.length === 0) {
-      setProgressMsg('⚠️ ไม่พบ index.json หรือติด CORS — ใช้การลากไฟล์ .zip / โฟลเดอร์ /data ด้านล่างแทนได้เลย!');
+      setProgressMsg('⚠️ index.json not found or blocked by CORS — drag in a .zip / /data folder below instead!');
       return;
     }
     setScanned(res);
@@ -91,7 +91,7 @@ export const BookShelfView: React.FC = () => {
         )
         .slice(0, 8)
     );
-    setProgressMsg(`✅ พบ ${res.sources.length} เล่มบน Mirror — ติ๊กเลือกเล่มที่ต้องการแล้วกดโหลดได้เลย`);
+    setProgressMsg(`✅ Found ${res.sources.length} books on the mirror — tick the ones you want, then press install`);
   };
 
   const handleInstallMirror = async () => {
@@ -109,7 +109,7 @@ export const BookShelfView: React.FC = () => {
       updateSettings({ mirrorUrl: scanned.baseUrl });
       bumpEntitiesVersion();
       setProgressPct(100);
-      setProgressMsg(`✅ นำเข้าจาก Mirror สำเร็จ ${res.totalCount} รายการ (${res.books.length} เล่ม)`);
+      setProgressMsg(`✅ Imported ${res.totalCount} entries from the mirror (${res.books.length} books)`);
     }
   };
 
@@ -118,7 +118,7 @@ export const BookShelfView: React.FC = () => {
     if (arr.length === 0) return;
     setBusyKey('local');
     setProgressPct(10);
-    setProgressMsg(`กำลังนำเข้า ${arr.length} ไฟล์...`);
+    setProgressMsg(`Importing ${arr.length} files...`);
     const res = await importLocal5eToolsFiles(arr, (msg, pct) => {
       setProgressMsg(msg);
       if (typeof pct === 'number') setProgressPct(pct);
@@ -129,7 +129,7 @@ export const BookShelfView: React.FC = () => {
     } else {
       bumpEntitiesVersion();
       setProgressPct(100);
-      setProgressMsg(`✅ นำเข้า 5e.tools Local สำเร็จ ${res.totalCount} รายการ จาก ${res.books.length} เล่ม!`);
+      setProgressMsg(`✅ Imported ${res.totalCount} entries from ${res.books.length} local 5e.tools books!`);
     }
   };
 
@@ -144,7 +144,7 @@ export const BookShelfView: React.FC = () => {
     a.click();
     URL.revokeObjectURL(url);
     setBusyKey(null);
-    setProgressMsg('✅ ส่งออก Campaign Book Pack (.json) เรียบร้อยแล้ว');
+    setProgressMsg('✅ Campaign Book Pack (.json) exported');
   };
 
   const handleImportPack = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -154,9 +154,9 @@ export const BookShelfView: React.FC = () => {
       setBusyKey('import-pack');
       const res = await importCampaignBookPack(await file.text());
       bumpEntitiesVersion();
-      setProgressMsg(`✅ นำเข้า Campaign Book Pack สำเร็จ ${res.totalCount} รายการ (${res.books.length} เล่ม)`);
+      setProgressMsg(`✅ Imported ${res.totalCount} entries from the Campaign Book Pack (${res.books.length} books)`);
     } catch (err) {
-      setProgressMsg(`❌ ${err instanceof Error ? err.message : 'ไฟล์ Campaign Pack ไม่ถูกต้อง'}`);
+      setProgressMsg(`❌ ${err instanceof Error ? err.message : 'Invalid Campaign Pack file'}`);
     } finally {
       setBusyKey(null);
     }
@@ -172,7 +172,7 @@ export const BookShelfView: React.FC = () => {
         bookCodes,
       },
     });
-    setProgressMsg(`✅ ซิงก์รายชื่อหนังสือ ${bookCodes.length} เล่มลง Room Metadata แล้ว (ผู้เล่นเห็นแถบแจ้งโหลดทันที)`);
+    setProgressMsg(`✅ Synced a list of ${bookCodes.length} books to Room Metadata (players see an install notice right away)`);
   };
 
   const filteredCatalog = OPEN5E_CATALOG.filter(
@@ -191,7 +191,7 @@ export const BookShelfView: React.FC = () => {
       {(progressMsg || busyKey) && (
         <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-2 space-y-1.5">
           <div className="flex items-center justify-between gap-2 font-semibold text-sky-100">
-            <span className="truncate">{progressMsg || 'กำลังดำเนินการ...'}</span>
+            <span className="truncate">{progressMsg || 'Working...'}</span>
             {busyKey && <RefreshCw className="h-3.5 w-3.5 animate-spin text-sky-400 shrink-0" />}
           </div>
           {busyKey && (
@@ -209,19 +209,19 @@ export const BookShelfView: React.FC = () => {
           <div className="flex items-center justify-between gap-2">
             <div>
               <h3 className="font-bold text-sm text-white flex items-center gap-1.5">
-                <BookOpen className="h-4 w-4 text-sky-400" /> Open Content Book Shelf (17 เล่ม)
+                <BookOpen className="h-4 w-4 text-sky-400" /> Open Content Book Shelf (17 books)
               </h3>
-              <p className="text-[10px] text-slate-400">ติดตั้งใน 1 คลิกผ่าน Open5e API (CORS เปิดฟรี เก็บแคช IndexedDB)</p>
+              <p className="text-[10px] text-slate-400">Install in 1 click through the Open5e API (open CORS, cached in IndexedDB)</p>
             </div>
             <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
-              {totalEntities} รายการพร้อมใช้
+              {totalEntities} entries ready
             </span>
           </div>
 
           <input
             value={bookSearch}
             onChange={(e) => setBookSearch(e.target.value)}
-            placeholder="ค้นหาเล่มหนังสือ (เช่น SRD, Tome of Beasts, Deep Magic)..."
+            placeholder="Search books (e.g. SRD, Tome of Beasts, Deep Magic)..."
             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs focus:border-sky-500 focus:outline-none"
           />
 
@@ -256,7 +256,7 @@ export const BookShelfView: React.FC = () => {
                   <div className="flex items-center gap-1 shrink-0">
                     {inst ? (
                       <>
-                        <label className="flex items-center gap-1 text-[10px] text-emerald-300 cursor-pointer mr-1" title="เปิด/ปิดการใช้งานเล่มนี้">
+                        <label className="flex items-center gap-1 text-[10px] text-emerald-300 cursor-pointer mr-1" title="Enable/disable this book">
                           <input
                             type="checkbox"
                             checked={inst.enabled}
@@ -267,7 +267,7 @@ export const BookShelfView: React.FC = () => {
                         <button
                           onClick={() => handleUninstall(inst.sourceCode, inst.id, inst.title)}
                           className="rounded-lg bg-slate-800 p-1.5 text-rose-400 hover:bg-rose-500/20 cursor-pointer"
-                          title="ถอนการติดตั้ง (ลบออกจาก IndexedDB)"
+                          title="Uninstall (remove from IndexedDB)"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -279,7 +279,7 @@ export const BookShelfView: React.FC = () => {
                         className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1.5 font-bold text-white hover:bg-sky-500 disabled:opacity-50 cursor-pointer"
                       >
                         <Download className="h-3.5 w-3.5" />
-                        {isBusy ? 'กำลังโหลด...' : 'Install'}
+                        {isBusy ? 'Loading...' : 'Install'}
                       </button>
                     )}
                   </div>
@@ -315,7 +315,7 @@ export const BookShelfView: React.FC = () => {
             {scanned && (
               <div className="rounded-lg border border-indigo-500/30 bg-indigo-950/20 p-2 space-y-2">
                 <div className="flex items-center justify-between text-[10px] text-indigo-200">
-                  <span>เลือกเล่มจาก Mirror ({selectedMirrorSources.length}/{scanned.sources.length})</span>
+                  <span>Choose books from the mirror ({selectedMirrorSources.length}/{scanned.sources.length})</span>
                   <button
                     onClick={handleInstallMirror}
                     disabled={Boolean(busyKey) || selectedMirrorSources.length === 0}
@@ -373,14 +373,14 @@ export const BookShelfView: React.FC = () => {
             >
               <FolderUp className="mx-auto h-6 w-6 text-purple-300" />
               <div className="mt-1 font-bold text-purple-200">
-                ลากไฟล์ 5e.tools <code className="text-white">.zip</code> / <code className="text-white">.json</code> วางที่นี่ (Zero CORS!)
+                Drag 5e.tools <code className="text-white">.zip</code> / <code className="text-white">.json</code> files here (Zero CORS!)
               </div>
               <div className="mt-0.5 text-[10px] text-slate-400">
-                รองรับ _copy, Multiattack, Save DC, AoE, Recharge, spells/sources.json, Feats &amp; Optional Features
+                Supports _copy, Multiattack, Save DC, AoE, Recharge, spells/sources.json, Feats &amp; Optional Features
               </div>
               <div className="mt-2.5 flex flex-wrap justify-center gap-2">
                 <label className="inline-flex items-center gap-1 rounded-lg bg-purple-600 px-3 py-1.5 font-bold text-white hover:bg-purple-500 cursor-pointer">
-                  <Upload className="h-3.5 w-3.5" /> เลือกไฟล์ .zip / .json
+                  <Upload className="h-3.5 w-3.5" /> Choose .zip / .json file
                   <input
                     type="file"
                     accept=".zip,.json"
@@ -390,7 +390,7 @@ export const BookShelfView: React.FC = () => {
                   />
                 </label>
                 <label className="inline-flex items-center gap-1 rounded-lg border border-purple-400/50 bg-slate-900 px-3 py-1.5 font-bold text-purple-200 hover:bg-slate-800 cursor-pointer">
-                  <FolderUp className="h-3.5 w-3.5" /> เลือกโฟลเดอร์ /data
+                  <FolderUp className="h-3.5 w-3.5" /> Choose /data folder
                   <input
                     type="file"
                     multiple
@@ -407,23 +407,23 @@ export const BookShelfView: React.FC = () => {
           <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-bold text-slate-200 flex items-center gap-1.5">
-                <Sparkles className="h-4 w-4 text-amber-400" /> เล่มที่ติดตั้งไว้ในเครื่องนี้ ({books.length})
+                <Sparkles className="h-4 w-4 text-amber-400" /> Books installed on this device ({books.length})
               </div>
               <button
                 disabled={Boolean(busyKey)}
                 onClick={async () => {
                   setBusyKey('reparse');
                   setProgressPct(40);
-                  setProgressMsg('กำลัง Re-Parse Automation ให้ Species / Feats / Magic Items...');
+                  setProgressMsg('Re-parsing automation for Species / Feats / Magic Items...');
                   const res = await reparseInstalledBooks();
                   bumpEntitiesVersion();
                   setBusyKey(null);
                   setProgressPct(100);
-                  setProgressMsg(`✅ Re-Parse เสร็จสิ้น: ตรวจ ${res.scanned} รายการ, อัปเกรด Automation ${res.upgraded} รายการ!`);
+                  setProgressMsg(`✅ Re-Parse complete: checked ${res.scanned} entries, upgraded automation on ${res.upgraded}!`);
                 }}
                 className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer disabled:opacity-50"
               >
-                <RefreshCw className="h-3 w-3" /> Re-Parse หนังสือที่ติดตั้งแล้ว
+                <RefreshCw className="h-3 w-3" /> Re-Parse Installed Books
               </button>
             </div>
             <div className="max-h-36 overflow-y-auto space-y-1">
@@ -440,13 +440,13 @@ export const BookShelfView: React.FC = () => {
                       type="checkbox"
                       checked={b.enabled}
                       onChange={(e) => handleToggleEnabled(b.id, e.target.checked)}
-                      title="เปิด/ปิดการใช้งานเล่มนี้"
+                      title="Enable/disable this book"
                     />
                     {b.origin !== 'srd' && (
                       <button
                         onClick={() => handleUninstall(b.sourceCode, b.id, b.title)}
                         className="text-rose-400 hover:text-rose-300 cursor-pointer"
-                        title="ลบเล่มนี้"
+                        title="Remove this book"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -459,7 +459,7 @@ export const BookShelfView: React.FC = () => {
 
           {/* Campaign Book Pack & Room Sync */}
           <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2">
-            <div className="font-bold text-slate-200">แชร์หนังสือให้ผู้เล่นในห้อง (Campaign Pack &amp; Sync)</div>
+            <div className="font-bold text-slate-200">Share books with players in the room (Campaign Pack &amp; Sync)</div>
             <div className="flex flex-wrap gap-1.5">
               <button
                 disabled={Boolean(busyKey)}
@@ -477,7 +477,7 @@ export const BookShelfView: React.FC = () => {
                   onClick={handleSyncToRoom}
                   className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1.5 font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
                 >
-                  <Share2 className="h-3.5 w-3.5" /> Sync รายชื่อเล่มให้ผู้เล่น
+                  <Share2 className="h-3.5 w-3.5" /> Sync book list to players
                 </button>
               )}
             </div>

@@ -93,7 +93,7 @@ export const EncounterBuilderView: React.FC = () => {
     };
     await saveEncounterEntry(entry);
     setEditingId(entry.id);
-    setStatusMsg(`บันทึก "${entry.name}" ลง Dexie v4 แล้ว!`);
+    setStatusMsg(`Saved "${entry.name}" to Dexie v4!`);
     setTimeout(() => setStatusMsg(''), 2500);
   };
 
@@ -108,10 +108,10 @@ export const EncounterBuilderView: React.FC = () => {
   const handleSpawn = async (enc: SavedEncounter, rollInit: boolean) => {
     const res = await spawnEncounter(enc, allMonsters, { rollInit });
     if (res.ok) {
-      setStatusMsg(`เสก ${res.count} Tokens ลงแมพแล้ว!`);
+      setStatusMsg(`Placed ${res.count} Tokens on the map!`);
       setTimeout(() => setActiveModalTab(null), 500);
     } else {
-      setStatusMsg('ไม่พบมอนสเตอร์ในคลังหรือยังไม่เปิดฉาก');
+      setStatusMsg('No monsters found in the library, or no scene is open');
     }
   };
 
@@ -136,14 +136,14 @@ export const EncounterBuilderView: React.FC = () => {
       {/* Left: Bestiary picker */}
       <div className="lg:col-span-5 rounded-xl border border-slate-700/80 bg-slate-900/70 p-3 flex flex-col max-h-[520px]">
         <div className="text-xs font-bold text-amber-300 mb-2">
-          คลังมอนสเตอร์ ({allMonsters.length} ตัว)
+          Monster library ({allMonsters.length} monsters)
         </div>
         <div className="relative mb-2">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="ค้นหาชื่อ, ประเภท, หรือ CR..."
+            placeholder="Search name, type or CR..."
             className="w-full rounded-lg bg-slate-950 border border-slate-700 pl-8 pr-2.5 py-1.5 text-xs"
           />
         </div>
@@ -163,7 +163,7 @@ export const EncounterBuilderView: React.FC = () => {
                 onClick={() => addMonster(m)}
                 className="px-2 py-1 rounded bg-amber-500/20 hover:bg-amber-500/40 border border-amber-500/40 text-amber-200 text-[10px] font-bold flex items-center gap-0.5 shrink-0 cursor-pointer"
               >
-                <Plus className="w-3 h-3" /> เพิ่ม
+                <Plus className="w-3 h-3" /> Add
               </button>
             </div>
           ))}
@@ -175,7 +175,7 @@ export const EncounterBuilderView: React.FC = () => {
         <div className="rounded-xl border border-slate-700/80 bg-slate-900/70 p-3 space-y-3">
           <div className="flex flex-wrap gap-2 items-end">
             <div className="flex-1 min-w-[160px]">
-              <label className="text-[10px] text-slate-400 block mb-0.5">ชื่อ Encounter</label>
+              <label className="text-[10px] text-slate-400 block mb-0.5">Encounter name</label>
               <input
                 value={encName}
                 onChange={(e) => setEncName(e.target.value)}
@@ -226,7 +226,7 @@ export const EncounterBuilderView: React.FC = () => {
           <div className="space-y-1.5 max-h-[160px] overflow-y-auto">
             {slots.length === 0 ? (
               <div className="text-xs text-slate-500 py-4 text-center border border-dashed border-slate-800 rounded-lg">
-                เลือกมอนสเตอร์จากด้านซ้ายเพื่อจัด Encounter
+                Choose monsters on the left to build an Encounter
               </div>
             ) : (
               slots.map((s) => (
@@ -277,7 +277,7 @@ export const EncounterBuilderView: React.FC = () => {
               onClick={handleSave}
               className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
             >
-              <Save className="w-3.5 h-3.5" /> บันทึก
+              <Save className="w-3.5 h-3.5" /> Save
             </button>
             <button
               disabled={slots.length === 0}
@@ -313,7 +313,7 @@ export const EncounterBuilderView: React.FC = () => {
             Saved Encounters ({savedEncounters.length})
           </div>
           {savedEncounters.length === 0 ? (
-            <div className="text-[11px] text-slate-500">ยังไม่มี Encounter ที่บันทึกไว้</div>
+            <div className="text-[11px] text-slate-500">No saved Encounters yet</div>
           ) : (
             <div className="space-y-1.5 max-h-[160px] overflow-y-auto">
               {savedEncounters.map((enc) => (

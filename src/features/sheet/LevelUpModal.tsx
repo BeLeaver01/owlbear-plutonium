@@ -136,7 +136,7 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
             <div>
               <h3 className="text-sm font-bold text-amber-200">Level Up Wizard — {actor.name}</h3>
               <p className="text-[11px] text-slate-300">
-                ปัจจุบัน Lv {actor.level} ({actor.classes.map((c) => `${c.className} ${c.level}`).join(' / ') || 'None'}) → Lv {actor.level + 1}
+                Current Lv {actor.level} ({actor.classes.map((c) => `${c.className} ${c.level}`).join(' / ') || 'None'}) → Lv {actor.level + 1}
               </p>
             </div>
           </div>
@@ -149,7 +149,7 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
           {/* Class / Multiclass */}
           <div>
             <label className="text-xs font-semibold text-slate-300 block mb-1">
-              เลือกคลาส (เพิ่มเลเวลเดิม หรือ Multiclass ใหม่)
+              Choose a class (level up an existing one or Multiclass)
             </label>
             <select
               value={selectedClassName}
@@ -163,7 +163,7 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
                 const ex = actor.classes.find((ac) => ac.className === c.className);
                 return (
                   <option key={c.className} value={c.className}>
-                    {c.className} (d{c.hitDie}) — {ex ? `Lv ${ex.level} → ${ex.level + 1}` : '✨ Multiclass ใหม่ (Lv 1)'}
+                    {c.className} (d{c.hitDie}) — {ex ? `Lv ${ex.level} → ${ex.level + 1}` : '✨ New Multiclass (Lv 1)'}
                   </option>
                 );
               })}
@@ -171,8 +171,8 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
             {isMulticlass && (
               <p className="text-[10px] text-purple-300 mt-1">
                 {classDef.className === 'Warlock'
-                  ? '✦ Warlock Multiclass: จะสร้าง Pact Magic Slot แยกสีม่วง (รีเซ็ตตอน Short Rest!)'
-                  : '✦ Multiclass: คำนวณ Standard Spell Slots รวมอัตโนมัติตามกฎ 5e'}
+                  ? '✦ Warlock Multiclass: creates a separate purple Pact Magic Slot (resets on a Short Rest!)'
+                  : '✦ Multiclass: Standard Spell Slots are combined automatically by the 5e rules'}
               </p>
             )}
           </div>
@@ -181,7 +181,7 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
           {showSubclass && classDef.subclasses.length > 0 && (
             <div>
               <label className="text-xs font-semibold text-cyan-300 block mb-1">
-                เลือก Subclass ({classDef.className} Lv {newClassLevel})
+                Choose Subclass ({classDef.className} Lv {newClassLevel})
               </label>
               <select
                 value={effectiveSubclass || ''}
@@ -200,7 +200,7 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
           {/* HP Mode */}
           <div className="rounded-xl border border-slate-700/70 bg-slate-950/60 p-3">
             <div className="text-xs font-semibold text-slate-200 mb-2">
-              เพิ่ม Max HP (Hit Die d{classDef.hitDie} • CON {conMod >= 0 ? `+${conMod}` : conMod})
+              Increase Max HP (Hit Die d{classDef.hitDie} • CON {conMod >= 0 ? `+${conMod}` : conMod})
             </div>
             <div className="flex flex-wrap gap-2 items-center">
               <button
@@ -211,7 +211,7 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
                     : 'bg-slate-800 border-slate-700 text-slate-300'
                 }`}
               >
-                ค่าเฉลี่ย ({avgDie} + CON)
+                Average ({avgDie} + CON)
               </button>
               <button
                 onClick={handleRollHp}
@@ -221,7 +221,7 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
                     : 'bg-slate-800 border-slate-700 text-slate-300'
                 }`}
               >
-                <Dices className="w-3.5 h-3.5" /> ทอย d{classDef.hitDie}
+                <Dices className="w-3.5 h-3.5" /> Roll d{classDef.hitDie}
               </button>
               {hpMode === 'roll' && (
                 <input
@@ -267,11 +267,11 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
                   <div className="flex gap-2 text-[11px]">
                     <label className="flex items-center gap-1">
                       <input type="radio" checked={asiSplit === 'plus2'} onChange={() => setAsiSplit('plus2')} />
-                      +2 ค่าเดียว
+                      +2 to one
                     </label>
                     <label className="flex items-center gap-1">
                       <input type="radio" checked={asiSplit === 'plus1x2'} onChange={() => setAsiSplit('plus1x2')} />
-                      +1 สองค่า
+                      +1 to two
                     </label>
                   </div>
                   <div className="flex gap-2">
@@ -319,7 +319,7 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
 
           {/* Live Preview */}
           <div className="rounded-xl border border-slate-700 bg-slate-950/80 p-3 space-y-1.5 text-[11px]">
-            <div className="font-semibold text-cyan-300">ตัวอย่างหลัง Level Up:</div>
+            <div className="font-semibold text-cyan-300">After Level Up:</div>
             <div className="text-slate-200">{preview.summary}</div>
             <div className="flex flex-wrap gap-1.5 pt-1">
               {preview.actor.spellSlots.map((p) => (
@@ -343,13 +343,13 @@ export const LevelUpModal: React.FC<Props> = ({ actor, onClose, onConfirm }) => 
             onClick={onClose}
             className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300"
           >
-            ยกเลิก
+            Cancel
           </button>
           <button
             onClick={handleSubmit}
             className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center gap-1"
           >
-            <ArrowUpCircle className="w-3.5 h-3.5" /> ยืนยัน Level Up
+            <ArrowUpCircle className="w-3.5 h-3.5" /> Confirm Level Up
           </button>
         </div>
       </div>

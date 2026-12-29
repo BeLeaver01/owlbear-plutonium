@@ -51,7 +51,7 @@ export async function initLiveObrContextMenus(callbacks: {
 
   await OBR.contextMenu.create({
     id: 'com.plutonium.obr/menu-target',
-    icons: [{ icon: ICON_URL, label: '🎯 Target / เล็งเป้า', filter: TOKEN_LAYER_FILTER }],
+    icons: [{ icon: ICON_URL, label: '🎯 Target', filter: TOKEN_LAYER_FILTER }],
     onClick(context) {
       context.items.forEach((it) => callbacks.onToggleTarget(it.id));
     },
@@ -59,7 +59,7 @@ export async function initLiveObrContextMenus(callbacks: {
 
   await OBR.contextMenu.create({
     id: 'com.plutonium.obr/menu-add-init',
-    icons: [{ icon: ICON_URL, label: '⚔️ เพิ่มเข้า Initiative', filter: { roles: ['GM'], ...TOKEN_LAYER_FILTER } }],
+    icons: [{ icon: ICON_URL, label: '⚔️ Add to Initiative', filter: { roles: ['GM'], ...TOKEN_LAYER_FILTER } }],
     onClick(context) {
       const first = context.items[0];
       if (first && callbacks.onAddToInitiative) callbacks.onAddToInitiative(first.id);
@@ -77,7 +77,7 @@ export async function initLiveObrContextMenus(callbacks: {
 
   await OBR.contextMenu.create({
     id: 'com.plutonium.obr/menu-compendium',
-    icons: [{ icon: ICON_URL, label: 'ผูก Statblock จาก 5e.tools', filter: { roles: ['GM'], ...TOKEN_LAYER_FILTER } }],
+    icons: [{ icon: ICON_URL, label: 'Bind Statblock from 5e.tools', filter: { roles: ['GM'], ...TOKEN_LAYER_FILTER } }],
     onClick(context) {
       const first = context.items[0];
       if (first && callbacks.onBindMonster) {
@@ -90,7 +90,7 @@ export async function initLiveObrContextMenus(callbacks: {
 
   await OBR.contextMenu.create({
     id: 'com.plutonium.obr/menu-bind-vault',
-    icons: [{ icon: ICON_URL, label: 'ผูกตัวละครจาก Vault', filter: { roles: ['GM'], ...TOKEN_LAYER_FILTER } }],
+    icons: [{ icon: ICON_URL, label: 'Bind character from Vault', filter: { roles: ['GM'], ...TOKEN_LAYER_FILTER } }],
     onClick(context) {
       const first = context.items[0];
       if (first && callbacks.onBindVault) callbacks.onBindVault(first.id);
@@ -121,7 +121,7 @@ export async function registerPlutoniumAoeTool(
       icons: [
         {
           icon: ICON_URL,
-          label: 'คลิกวาง AoE / Zone',
+          label: 'Click to place AoE / Zone',
           filter: { activeTools: [AOE_TOOL_ID] },
         },
       ],

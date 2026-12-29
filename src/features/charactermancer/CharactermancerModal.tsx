@@ -170,11 +170,11 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
         updatedAt: Date.now(),
       });
       if (!res.ok) {
-        setSavedMsg(`บันทึก ${finalActor.name} ลง Vault แล้ว แต่เสกลงแมพไม่สำเร็จ: ${res.error || ''}`);
+        setSavedMsg(`Saved ${finalActor.name} to the Vault, but could not place it on the map: ${res.error || ''}`);
         return;
       }
     }
-    setSavedMsg(`สร้างและบันทึก ${finalActor.name} ลง Character Vault${spawnImmediately ? ' พร้อมเสกลงแมพ' : ''} เรียบร้อย!`);
+    setSavedMsg(`Created ${finalActor.name}, saved it to the Character Vault${spawnImmediately ? ' and placed it on the map' : ''}!`);
     setTimeout(() => onDone?.(), 1000);
   };
 
@@ -206,7 +206,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
           <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <label className="space-y-1 sm:col-span-2">
-                <span className="text-slate-400 font-semibold">ชื่อตัวละคร</span>
+                <span className="text-slate-400 font-semibold">Character name</span>
                 <input value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-bold" />
               </label>
               <label className="space-y-1">
@@ -274,7 +274,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
             {raceDef.ancestryChoices && raceDef.ancestryChoices.length > 0 && (
               <div className="rounded-xl border border-cyan-500/40 bg-cyan-500/10 p-3 space-y-2">
                 <label className="block space-y-1">
-                  <span className="font-bold text-cyan-200">เลือก Ancestry / Lineage สำหรับ {raceDef.name}</span>
+                  <span className="font-bold text-cyan-200">Choose Ancestry / Lineage for {raceDef.name}</span>
                   <select
                     value={speciesAncestry || raceDef.ancestryChoices[0].id}
                     onChange={(e) => setSpeciesAncestry(e.target.value)}
@@ -332,7 +332,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
               ))}
               {abilityMode === 'point_buy' && (
                 <span className={`font-mono font-bold ${pointBuySpent > 27 ? 'text-rose-400' : 'text-emerald-300'}`}>
-                  ใช้แต้ม {pointBuySpent} / 27
+                  Points spent {pointBuySpent} / 27
                 </span>
               )}
             </div>
@@ -377,7 +377,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
             <input
               value={itemSearch}
               onChange={(e) => setItemSearch(e.target.value)}
-              placeholder={`ค้นหาไอเท็มจากคลัง (${itemsList.length} ชิ้น)...`}
+              placeholder={`Search items (${itemsList.length} available)...`}
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs focus:border-sky-500 focus:outline-none"
             />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -413,12 +413,12 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-slate-300 flex items-center gap-1.5">
                 <Sparkles className="h-4 w-4 text-indigo-400" />
-                <span>กรองคาถาตามคลาส <strong>{classDef.className}</strong> (Lv {level}) อัตโนมัติ ({spellResults.length} คาถา)</span>
+                <span>Spells filtered by class <strong>{classDef.className}</strong> (Lv {level}) automatically ({spellResults.length} spells)</span>
               </div>
               <input
                 value={spellSearch}
                 onChange={(e) => setSpellSearch(e.target.value)}
-                placeholder="ค้นหาชื่อคาถา..."
+                placeholder="Search spells..."
                 className="w-48 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs focus:border-sky-500 focus:outline-none"
               />
             </div>
@@ -449,7 +449,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
                         <div className="min-w-0">
                           <div className="font-bold truncate">{spell.name} (Lv{spell.level})</div>
                           <div className="text-[10px] text-slate-400 truncate">
-                            {eligible ? `✓ ใช้ได้ (${spell.classes.join(', ')})` : reason}
+                            {eligible ? `✓ Available (${spell.classes.join(', ')})` : reason}
                           </div>
                         </div>
                       </div>
@@ -490,7 +490,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
                           <AlertCircle className="h-3 w-3 shrink-0" /> {res.unmetReasons.join(', ')}
                         </div>
                       ) : (
-                        <div className="text-[10px] text-emerald-300">✓ ผ่าน Prerequisite</div>
+                        <div className="text-[10px] text-emerald-300">✓ Meets Prerequisite</div>
                       )}
                     </div>
                   </label>
@@ -501,7 +501,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
             {/* Optional Features (Invocations / Metamagic / Fighting Styles / Maneuvers) */}
             <div className="space-y-2 rounded-xl border border-purple-500/35 bg-purple-950/20 p-3">
               <div className="text-[11px] font-bold text-purple-200">
-                Optional Features (Invocations / Metamagic / Fighting Styles / Maneuvers) — เลือกได้ ({selectedOptIds.length})
+                Optional Features (Invocations / Metamagic / Fighting Styles / Maneuvers) — selected ({selectedOptIds.length})
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto pr-1">
                 {optsList.slice(0, 40).map((opt) => {
@@ -544,7 +544,7 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
               </div>
               <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
                 <input type="checkbox" checked={spawnImmediately} onChange={(e) => setSpawnImmediately(e.target.checked)} />
-                เสกลงแมพทันที
+                Place on map now
               </label>
             </div>
           </div>
@@ -558,21 +558,21 @@ export const CharactermancerModal: React.FC<{ onDone?: () => void }> = ({ onDone
           onClick={() => setStep((s) => Math.max(0, s - 1))}
           className="inline-flex items-center gap-1 rounded-lg bg-slate-800 px-3 py-1.5 font-semibold disabled:opacity-40 cursor-pointer"
         >
-          <ChevronLeft className="h-4 w-4" /> ย้อนกลับ
+          <ChevronLeft className="h-4 w-4" /> Back
         </button>
         {step < STEPS.length - 1 ? (
           <button
             onClick={() => setStep((s) => Math.min(STEPS.length - 1, s + 1))}
             className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-4 py-1.5 font-bold text-white hover:bg-sky-500 cursor-pointer"
           >
-            ถัดไป <ChevronRight className="h-4 w-4" />
+            Next <ChevronRight className="h-4 w-4" />
           </button>
         ) : (
           <button
             onClick={handleFinalize}
             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 font-bold text-white hover:bg-emerald-500 cursor-pointer"
           >
-            <Save className="h-4 w-4" /> Finalize &amp; บันทึกตัวละคร
+            <Save className="h-4 w-4" /> Finalize &amp; Save Character
           </button>
         )}
       </div>

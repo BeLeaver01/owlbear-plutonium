@@ -9,7 +9,7 @@ export const SRD_FEATS: Feat5e[] = [
     featCategory: 'Origin',
     source: 'XPHB',
     edition: '2024',
-    description: 'เพิ่ม Proficiency Bonus ให้กับ Initiative และสามารถสลับลำดับ Initiative กับพันธมิตรที่สมัครใจได้หลังทอย',
+    description: 'Add your Proficiency Bonus to Initiative, and after rolling you may swap Initiative with a willing ally',
     modifiers: [{ target: 'pb_to_initiative', value: 1 }],
   },
   {
@@ -19,7 +19,7 @@ export const SRD_FEATS: Feat5e[] = [
     featCategory: 'Origin',
     source: 'XPHB',
     edition: '2024',
-    description: 'Max HP เพิ่มขึ้นทันที +2 ต่อเลเวลปัจจุบัน และเพิ่มขึ้น +2 ทุกครั้งที่เลเวลอัป',
+    description: 'Max HP increases by 2 per current level, and by 2 more each time you level up',
     modifiers: [{ target: 'hp_max_per_level', value: 2 }],
   },
   {
@@ -29,7 +29,7 @@ export const SRD_FEATS: Feat5e[] = [
     featCategory: 'Origin',
     source: 'XPHB',
     edition: '2024',
-    description: 'มี Luck Points เท่ากับ Proficiency Bonus (รีเซ็ต Long Rest) ใช้เพื่อได้ Advantage หรือทำให้ศัตรูติด Disadvantage',
+    description: 'Have Luck Points equal to your Proficiency Bonus (resets on a Long Rest); spend them for Advantage or to give an enemy Disadvantage',
     resources: [
       { id: 'res-lucky', name: 'Luck Points', source: 'Feat: Lucky (2024)', max: 2, scaleWithPb: true, reset: 'long_rest' },
     ],
@@ -52,7 +52,7 @@ export const SRD_FEATS: Feat5e[] = [
     featCategory: 'General',
     source: 'PHB',
     edition: '2014',
-    description: 'มี Luck Points 3 แต้ม (รีเซ็ต Long Rest) ใช้ Reroll หรือได้ Advantage ในการทอย d20',
+    description: 'Have 3 Luck Points (resets on a Long Rest); spend them to Reroll or gain Advantage on a d20 roll',
     resources: [
       { id: 'res-lucky', name: 'Luck Points', source: 'Feat: Lucky (2014)', max: 3, reset: 'long_rest' },
     ],
@@ -75,7 +75,7 @@ export const SRD_FEATS: Feat5e[] = [
     featCategory: 'Origin',
     source: 'XPHB',
     edition: '2024',
-    description: 'เรียนรู้ Cantrip ของ Wizard 2 บท และคาถาเลเวล 1 ของ Wizard 1 บท (ร่ายฟรีวันละ 1 ครั้ง)',
+    description: 'Learn 2 Wizard Cantrips and 1 level 1 Wizard spell (cast it free once per day)',
     grantsSpells: ['Fire Bolt', 'Guidance', 'Shield'],
   },
   {
@@ -85,7 +85,7 @@ export const SRD_FEATS: Feat5e[] = [
     featCategory: 'Origin',
     source: 'XPHB',
     edition: '2024',
-    description: 'ใช้ Healer’s Kit รักษาเป้าหมายเท่ากับ 1d6 + PB และสามารถ Reroll เลข 1 ตอนทอยลูกเต๋าฮีลได้',
+    description: 'Use a Healer’s Kit to heal a target for 1d6 + PB, and Reroll any 1s on healing dice',
   },
   // === 2014 General Feats ===
   {
@@ -95,7 +95,7 @@ export const SRD_FEATS: Feat5e[] = [
     featCategory: 'General',
     source: 'PHB',
     edition: '2014',
-    description: 'ได้โบนัส +5 Initiative, ไม่ถูก Surprised ตอนมีสติ, และศัตรูที่ซ่อนตัวไม่ได้ Advantage จากการซ่อน',
+    description: '+5 Initiative, cannot be Surprised while conscious, and hidden enemies gain no Advantage from being hidden',
     modifiers: [{ target: 'initiative', value: 5 }],
   },
   {
@@ -107,9 +107,9 @@ export const SRD_FEATS: Feat5e[] = [
     edition: '2014',
     prerequisite: {
       spellcasting: true,
-      text: 'ต้องมีความสามารถร่ายเวท (Spellcasting / Pact Magic)',
+      text: 'Requires the ability to cast spells (Spellcasting / Pact Magic)',
     },
-    description: 'ได้ Advantage ใน CON Saving Throw เพื่อรักษา Concentration, ร่ายเวทแม้ถืออาวุธ/โล่, และใช้เวทเป็น Opportunity Attack ได้',
+    description: 'Advantage on CON Saving Throws to maintain Concentration, cast spells while holding weapons/a shield, and cast a spell as an Opportunity Attack',
     modifiers: [{ target: 'concentration_adv', value: 1 }],
   },
   {
@@ -122,10 +122,10 @@ export const SRD_FEATS: Feat5e[] = [
     prerequisite: {
       minLevel: 4,
       spellcasting: true,
-      text: 'Level 4+ และ Spellcasting / Pact Magic',
+      text: 'Level 4+ and Spellcasting / Pact Magic',
     },
     abilityIncrease: { int: 1 },
-    description: 'เพิ่ม INT/WIS/CHA +1, Advantage ใน Concentration Saves, และใช้เวทเป็น Reactive Spell ได้',
+    description: 'Increase INT/WIS/CHA by 1, Advantage on Concentration Saves, and cast a spell as a Reactive Spell',
     modifiers: [{ target: 'concentration_adv', value: 1 }],
   },
   {
@@ -138,10 +138,10 @@ export const SRD_FEATS: Feat5e[] = [
     prerequisite: {
       minLevel: 4,
       abilities: { str: 13 },
-      text: 'Level 4+ และ STR 13+',
+      text: 'Level 4+ and STR 13+',
     },
     abilityIncrease: { str: 1 },
-    description: 'เพิ่ม STR +1, โจมตีด้วย Heavy Weapon เพิ่มดาเมจเท่ากับ PB, และได้ Bonus Action Attack เมื่อ Crit หรือสังหารศัตรู',
+    description: 'Increase STR by 1, Heavy Weapon attacks deal extra damage equal to your PB, and make a Bonus Action Attack after a Crit or kill',
     modifiers: [{ target: 'pb_to_heavy_damage', value: 1 }],
   },
   {
@@ -151,7 +151,7 @@ export const SRD_FEATS: Feat5e[] = [
     featCategory: 'General',
     source: 'PHB',
     edition: '2014',
-    description: 'เปิดโหมด -5 to hit / +10 damage เมื่อโจมตีด้วยอาวุธประชิด Heavy Weapon และได้ Bonus Action Attack เมื่อ Crit หรือสังหาร',
+    description: 'Unlocks the -5 to hit / +10 damage mode for melee Heavy Weapon attacks, and a Bonus Action Attack after a Crit or kill',
     toggles: [
       {
         id: 'tog-gwm-2014',
@@ -173,10 +173,10 @@ export const SRD_FEATS: Feat5e[] = [
     prerequisite: {
       minLevel: 4,
       abilities: { dex: 13 },
-      text: 'Level 4+ และ DEX 13+',
+      text: 'Level 4+ and DEX 13+',
     },
     abilityIncrease: { dex: 1 },
-    description: 'เพิ่ม DEX +1, เพิกเฉยต่อ Half/Three-Quarters Cover, และยิงระยะไกลได้โดยไม่ติด Disadvantage',
+    description: 'Increase DEX by 1, ignore Half/Three-Quarters Cover, and shoot at long range without Disadvantage',
   },
   {
     id: 'feat-sharpshooter-2014',
@@ -185,7 +185,7 @@ export const SRD_FEATS: Feat5e[] = [
     featCategory: 'General',
     source: 'PHB',
     edition: '2014',
-    description: 'เปิดโหมด -5 to hit / +10 damage สำหรับอาวุธระยะไกล, เพิกเฉย Half/Three-Quarters Cover',
+    description: 'Unlocks the -5 to hit / +10 damage mode for ranged weapons, and ignores Half/Three-Quarters Cover',
     toggles: [
       {
         id: 'tog-ss-2014',
@@ -206,10 +206,10 @@ export const SRD_FEATS: Feat5e[] = [
     edition: '2014',
     prerequisite: {
       armorProficiency: 'heavy',
-      text: 'ต้องมี Heavy Armor Proficiency',
+      text: 'Requires Heavy Armor Proficiency',
     },
     abilityIncrease: { str: 1 },
-    description: 'เพิ่ม STR +1 และลดความเสียหาย Nonmagical Bludgeoning/Piercing/Slashing ลง 3 หน่วยเมื่อสวม Heavy Armor',
+    description: 'Increase STR by 1 and reduce Nonmagical Bludgeoning/Piercing/Slashing damage by 3 while wearing Heavy Armor',
     modifiers: [{ target: 'damage_reduction', value: 3 }],
   },
   {
@@ -222,10 +222,10 @@ export const SRD_FEATS: Feat5e[] = [
     prerequisite: {
       minLevel: 4,
       spellcasting: true,
-      text: 'Level 4+ และ Spellcasting / Pact Magic',
+      text: 'Level 4+ and Spellcasting / Pact Magic',
     },
     abilityIncrease: { cha: 1 },
-    description: 'เพิ่ม Spell Attack range เป็นสองเท่า และเพิกเฉย Cover เมื่อโจมตีด้วยเวท',
+    description: 'Double your Spell Attack range and ignore Cover when attacking with spells',
   },
   {
     id: 'feat-resilient-con',
@@ -235,7 +235,7 @@ export const SRD_FEATS: Feat5e[] = [
     source: 'PHB',
     edition: '2014',
     abilityIncrease: { con: 1 },
-    description: 'เพิ่ม CON +1 และได้รับ Proficiency ใน Constitution Saving Throws',
+    description: 'Increase CON by 1 and gain Proficiency in Constitution Saving Throws',
     modifiers: [{ target: 'save_bonus', value: 1 }],
   },
   {
@@ -248,10 +248,10 @@ export const SRD_FEATS: Feat5e[] = [
     prerequisite: {
       minLevel: 4,
       abilitiesAny: { str: 13, dex: 13 },
-      text: 'Level 4+ และ STR 13+ หรือ DEX 13+',
+      text: 'Level 4+ and STR 13+ or DEX 13+',
     },
     abilityIncrease: { str: 1 },
-    description: 'เมื่อ Opportunity Attack โดนเป้าหมายจะลด Speed เหลือ 0 และโจมตีศัตรูที่ตีเพื่อนใกล้ตัวได้ด้วย Reaction',
+    description: 'An Opportunity Attack that hits reduces the target\'s Speed to 0, and you can use your Reaction to attack an enemy that hits a nearby ally',
   },
   {
     id: 'feat-fey-touched',
@@ -266,7 +266,7 @@ export const SRD_FEATS: Feat5e[] = [
     },
     abilityIncrease: { cha: 1 },
     grantsSpells: ['Misty Step', 'Hex'],
-    description: 'เพิ่ม INT/WIS/CHA +1 และได้รับเวท Misty Step กับเวทสาย Divination/Enchantment เลเวล 1 อีก 1 บท',
+    description: 'Increase INT/WIS/CHA by 1 and gain Misty Step and 1 level 1 Divination/Enchantment spell',
   },
   {
     id: 'feat-elven-accuracy',
@@ -277,10 +277,10 @@ export const SRD_FEATS: Feat5e[] = [
     edition: '2014',
     prerequisite: {
       races: ['Elf', 'Half-Elf', 'High Elf', 'Wood Elf'],
-      text: 'ต้องเป็นเผ่า Elf หรือ Half-Elf',
+      text: 'Must be an Elf or Half-Elf',
     },
     abilityIncrease: { dex: 1 },
-    description: 'เมื่อทอยโจมตีด้วย DEX/INT/WIS/CHA และได้ Advantage จะทอย d20 ได้ถึง 3 ลูกเลือกสูงสุด (3d20kh1 / ea)',
+    description: 'When you attack with DEX/INT/WIS/CHA and have Advantage, roll up to 3 d20s and keep the highest (3d20kh1 / ea)',
     modifiers: [{ target: 'elven_accuracy', value: 1 }],
   },
   {
@@ -293,10 +293,10 @@ export const SRD_FEATS: Feat5e[] = [
     prerequisite: {
       minLevel: 4,
       abilitiesAny: { str: 13, dex: 13 },
-      text: 'Level 4+ และ STR 13+ หรือ DEX 13+',
+      text: 'Level 4+ and STR 13+ or DEX 13+',
     },
     abilityIncrease: { str: 1 },
-    description: 'เพิ่ม STR/DEX +1, Punch & Grab ทำดาเมจพร้อม Grapple ได้ในครั้งเดียว และได้ Advantage ตีเป้าหมายที่จับอยู่',
+    description: 'Increase STR/DEX by 1, Punch & Grab deals damage and Grapples at once, and gain Advantage on attacks against a target you are grappling',
   },
   {
     id: 'feat-defensive-duelist',
@@ -309,7 +309,7 @@ export const SRD_FEATS: Feat5e[] = [
       abilities: { dex: 13 },
       text: 'DEX 13+',
     },
-    description: 'ขณะถืออาวุธ Finesse ใช้ Reaction บวก Proficiency Bonus ให้ AC ต่อการโจมตีประชิด 1 ครั้ง',
+    description: 'While holding a Finesse weapon, use your Reaction to add your Proficiency Bonus to AC against 1 melee attack',
   },
   // === Fighting Style Feats ===
   {
@@ -323,7 +323,7 @@ export const SRD_FEATS: Feat5e[] = [
       classes: ['Fighter', 'Paladin', 'Ranger'],
       text: 'Fighter / Paladin / Ranger (Fighting Style Feature)',
     },
-    description: 'ขณะสวมชุดเกราะจะได้รับ AC +1',
+    description: 'Gain +1 AC while wearing armor',
     modifiers: [{ target: 'ac', value: 1 }],
   },
   {
@@ -337,7 +337,7 @@ export const SRD_FEATS: Feat5e[] = [
       classes: ['Fighter', 'Paladin', 'Ranger'],
       text: 'Fighter / Paladin / Ranger (Fighting Style Feature)',
     },
-    description: 'เมื่อถืออาวุธประชิดมือเดียวและไม่ถืออาวุธอื่น ได้โบนัสดาเมจ +2',
+    description: 'Gain +2 damage when holding a one-handed melee weapon and no other weapon',
     modifiers: [{ target: 'damage_bonus', value: 2 }],
   },
   // === Epic Boon Feats (Level 19+) ===
@@ -353,7 +353,7 @@ export const SRD_FEATS: Feat5e[] = [
       text: 'Level 19+',
     },
     abilityIncrease: { str: 1 },
-    description: 'เพิ่ม Ability 1 ค่า +1 (สูงสุด 30) และเมื่อโจมตีพลาด สามารถเปลี่ยนให้โดนอัตโนมัติได้เทิร์นละ 1 ครั้ง',
+    description: 'Increase 1 Ability by 1 (maximum 30), and once per turn you can turn a missed attack into an automatic hit',
     modifiers: [{ target: 'attack_bonus', value: 1 }],
   },
   {
@@ -366,9 +366,9 @@ export const SRD_FEATS: Feat5e[] = [
     prerequisite: {
       minLevel: 19,
       spellcasting: true,
-      text: 'Level 19+ และ Spellcasting Feature',
+      text: 'Level 19+ and Spellcasting Feature',
     },
     abilityIncrease: { int: 1 },
-    description: 'หลังร่ายเวทเลเวล 1–4 ทอย 1d4 หากได้เท่ากับเลเวลเวท จะไม่เสีย Spell Slot!',
+    description: 'After casting a level 1–4 spell, roll 1d4. If it equals the spell level, the Spell Slot is not used!',
   },
 ];

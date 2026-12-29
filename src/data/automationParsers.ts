@@ -169,7 +169,7 @@ export function enrichSpeciesAutomation(race: Race5e, rawText?: string): Race5e 
         category: 'bonus',
         resourceId: 'res-adrenaline_rush',
         tempHpDice: 'PB',
-        description: 'Dash เป็น Bonus Action และรับ Temporary HP เท่ากับ Proficiency Bonus (รีเซ็ต Short Rest)',
+        description: 'Dash as a Bonus Action and gain Temporary HP equal to your Proficiency Bonus (resets on a Short Rest)',
       });
     }
   }
@@ -202,7 +202,7 @@ export function enrichSpeciesAutomation(race: Race5e, rawText?: string): Race5e 
         category: 'action',
         resourceId: 'res-healing_hands',
         healDice: 'PBd4',
-        description: 'สัมผัสสิ่งมีชีวิตเพื่อฟื้นฟู HP เท่ากับ d4 จำนวน Proficiency Bonus ลูก (1/Long Rest)',
+        description: 'Touch a creature to restore HP equal to a number of d4s equal to your Proficiency Bonus (1/Long Rest)',
       });
     }
   }
@@ -234,8 +234,8 @@ export function enrichSpeciesAutomation(race: Race5e, rawText?: string): Race5e 
       halfOnSave: true,
       aoe: { shape: 'cone', sizeFt: 15 },
       description: is2024
-        ? `พ่นพลัง ${bwDmg} 15-ft Cone (DC = 8 + CON + PB, Half on Save, Scale 1d10→4d10, PB/LR)`
-        : `พ่นพลัง ${bwDmg} 15-ft Cone (DC = 8 + CON + PB, Half on Save, Scale 2d6→5d6, 1/SR)`,
+        ? `Exhale ${bwDmg} in a 15-ft Cone (DC = 8 + CON + PB, Half on Save, Scale 1d10→4d10, PB/LR)`
+        : `Exhale ${bwDmg} in a 15-ft Cone (DC = 8 + CON + PB, Half on Save, Scale 2d6→5d6, 1/SR)`,
     });
   }
 
@@ -1091,7 +1091,7 @@ export function enrichClassAutomation(cls: Class5e): Class5e {
         category: 'bonus',
         resourceId: 'res-second-wind',
         healDice: '1d10+1',
-        description: 'ฟื้นฟู HP 1d10 + Fighter Level (Bonus Action, Short Rest)',
+        description: 'Regain HP equal to 1d10 + Fighter Level (Bonus Action, Short Rest)',
       });
     }
   } else if (clsLower === 'bard') {

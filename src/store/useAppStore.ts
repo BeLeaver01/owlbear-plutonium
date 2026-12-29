@@ -183,9 +183,9 @@ function makeBaseParty() {
     hitDice: { die: 10, max: 5, current: 5 },
     deathSaves: { successes: 0, failures: 0 },
     actions: [
-      { id: 'act-ald-multi', name: 'Extra Attack (2× Longsword)', category: 'action', multiattackRefs: ['+1 Longsword', '+1 Longsword'], description: 'โจมตีด้วย +1 Longsword 2 ครั้ง (Auto-Roll Multiattack)' },
+      { id: 'act-ald-multi', name: 'Extra Attack (2× Longsword)', category: 'action', multiattackRefs: ['+1 Longsword', '+1 Longsword'], description: '2 attacks with the +1 Longsword (Auto-Roll Multiattack)' },
       { id: 'act-ald-sword', name: '+1 Longsword', category: 'action', attackBonus: 8, attackType: 'melee', reachOrRange: '5 ft', damageDice: '1d8+5', damageType: 'slashing', description: '+8 to hit, 1d8+5 slashing (+1 Magic)' },
-      { id: 'act-ald-smite', name: 'Divine Smite', category: 'bonus', attackBonus: 8, attackType: 'melee', damageDice: '2d8', damageType: 'radiant', description: 'เสริมพลังศักดิ์สิทธิ์ +2d8 Radiant เมื่อโจมตีโดน' },
+      { id: 'act-ald-smite', name: 'Divine Smite', category: 'bonus', attackBonus: 8, attackType: 'melee', damageDice: '2d8', damageType: 'radiant', description: 'Adds +2d8 Radiant holy power on a hit' },
       {
         id: 'act-ald-shove',
         name: 'Shield Bash (Shove)',
@@ -194,8 +194,8 @@ function makeBaseParty() {
         attackType: 'melee',
         damageDice: '1d4+4',
         damageType: 'bludgeoning',
-        autoTriggers: [{ id: 'trig-shield-bash', name: 'Topple (Shield Bash)', timing: 'on_hit', checkType: 'save', ability: 'str', dc: 15, conditionOnFail: 'Prone', notes: 'ล้ม Prone หาก STR Save ไม่ผ่าน' }],
-        description: 'กระแทกด้วยโล่ บังคับ DC 15 STR Save หรือล้ม Prone',
+        autoTriggers: [{ id: 'trig-shield-bash', name: 'Topple (Shield Bash)', timing: 'on_hit', checkType: 'save', ability: 'str', dc: 15, conditionOnFail: 'Prone', notes: 'Falls Prone on a failed STR Save' }],
+        description: 'Shield slam: forces a DC 15 STR Save or the target falls Prone',
       },
     ],
     spells: [
@@ -255,7 +255,7 @@ function makeBaseParty() {
     hitDice: { die: 6, max: 5, current: 5 },
     deathSaves: { successes: 0, failures: 0 },
     actions: [
-      { id: 'act-lyra-staff', name: 'Quarterstaff', category: 'action', attackBonus: 2, attackType: 'melee', damageDice: '1d6-1', damageType: 'bludgeoning', description: 'ไม้พลอง' },
+      { id: 'act-lyra-staff', name: 'Quarterstaff', category: 'action', attackBonus: 2, attackType: 'melee', damageDice: '1d6-1', damageType: 'bludgeoning', description: 'Quarterstaff' },
     ],
     spells: [
       spellToActorEntry(SRD_SPELLS.find((s) => s.name === 'Fire Bolt')!),
@@ -461,7 +461,7 @@ export function createInitialScenes(): Record<SceneId, SceneSnapshot> {
     rarity: 'uncommon',
     costGp: 500,
     weightLb: 6,
-    description: 'ดาบใหญ่เวทมนตร์ +1 to attack and damage (Heavy, Two-Handed, Mastery: Graze)',
+    description: 'Magic greatsword, +1 to attack and damage (Heavy, Two-Handed, Mastery: Graze)',
     weapon: {
       kind: 'martial',
       range: 'melee',
@@ -482,7 +482,7 @@ export function createInitialScenes(): Record<SceneId, SceneSnapshot> {
     rarity: 'none',
     costGp: 15,
     weightLb: 2,
-    description: 'ค้อนศึก (Versatile 1d10, Mastery: Push 10 ft)',
+    description: 'Warhammer (Versatile 1d10, Mastery: Push 10 ft)',
     weapon: {
       kind: 'martial',
       range: 'melee',
@@ -502,7 +502,7 @@ export function createInitialScenes(): Record<SceneId, SceneSnapshot> {
     rarity: 'uncommon',
     costGp: 500,
     weightLb: 3,
-    description: 'ดาบยาวเวทมนตร์ +1 (Versatile 1d10, Mastery: Sap)',
+    description: 'Magic longsword +1 (Versatile 1d10, Mastery: Sap)',
     weapon: {
       kind: 'martial',
       range: 'melee',
@@ -523,7 +523,7 @@ export function createInitialScenes(): Record<SceneId, SceneSnapshot> {
     rarity: 'uncommon',
     costGp: 500,
     weightLb: 2,
-    description: 'ดาบเรเปียร์เวทมนตร์ +1 (Finesse, Mastery: Vex)',
+    description: 'Magic rapier +1 (Finesse, Mastery: Vex)',
     weapon: {
       kind: 'martial',
       range: 'melee',
@@ -889,7 +889,7 @@ function autoRollNpcTargetsInPrompt(
         actorId: actor.id,
         actorName: actor.name,
         title: `Legendary Resistance (${actor.name})`,
-        description: `${actor.name} ทอย ${curPrompt.sourceName} Save ไม่ผ่าน (${tRes.total} vs DC ${tRes.dc}) — ใช้ LR (${lrPool.current}/${lrPool.max}) เพื่อเปลี่ยนเป็น PASS?`,
+        description: `${actor.name} failed the ${curPrompt.sourceName} Save (${tRes.total} vs DC ${tRes.dc}) — use LR (${lrPool.current}/${lrPool.max}) to turn it into a PASS?`,
         resourceId: lrPool.id,
         promptId: curPrompt.id,
         promptTargetTokenId: t.tokenId,
@@ -1099,8 +1099,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       timestamp: Date.now(),
       actorName: 'Plutonium OBR v2.1',
       kind: 'system',
-      title: 'Pretend Room v2.1.0 — DM Request Roll & Strict Private Prompts พร้อมใช้งาน!',
-      body: 'รองรับปุ่ม 📢 สั่งทอย (Skill/Ability/Save, Hide DC, Blind Roll), Auto-Roll NPC Saves, แยกสิทธิ์เห็น Prompt/Reaction รายบุคคล และแจ้งเตือน OBR Toast + Red Badge + เสียงเตือน!',
+      title: 'Pretend Room v2.1.0 — DM Request Roll & Strict Private Prompts are ready!',
+      body: 'Includes the 📢 Request Roll button (Skill/Ability/Save, Hide DC, Blind Roll), Auto-Roll NPC Saves, per-player Prompt/Reaction visibility, and OBR Toast + Red Badge + sound alerts!',
     },
   ],
   pendingPrompts: [],
@@ -1284,10 +1284,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       timestamp: Date.now(),
       actorName: 'OBR Scene',
       kind: 'system',
-      title: `สลับฉาก → ${target.name}`,
+      title: `Switched scene → ${target.name}`,
       body: target.ready
-        ? `โหลด ${target.tokens.length} Tokens และ Initiative Round ${target.combat.round} แยกอิสระตามฉากเรียบร้อย`
-        : 'จำลองสถานะ OBR.scene.isReady() === false (ยังไม่ได้เปิดแมพในห้อง)',
+        ? `Loaded ${target.tokens.length} Tokens and Initiative Round ${target.combat.round}, kept separately for each scene`
+        : 'Simulating OBR.scene.isReady() === false (no map is open in the room)',
     });
   },
 
@@ -1309,8 +1309,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         timestamp: Date.now(),
         actorName: 'Metadata Guard',
         kind: 'system',
-        title: '⚠️ ปฏิเสธการบันทึก Room Metadata',
-        body: budget.error || 'เกินขนาดโควต้าปลอดภัย 12 KB',
+        title: '⚠️ Room Metadata was not saved',
+        body: budget.error || 'Exceeds the safe 12 KB quota',
       });
       return;
     }
@@ -1342,10 +1342,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       timestamp: Date.now(),
       actorName: 'GM',
       kind: 'system',
-      title: res.settings.paused ? '⏸ เกมถูก Pause (Freeze Players)' : '▶️ ดำเนินเกมต่อ (Unpaused)',
+      title: res.settings.paused ? '⏸ Game Paused (Freeze Players)' : '▶️ Game Resumed (Unpaused)',
       body: res.settings.paused
-        ? 'ล็อก Token ผู้เล่นทั้งหมด (เก็บสถานะล็อกเดิมใน Scene Metadata) และระงับการทอยเต๋าฝั่งผู้เล่น'
-        : 'ปลดล็อก Token ผู้เล่นกลับสู่สถานะเดิมเรียบร้อยแล้ว',
+        ? 'Locked all player Tokens (their previous lock state is remembered) and disabled player dice rolls'
+        : 'Player Tokens are back to their previous lock state',
     });
   },
 
@@ -1389,7 +1389,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               actorId: otherActor.id,
               actorName: otherActor.name,
               title: `Opportunity Attack (${otherActor.name})`,
-              description: `${actor.name} เดินออกจากระยะประชิด (${Math.round(prevDist)} ft → ${Math.round(nextDist)} ft) — ใช้ Reaction โจมตี OA?`,
+              description: `${actor.name} moved out of melee reach (${Math.round(prevDist)} ft → ${Math.round(nextDist)} ft) — use your Reaction for an OA?`,
               createdAt: Date.now(),
             });
           }
@@ -1512,7 +1512,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const gridCells = actor ? sizeToGridCells(actor.size) : 1;
       await liveUpdateTokenImage(tokenId, cleanUrl, fallbackUrl, gridCells);
     }
-    get().pushToast(tokenId, 'อัปเดตรูป Token แล้ว', 'cyan');
+    get().pushToast(tokenId, 'Token image updated', 'cyan');
   },
 
   levelUpActor: (actorId, input) => {
@@ -1612,8 +1612,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         actorName: actor.name,
         actorTokenId: tokenId,
         kind: 'damage',
-        title: `${actor.name} เสีย ${calc.final} HP`,
-        body: `HP ${actor.hp} → ${updated.hp}/${updated.maxHp}${calc.tempHpAbsorbed ? ` (Temp HP รับ ${calc.tempHpAbsorbed})` : ''}${calc.droppedToZero ? ' • หมดสติ!' : ''}${concentrationPrompt ? ` • ⚠️ เช็ค Concentration DC ${calc.concentrationDc}!` : ''}`,
+        title: `${actor.name} loses ${calc.final} HP`,
+        body: `HP ${actor.hp} → ${updated.hp}/${updated.maxHp}${calc.tempHpAbsorbed ? ` (Temp HP absorbed ${calc.tempHpAbsorbed})` : ''}${calc.droppedToZero ? ' • Unconscious!' : ''}${concentrationPrompt ? ` • ⚠️ Check Concentration DC ${calc.concentrationDc}!` : ''}`,
         undoSnapshot: prevSnapshot,
       });
     } else if (delta > 0) {
@@ -1632,7 +1632,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           actorName: actor.name,
           actorTokenId: tokenId,
           kind: 'heal',
-          title: `${actor.name} ฟื้นฟู +${delta} HP`,
+          title: `${actor.name} regains +${delta} HP`,
           body: `HP ${actor.hp} → ${updated.hp}/${updated.maxHp}`,
           undoSnapshot: prevSnapshot,
         });
@@ -1674,7 +1674,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     if (s.liveObrMode) livePersistActor(snap.tokenId, restored);
     shareLiveLog(get(), logId);
-    get().pushToast(snap.tokenId, `↩ คืนค่า ${snap.prevHp} HP`, 'cyan');
+    get().pushToast(snap.tokenId, `↩ Restored to ${snap.prevHp} HP`, 'cyan');
   },
 
   toggleTokenCondition: (tokenId, condName) => {
@@ -1692,8 +1692,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const s = get();
     const isLive = s.liveObrMode || OBR.isAvailable;
     if (!s.sceneReady && !isLive) {
-      const error = 'กรุณาเปิดแมพ (Scene) ก่อนเสก Token ลงฉาก';
-      get().addLog({ id: `log-noscene-${Date.now()}`, timestamp: Date.now(), actorName: 'OBR Scene', kind: 'system', title: '⚠️ ยังไม่ได้เปิด Scene', body: error });
+      const error = 'Please open a map (Scene) before placing Tokens';
+      get().addLog({ id: `log-noscene-${Date.now()}`, timestamp: Date.now(), actorName: 'OBR Scene', kind: 'system', title: '⚠️ No Scene is open', body: error });
       return { ok: false, error };
     }
     const count = Math.max(1, Math.min(8, options.count ?? 1));
@@ -1743,8 +1743,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           timestamp: Date.now(),
           actorName: 'Plutonium Spawner',
           kind: 'system',
-          title: `⚠️ เสก ${monster.name} ไม่สำเร็จ`,
-          body: res.error || 'เกิดข้อผิดพลาดในการสร้าง Token บน Owlbear Rodeo',
+          title: `⚠️ Could not place ${monster.name}`,
+          body: res.error || 'An error occurred while creating the Token in Owlbear Rodeo',
         });
         return { ok: false, error: res.error };
       }
@@ -1764,7 +1764,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       timestamp: Date.now(),
       actorName: 'Plutonium Spawner',
       kind: 'system',
-      title: `เสก ${monster.name} ×${count} ลงแมพแล้ว`,
+      title: `Placed ${monster.name} ×${count} on the map`,
       body: `AC ${monster.ac} • Size ${monster.size} • CR ${monster.cr} • Artwork: ${hostedUrl.split('/').pop()}`,
     });
     return { ok: true, ids: spawnedIds };
@@ -1795,8 +1795,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       timestamp: Date.now(),
       actorName: 'GM Bind',
       kind: 'system',
-      title: `ผูก Statblock "${monster.name}" เข้ากับ Token แล้ว`,
-      body: `คงรูป Token เดิมไว้เรียบร้อย (AC ${actor.ac} • HP ${actor.hp}/${actor.maxHp})`,
+      title: `Bound Statblock "${monster.name}" to the Token`,
+      body: `Kept the current Token image (AC ${actor.ac} • HP ${actor.hp}/${actor.maxHp})`,
     });
     get().pushToast(tokenId, `Bound: ${monster.name}`, 'cyan');
   },
@@ -1840,8 +1840,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       timestamp: Date.now(),
       actorName: 'GM Bind',
       kind: 'system',
-      title: `ผูกตัวละคร "${boundSheet.name}" จาก Vault เข้ากับ Token แล้ว`,
-      body: `คงรูป Token เดิมไว้ • HP ${boundSheet.hp}/${boundSheet.maxHp} • AC ${boundSheet.ac}`,
+      title: `Bound character "${boundSheet.name}" from the Vault to the Token`,
+      body: `Kept the current Token image • HP ${boundSheet.hp}/${boundSheet.maxHp} • AC ${boundSheet.ac}`,
     });
     get().pushToast(tokenId, `Bound: ${boundSheet.name}`, 'cyan');
   },
@@ -1850,7 +1850,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const s = get();
     const isLive = s.liveObrMode || OBR.isAvailable;
     if (!s.sceneReady && !isLive) {
-      return { ok: false, error: 'กรุณาเปิดแมพ (Scene) ก่อนเสก Token' };
+      return { ok: false, error: 'Please open a map (Scene) before placing a Token' };
     }
     const sheetCopy: ActorSheet = {
       ...entry.sheet,
@@ -1869,8 +1869,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           timestamp: Date.now(),
           actorName: 'Character Vault',
           kind: 'system',
-          title: `⚠️ เสกตัวละคร ${sheetCopy.name} ไม่สำเร็จ`,
-          body: res.error || 'เกิดข้อผิดพลาดในการสร้าง Token บน Owlbear Rodeo',
+          title: `⚠️ Could not place the character ${sheetCopy.name}`,
+          body: res.error || 'An error occurred while creating the Token in Owlbear Rodeo',
         });
         return { ok: false, error: res.error };
       }
@@ -1879,7 +1879,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         timestamp: Date.now(),
         actorName: 'Character Vault',
         kind: 'system',
-        title: `นำตัวละคร ${sheetCopy.name} ลงแมพแล้ว`,
+        title: `Placed the character ${sheetCopy.name} on the map`,
         body: `${entry.subtitle} • HP ${sheetCopy.hp}/${sheetCopy.maxHp} • AC ${sheetCopy.ac}`,
       });
       return { ok: true };
@@ -1910,7 +1910,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       timestamp: Date.now(),
       actorName: 'Character Vault',
       kind: 'system',
-      title: `นำตัวละคร ${sheetCopy.name} ลงแมพแล้ว`,
+      title: `Placed the character ${sheetCopy.name} on the map`,
       body: `${entry.subtitle} • HP ${sheetCopy.hp}/${sheetCopy.maxHp} • AC ${sheetCopy.ac}`,
     });
     return { ok: true };
@@ -1920,7 +1920,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const s = get();
     const ownerTok = s.tokens.find((t) => t.id === ownerTokenId);
     const ownerActor = ownerTok ? s.actors[ownerTok.metadata.actorId as string] : undefined;
-    if (!ownerTok || !ownerActor) return { ok: false, error: 'ไม่พบเจ้าของ Summon' };
+    if (!ownerTok || !ownerActor) return { ok: false, error: 'Summon owner not found' };
 
     const summonActor = buildSummonActor(ownerActor, presetId);
     const hostedUrl = getHostedTokenUrl(summonActor.type, false);
@@ -1980,8 +1980,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       actorName: ownerActor.name,
       actorTokenId: ownerTokenId,
       kind: 'system',
-      title: `✨ อัญเชิญ ${summonActor.name} ลงแมพแล้ว!`,
-      body: `HP ${summonActor.hp}/${summonActor.maxHp} • AC ${summonActor.ac} • ผูกสิทธิ์เจ้าของ + จัดเข้าลำดับ Initiative หลัง ${ownerActor.name}`,
+      title: `✨ Summoned ${summonActor.name} onto the map!`,
+      body: `HP ${summonActor.hp}/${summonActor.maxHp} • AC ${summonActor.ac} • owner assigned + added to Initiative after ${ownerActor.name}`,
     });
     get().pushToast(ownerTokenId, `Summon: ${summonActor.name.split(' (')[0]}`, 'cyan');
     return { ok: true, tokenId: tokId };
@@ -2051,8 +2051,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       timestamp: Date.now(),
       actorName: 'Encounter Builder',
       kind: 'system',
-      title: `⚔️ เสก Encounter "${enc.name}" สำเร็จ (${total} ตัว)`,
-      body: options.rollInit ? 'จัดเข้าฉากและทอย Initiative ทั้งหมดแล้ว' : 'เสกมอนสเตอร์ครบชุดลงแมพแล้ว',
+      title: `⚔️ Placed Encounter "${enc.name}" (${total} creatures)`,
+      body: options.rollInit ? 'Added to the scene and rolled Initiative for everyone' : 'All monsters in the set are on the map',
     });
     return { ok: total > 0, count: total };
   },
@@ -2134,7 +2134,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const s = get();
     const { role } = currentRoleAndPlayer(s);
     if (!canUserAct(s.settings, role)) {
-      get().addLog({ id: `log-blocked-${Date.now()}`, timestamp: Date.now(), actorName: 'System', kind: 'system', title: '⏸ เกมถูก Pause อยู่', body: 'ไม่สามารถทอยเต๋าได้จนกว่า GM จะ Unpause เกม' });
+      get().addLog({ id: `log-blocked-${Date.now()}`, timestamp: Date.now(), actorName: 'System', kind: 'system', title: '⏸ The game is paused', body: 'You cannot roll dice until the GM unpauses the game' });
       return null;
     }
     const tok = actorTokenId ? s.tokens.find((t) => t.id === actorTokenId) : undefined;
@@ -2226,7 +2226,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         const owners = getPromptOwnerIds([finalPrompt], s.tokens, s.actors);
         if (owners.length > 0 || autoNpcReactions.length > 0) {
-          get().pushAlertBanner(`🎲 คำสั่งทอย: ${formatPromptTitleForRole(finalPrompt, owners.length > 0 ? 'PLAYER' : 'GM')}`, autoNpcReactions.length > 0 ? 'reaction' : 'prompt', owners);
+          get().pushAlertBanner(`🎲 Roll request: ${formatPromptTitleForRole(finalPrompt, owners.length > 0 ? 'PLAYER' : 'GM')}`, autoNpcReactions.length > 0 ? 'reaction' : 'prompt', owners);
         }
       }
       return;
@@ -2367,7 +2367,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       } else if (processedPrompts.length > 0) {
         const pOwners = getPromptOwnerIds(processedPrompts, s.tokens, s.actors);
         if (pOwners.length > 0) {
-          get().pushAlertBanner(`🎲 คำสั่งทอย: ${formatPromptTitleForRole(processedPrompts[0], 'PLAYER')}`, 'prompt', pOwners);
+          get().pushAlertBanner(`🎲 Roll request: ${formatPromptTitleForRole(processedPrompts[0], 'PLAYER')}`, 'prompt', pOwners);
         }
       }
       get().pushToast(
@@ -2527,7 +2527,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             actorId: otherActor.id,
             actorName: otherActor.name,
             title: `Counterspell (${otherActor.name})`,
-            description: `${caster.name} ร่าย ${spell.name} (Lv ${useLevel}) ในระยะ ${Math.round(dist)} ft — ใช้ Reaction & Slot Lv3 เพื่อ Counterspell?`,
+            description: `${caster.name} casts ${spell.name} (Lv ${useLevel}) within ${Math.round(dist)} ft — use your Reaction & a Lv3 Slot to Counterspell?`,
             spellPromptId: res.pendingPrompt?.id,
             spellName: spell.name,
             spellLevel: useLevel,
@@ -2581,7 +2581,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     } else if (finalPrompt) {
       const pOwners = getPromptOwnerIds([finalPrompt], s.tokens, s.actors);
       if (pOwners.length > 0) {
-        get().pushAlertBanner(`🎲 คำสั่งทอย: ${formatPromptTitleForRole(finalPrompt, 'PLAYER')}`, 'prompt', pOwners);
+        get().pushAlertBanner(`🎲 Roll request: ${formatPromptTitleForRole(finalPrompt, 'PLAYER')}`, 'prompt', pOwners);
       }
     }
   },
@@ -2614,8 +2614,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       timestamp: Date.now(),
       actorName: 'AoE Tool',
       kind: 'system',
-      title: `📍 วาง ${req.label} (${req.shape.toUpperCase()} ${req.sizeFt} ft)`,
-      body: `พิกัด (${Math.round(pos.x)}, ${Math.round(pos.y)}) • กระทบเป้าหมาย ${affected.length} ตัว`,
+      title: `📍 Placed ${req.label} (${req.shape.toUpperCase()} ${req.sizeFt} ft)`,
+      body: `Position (${Math.round(pos.x)}, ${Math.round(pos.y)}) • ${affected.length} targets affected`,
     });
   },
 
@@ -2693,7 +2693,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const pOwners = getPromptOwnerIds([finalPrompt], s.tokens, s.actors);
     get().pushAlertBanner(
-      `🎲 คำสั่งทอย: ${formatPromptTitleForRole(finalPrompt, 'PLAYER')}`,
+      `🎲 Roll request: ${formatPromptTitleForRole(finalPrompt, 'PLAYER')}`,
       'prompt',
       pOwners
     );
@@ -2704,7 +2704,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       actorName: 'GM Request',
       kind: 'system',
       title: `📢 ${finalPrompt.title}`,
-      body: `เป้าหมาย: ${targets.map((t) => t.tokenName).join(', ')}${finalPrompt.blindRoll ? ' • 🔒 Blind Roll' : finalPrompt.hideDc ? ' • ซ่อน DC' : ''}`,
+      body: `Targets: ${targets.map((t) => t.tokenName).join(', ')}${finalPrompt.blindRoll ? ' • 🔒 Blind Roll' : finalPrompt.hideDc ? ' • DC hidden' : ''}`,
       isHidden: Boolean(finalPrompt.hideDc || finalPrompt.blindRoll),
     });
 
@@ -2743,7 +2743,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         actorId: actor.id,
         actorName: actor.name,
         title: `Legendary Resistance (${actor.name})`,
-        description: `${actor.name} ทอย ${prompt.sourceName} Save ไม่ผ่าน (${tRes.total} vs DC ${tRes.dc}) — ใช้ LR (${lrPool.current}/${lrPool.max}) เพื่อเปลี่ยนเป็น PASS?`,
+        description: `${actor.name} failed the ${prompt.sourceName} Save (${tRes.total} vs DC ${tRes.dc}) — use LR (${lrPool.current}/${lrPool.max}) to turn it into a PASS?`,
         resourceId: lrPool.id,
         promptId,
         promptTargetTokenId: targetTokenId,
@@ -2768,12 +2768,12 @@ export const useAppStore = create<AppState>((set, get) => ({
           actorTokenId: targetTokenId,
           kind: prompt.checkType === 'save' ? 'save' : 'check',
           title: `🔒 [GM Only] ${actor.name} — ${prompt.sourceName}`,
-          body: `ทอยได้ **${tRes.total}** vs DC ${tRes.dc} → ${tRes.passed ? 'PASS ✅' : 'FAIL ❌'}`,
+          body: `Rolled **${tRes.total}** vs DC ${tRes.dc} → ${tRes.passed ? 'PASS ✅' : 'FAIL ❌'}`,
           isHidden: true,
         });
         get().pushToast(targetTokenId, '🔒 Blind Rolled', 'purple');
       } else if (prompt.hideDc) {
-        get().pushToast(targetTokenId, `ทอยได้ ${tRes.total}`, 'cyan');
+        get().pushToast(targetTokenId, `Rolled ${tRes.total}`, 'cyan');
       } else {
         const auraTag = auraBonus.bonus > 0 ? ` (+${auraBonus.bonus} Aura)` : '';
         get().pushToast(targetTokenId, `${tRes.passed ? 'PASS!' : 'FAIL!'}${auraTag}`, tRes.passed ? 'green' : 'red');
@@ -2868,7 +2868,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((st) => ({ aoeTemplates: [...st.aoeTemplates.slice(-1), tpl] }));
     if (s.liveObrMode) {
       livePlaceAoeTemplate(tpl).catch((err) =>
-        notifyObrAlert(`วาง AoE บนแมพไม่สำเร็จ: ${err instanceof Error ? err.message : 'ไม่มีสิทธิ์วาดบนแมพ'}`, 'ERROR')
+        notifyObrAlert(`Could not place the AoE on the map: ${err instanceof Error ? err.message : 'no permission to draw on the map'}`, 'ERROR')
       );
     }
     return affected;
@@ -2954,8 +2954,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         timestamp: Date.now(),
         actorName: actor.name,
         kind: 'system',
-        title: `${actor.name} ใช้ Legendary Action (-${cost})`,
-        body: `คงเหลือ ${actor.legendaryCurrent ?? 0}/${actor.legendaryMax ?? 0} LA`,
+        title: `${actor.name} uses a Legendary Action (-${cost})`,
+        body: `${actor.legendaryCurrent ?? 0}/${actor.legendaryMax ?? 0} LA left`,
       });
     }
   },
@@ -2999,7 +2999,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       obrStats: computeStats(s.settings, nextCombat, s.tokens, s.actors, s.perspective, s.obrStats.batchWriteCount, s.settings.lockedBeforePause, true),
     });
     if (s.liveObrMode) livePersistSceneCombat({ combat: nextCombat, mapAuras: s.mapAuras, lockedBeforePause: s.settings.lockedBeforePause });
-    get().addLog({ id: `log-init-${Date.now()}`, timestamp: Date.now(), actorName: 'Initiative Tracker', kind: 'system', title: 'ทอย Initiative ทั้งหมดแล้ว!', body: order.map((o, i) => `${i + 1}. ${o.name} (${o.initiative})`).join(' • ') });
+    get().addLog({ id: `log-init-${Date.now()}`, timestamp: Date.now(), actorName: 'Initiative Tracker', kind: 'system', title: 'Initiative rolled for everyone!', body: order.map((o, i) => `${i + 1}. ${o.name} (${o.initiative})`).join(' • ') });
   },
 
   addTokenToInitiative: (tokenId, value) => {
@@ -3135,7 +3135,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     } else if (processedTurnPrompts.length > 0) {
       const pOwners = getPromptOwnerIds(processedTurnPrompts, s.tokens, s.actors);
       if (pOwners.length > 0) {
-        get().pushAlertBanner(`🎲 คำสั่งทอย: ${formatPromptTitleForRole(processedTurnPrompts[0], 'PLAYER')}`, 'prompt', pOwners);
+        get().pushAlertBanner(`🎲 Roll request: ${formatPromptTitleForRole(processedTurnPrompts[0], 'PLAYER')}`, 'prompt', pOwners);
       }
     }
     const isLair = Boolean(nextEntry?.isLairAction || nextEntry?.tokenId === 'lair-action');
@@ -3146,14 +3146,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       kind: 'system',
       title: isLair
         ? `Round ${nextRound} — 🏰 Lair Action (Initiative 20)`
-        : `Round ${nextRound} — เทิร์นของ ${nextEntry.name}`,
+        : `Round ${nextRound} — ${nextEntry.name}'s turn`,
       body: isLair
-        ? 'DM สามารถเลือกใช้ Lair Action ประจำดันเจี้ยนในจังหวะ Initiative 20 ได้ทันที!'
+        ? 'The DM can use the lair\'s Lair Action now, at Initiative 20!'
         : [
-            recharged.length ? `Recharge สำเร็จ: ${recharged.join(', ')}` : '',
-            nextActor?.legendaryMax ? `LA รีเซ็ต ${nextActor.legendaryMax}/${nextActor.legendaryMax}` : '',
+            recharged.length ? `Recharged: ${recharged.join(', ')}` : '',
+            nextActor?.legendaryMax ? `LA reset ${nextActor.legendaryMax}/${nextActor.legendaryMax}` : '',
             newPrompts.length ? `Auto Check/Save: ${newPrompts.map((p) => p.title).join(', ')}` : '',
-          ].filter(Boolean).join(' • ') || 'เริ่มเทิร์นใหม่',
+          ].filter(Boolean).join(' • ') || 'New turn started',
     });
   },
 
@@ -3178,7 +3178,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return { actors: nextActors };
     });
     persistLivePartyActors(get());
-    get().addLog({ id: `log-sr-${Date.now()}`, timestamp: Date.now(), actorName: 'Party', kind: 'heal', title: 'Short Rest เสร็จสิ้น', body: 'ฟื้นฟู HP เบื้องต้น, รีเซ็ต Resource แบบ Short Rest และ Pact Magic ของ Warlock (คง Standard Slots เดิม)' });
+    get().addLog({ id: `log-sr-${Date.now()}`, timestamp: Date.now(), actorName: 'Party', kind: 'heal', title: 'Short Rest complete', body: 'Restored some HP and reset Short Rest Resources and Warlock Pact Magic (Standard Slots unchanged)' });
   },
 
   longRestAll: () => {
@@ -3202,7 +3202,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return { actors: nextActors };
     });
     persistLivePartyActors(get());
-    get().addLog({ id: `log-lr-${Date.now()}`, timestamp: Date.now(), actorName: 'Party', kind: 'heal', title: 'Long Rest เสร็จสิ้น', body: 'ฟื้นฟู HP เต็ม, ล้าง Temp HP, รีเซ็ต Spell Slots, Resources & Charges ทั้งหมด' });
+    get().addLog({ id: `log-lr-${Date.now()}`, timestamp: Date.now(), actorName: 'Party', kind: 'heal', title: 'Long Rest complete', body: 'Restored full HP, cleared Temp HP, and reset all Spell Slots, Resources & Charges' });
   },
 
   adjustActorResource: (actorId, resourceId, delta) => {
@@ -3358,7 +3358,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (action.resourceId) {
       const pool = (actor.resources || []).find((r) => r.id === action.resourceId);
       if (pool && pool.current <= 0) {
-        get().pushToast(tokenId, `${pool.name} หมดแล้ว!`, 'amber');
+        get().pushToast(tokenId, `${pool.name} is used up!`, 'amber');
         return;
       }
       if (pool) {
@@ -3434,7 +3434,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         const owners = getPromptOwnerIds([finalPrompt], s.tokens, s.actors);
         if (owners.length > 0 || autoNpcReactions.length > 0) {
-          get().pushAlertBanner(`🎲 คำสั่งทอย: ${formatPromptTitleForRole(finalPrompt, owners.length > 0 ? 'PLAYER' : 'GM')}`, autoNpcReactions.length > 0 ? 'reaction' : 'prompt', owners);
+          get().pushAlertBanner(`🎲 Roll request: ${formatPromptTitleForRole(finalPrompt, owners.length > 0 ? 'PLAYER' : 'GM')}`, autoNpcReactions.length > 0 ? 'reaction' : 'prompt', owners);
         }
       }
       get().pushToast(tokenId, `${action.name}!`, 'amber');
@@ -3445,7 +3445,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const roll = rollDiceExpression(action.healDice, { label: action.name, actorName: actor.name, actorId: actor.id });
       const targetId = get().getMyTargets()[0] || tokenId;
       get().adjustTokenHp(targetId, roll.total);
-      set((st) => ({ latestRoll: roll, showDiceOverlay: true, logs: [{ id: `log-hres-${Date.now()}`, timestamp: Date.now(), actorName: actor.name, actorTokenId: tokenId, kind: 'heal' as const, title: `${actor.name} ใช้ ${action.name}`, body: `ฟื้นฟู ${roll.total} HP`, roll }, ...st.logs].slice(0, 80) }));
+      set((st) => ({ latestRoll: roll, showDiceOverlay: true, logs: [{ id: `log-hres-${Date.now()}`, timestamp: Date.now(), actorName: actor.name, actorTokenId: tokenId, kind: 'heal' as const, title: `${actor.name} uses ${action.name}`, body: `Restored ${roll.total} HP`, roll }, ...st.logs].slice(0, 80) }));
       return;
     }
 
@@ -3455,18 +3455,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         : rollDiceExpression(action.tempHpDice, { label: action.name, actorName: actor.name, actorId: actor.id }).total;
       get().updateActor(actor.id, (a) => ({ ...a, tempHp: Math.max(a.tempHp, gained), updatedAt: Date.now() }));
       get().pushToast(tokenId, `+${gained} Temp HP`, 'cyan');
-      get().addLog({ id: `log-thp-${Date.now()}`, timestamp: Date.now(), actorName: actor.name, actorTokenId: tokenId, kind: 'system', title: `${actor.name} ใช้ ${action.name}`, body: `ได้รับ Temporary HP +${gained}` });
+      get().addLog({ id: `log-thp-${Date.now()}`, timestamp: Date.now(), actorName: actor.name, actorTokenId: tokenId, kind: 'system', title: `${actor.name} uses ${action.name}`, body: `Gained +${gained} Temporary HP` });
       return;
     }
 
     if (action.damageDice) {
       const roll = rollDiceExpression(action.damageDice, { label: action.name, actorName: actor.name, actorId: actor.id });
-      set((st) => ({ latestRoll: roll, showDiceOverlay: true, logs: [{ id: `log-dres-${Date.now()}`, timestamp: Date.now(), actorName: actor.name, actorTokenId: tokenId, kind: 'damage' as const, title: `${actor.name} ใช้ ${action.name}`, body: `โบนัสความเสียหาย ${roll.total} ${action.damageType || ''}`, roll }, ...st.logs].slice(0, 80) }));
+      set((st) => ({ latestRoll: roll, showDiceOverlay: true, logs: [{ id: `log-dres-${Date.now()}`, timestamp: Date.now(), actorName: actor.name, actorTokenId: tokenId, kind: 'damage' as const, title: `${actor.name} uses ${action.name}`, body: `Bonus damage ${roll.total} ${action.damageType || ''}`, roll }, ...st.logs].slice(0, 80) }));
       return;
     }
 
-    get().pushToast(tokenId, `ใช้ ${action.name}`, 'cyan');
-    get().addLog({ id: `log-act-${Date.now()}`, timestamp: Date.now(), actorName: actor.name, actorTokenId: tokenId, kind: 'system', title: `${actor.name} ใช้ ${action.name}`, body: action.description });
+    get().pushToast(tokenId, `Used ${action.name}`, 'cyan');
+    get().addLog({ id: `log-act-${Date.now()}`, timestamp: Date.now(), actorName: actor.name, actorTokenId: tokenId, kind: 'system', title: `${actor.name} uses ${action.name}`, body: action.description });
   },
 
   resolveReactionPrompt: (promptId, accept) => {
@@ -3500,8 +3500,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         actorName: actor.name,
         actorTokenId: rxn.tokenId,
         kind: 'heal',
-        title: `${actor.name} ใช้ Relentless Endurance!`,
-        body: 'ต้านทานความตาย — HP คงอยู่ที่ 1 HP และล้างสถานะ Unconscious',
+        title: `${actor.name} uses Relentless Endurance!`,
+        body: 'Defied death — stays at 1 HP and is no longer Unconscious',
       });
     } else if (rxn.kind === 'stones_endurance') {
       if (rxn.resourceId) get().adjustActorResource(actor.id, rxn.resourceId, -1);
@@ -3520,15 +3520,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         };
       });
       set({ latestRoll: roll, showDiceOverlay: true });
-      get().pushToast(rxn.tokenId, `ลดดาเมจ ${prevented}!`, 'green');
+      get().pushToast(rxn.tokenId, `Reduced damage by ${prevented}!`, 'green');
       get().addLog({
         id: `log-stn-${Date.now()}`,
         timestamp: Date.now(),
         actorName: actor.name,
         actorTokenId: rxn.tokenId,
         kind: 'heal',
-        title: `${actor.name} ใช้ Stone's Endurance!`,
-        body: `ทอยลดความเสียหาย ${expr} = ${roll.total} (ฟื้นคืน ${prevented} HP)`,
+        title: `${actor.name} uses Stone's Endurance!`,
+        body: `Damage reduction roll ${expr} = ${roll.total} (restored ${prevented} HP)`,
         roll,
       });
     } else if (rxn.kind === 'halfling_lucky' && rxn.rollContext) {
@@ -3545,8 +3545,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         actorName: actor.name,
         actorTokenId: rxn.tokenId,
         kind: 'dice',
-        title: `${actor.name} ใช้ Halfling Lucky (Reroll)!`,
-        body: `ผลเก่า ${rxn.rollContext.originalRollTotal} → ผลใหม่ ${roll.total} (${rxn.rollContext.expr})`,
+        title: `${actor.name} uses Halfling Lucky (Reroll)!`,
+        body: `Old result ${rxn.rollContext.originalRollTotal} → new result ${roll.total} (${rxn.rollContext.expr})`,
         roll,
       });
     } else if (rxn.kind === 'shield_spell') {
@@ -3614,8 +3614,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         actorName: actor.name,
         actorTokenId: rxn.tokenId,
         kind: 'system',
-        title: `${actor.name} ร่าย Shield (+5 AC)!`,
-        body: `AC เพิ่มขึ้น +5 ปัดป้องการโจมตี (${rxn.attackTotal ?? '?'} vs AC ${(rxn.targetAc ?? actor.ac) + 5}) เป็น MISS!`,
+        title: `${actor.name} casts Shield (+5 AC)!`,
+        body: `+5 AC turns the attack (${rxn.attackTotal ?? '?'} vs AC ${(rxn.targetAc ?? actor.ac) + 5}) into a MISS!`,
       });
     } else if (rxn.kind === 'absorb_elements') {
       const dmgType = rxn.damageType || 'fire';
@@ -3661,8 +3661,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         actorName: actor.name,
         actorTokenId: rxn.tokenId,
         kind: 'heal',
-        title: `${actor.name} ใช้ Absorb Elements!`,
-        body: `ต้านทาน ${dmgType} (คืน +${refunded} HP) และเสริม +1d6 ${dmgType} ในการโจมตีครั้งถัดไป`,
+        title: `${actor.name} uses Absorb Elements!`,
+        body: `Resists ${dmgType} (restores +${refunded} HP) and adds +1d6 ${dmgType} to the next attack`,
       });
     } else if (rxn.kind === 'counterspell') {
       get().updateActor(actor.id, (a) => {
@@ -3690,7 +3690,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           dc,
         });
         success = roll.total >= dc;
-        checkNote = `ทอย ${roll.total} vs DC ${dc} → ${success ? 'SUCCESS!' : 'FAIL'}`;
+        checkNote = `Rolled ${roll.total} vs DC ${dc} → ${success ? 'SUCCESS!' : 'FAIL'}`;
         set({ latestRoll: roll, showDiceOverlay: true });
       }
       if (success) {
@@ -3710,8 +3710,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         actorName: actor.name,
         actorTokenId: rxn.tokenId,
         kind: 'spell',
-        title: `${actor.name} ร่าย Counterspell ใส่ ${rxn.spellName || 'Spell'}!`,
-        body: `${checkNote}${success ? ' • ยกเลิกคาถาและล้าง Prompt/Concentration เรียบร้อย!' : ''}`,
+        title: `${actor.name} casts Counterspell on ${rxn.spellName || 'Spell'}!`,
+        body: `${checkNote}${success ? ' • The spell is cancelled and its Prompt/Concentration cleared!' : ''}`,
       });
     } else if (rxn.kind === 'uncanny_dodge') {
       const refunded = Math.floor((rxn.incomingDamage || 0) / 2);
@@ -3731,8 +3731,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         actorName: actor.name,
         actorTokenId: rxn.tokenId,
         kind: 'heal',
-        title: `${actor.name} ใช้ Uncanny Dodge!`,
-        body: `ลดดาเมจครึ่งหนึ่ง — ฟื้นคืน +${refunded} HP`,
+        title: `${actor.name} uses Uncanny Dodge!`,
+        body: `Damage halved — restored +${refunded} HP`,
       });
     } else if (rxn.kind === 'deflect_attacks') {
       const eff = getEffectiveAbilities(actor);
@@ -3758,8 +3758,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         actorName: actor.name,
         actorTokenId: rxn.tokenId,
         kind: 'heal',
-        title: `${actor.name} ใช้ Deflect Attacks!`,
-        body: `ทอย ${expr} = ${roll.total} (ลดดาเมจ ${prevented} HP)`,
+        title: `${actor.name} uses Deflect Attacks!`,
+        body: `Rolled ${expr} = ${roll.total} (damage reduced by ${prevented} HP)`,
         roll,
       });
     } else if (rxn.kind === 'legendary_resistance') {
@@ -3797,8 +3797,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         actorName: actor.name,
         actorTokenId: rxn.tokenId,
         kind: 'system',
-        title: `${actor.name} ใช้ Legendary Resistance!`,
-        body: 'พลิกผลการทอย Save จาก FAIL → PASS สำเร็จ (ล้าง Condition และลดดาเมจตามกฎ Save Pass)',
+        title: `${actor.name} uses Legendary Resistance!`,
+        body: 'Changed the Save from FAIL → PASS (Condition removed and damage reduced by the Save Pass rules)',
       });
     } else if (rxn.kind === 'opportunity_attack') {
       get().pushToast(rxn.tokenId, '⚔️ Opportunity Attack!', 'amber');
@@ -3808,8 +3808,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         actorName: actor.name,
         actorTokenId: rxn.tokenId,
         kind: 'system',
-        title: `${actor.name} ใช้ Opportunity Attack (Reaction)!`,
-        body: `${rxn.description} — กดโจมตีด้วยอาวุธระยะประชิดได้ทันที`,
+        title: `${actor.name} uses an Opportunity Attack (Reaction)!`,
+        body: `${rxn.description} — make a melee weapon attack now`,
       });
     }
   },
@@ -3817,13 +3817,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   grantSpellToActor: (actorId, spell) => {
     if (currentRoleAndPlayer(get()).role !== 'GM') return;
     get().updateActor(actorId, (a) => grantSpellAsDm(a, spell, { alwaysPrepared: true, freeUsesMax: spell.level > 0 ? 1 : undefined }));
-    get().addLog({ id: `log-gsp-${Date.now()}`, timestamp: Date.now(), actorName: 'GM Grant', kind: 'system', title: `DM มอบคาถา ${spell.name} (ไม่สนคลาส)`, body: `มอบให้กับ ${get().actors[actorId]?.name || actorId} พร้อมเตรียมใช้งานทันที` });
+    get().addLog({ id: `log-gsp-${Date.now()}`, timestamp: Date.now(), actorName: 'GM Grant', kind: 'system', title: `DM granted the spell ${spell.name} (any class)`, body: `Granted to ${get().actors[actorId]?.name || actorId} and prepared right away` });
   },
 
   grantFeatToActor: (actorId, feat) => {
     if (currentRoleAndPlayer(get()).role !== 'GM') return;
     get().updateActor(actorId, (a) => applyFeatToActor(a, feat, { grantedByDm: true }));
-    get().addLog({ id: `log-gft-${Date.now()}`, timestamp: Date.now(), actorName: 'GM Grant', kind: 'system', title: `DM มอบ Feat ${feat.name} (ข้าม Prerequisite)`, body: `มอบให้กับ ${get().actors[actorId]?.name || actorId} และคำนวณโบนัสเรียบร้อยแล้ว` });
+    get().addLog({ id: `log-gft-${Date.now()}`, timestamp: Date.now(), actorName: 'GM Grant', kind: 'system', title: `DM granted the Feat ${feat.name} (Prerequisite skipped)`, body: `Granted to ${get().actors[actorId]?.name || actorId} with its bonuses applied` });
   },
 
   grantItemToActor: (actorId, item) => {

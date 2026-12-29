@@ -33,7 +33,7 @@ import {
 import { detectEdition } from './deepParser5e';
 import { getOfficialBookTitle } from './sourceRegistry';
 
-const STARTER_SEED_VERSION = 'starter_v2.0.0';
+const STARTER_SEED_VERSION = 'starter_v2.1.0-en';
 
 class PlutoniumDB extends Dexie {
   entities!: Table<StoredEntity, string>;
@@ -133,21 +133,21 @@ export async function ensureSeeded(): Promise<void> {
       await db.journals.bulkPut([
         {
           id: 'jrn-starter-1',
-          title: 'บันทึกการผจญภัย: ดันเจี้ยนเพลิงแดง',
+          title: 'Adventure Log: The Crimson Flame Dungeon',
           category: 'encounter',
           sharedWithPlayers: true,
           updatedAt: Date.now(),
           content:
-            'กลุ่มนักผจญภัยเข้าสู่โถงหินใต้ดิน พบ {@creature Goblin Boss} และ {@creature Dire Wolf} กำลังเฝ้าทางเข้าสู่รังของ {@creature Young Red Dragon}!\n\nหากเปิดหีบสมบัติทางทิศเหนืออาจพบ {@creature Mimic} หรือได้รับ {@item Cloak of Protection} และ {@item Potion of Healing}\n\nระวังกับดักเวทมนตร์ {@spell Fireball} ({@dc 15} DEX Save, {@damage 8d6} fire)',
+            'The party enters an underground stone hall and finds a {@creature Goblin Boss} and a {@creature Dire Wolf} guarding the entrance to the lair of a {@creature Young Red Dragon}!\n\nOpening the treasure chest to the north may reveal a {@creature Mimic}, or yield a {@item Cloak of Protection} and a {@item Potion of Healing}\n\nBeware the {@spell Fireball} magic trap ({@dc 15} DEX Save, {@damage 8d6} fire)',
         },
         {
           id: 'jrn-starter-2',
-          title: 'กฎย่อ Book Shelf & Combat Automation',
+          title: 'Quick Rules: Book Shelf & Combat Automation',
           category: 'handout',
           sharedWithPlayers: true,
           updatedAt: Date.now(),
           content:
-            '• เปิดแท็บ Book Shelf เพื่อติดตั้ง Full SRD 5.1 (322 มอน / 319 เวท / 292 ไอเท็ม) + Open5e อีก 16 เล่มได้ใน 1 คลิก\n• กดปุ่ม "Re-Parse หนังสือที่ติดตั้งแล้ว" เพื่ออัปเกรด Automation ให้ Species/Feats/Magic Items เก่าโดยไม่ต้องโหลดใหม่\n• ใช้คำสั่ง Avrae ในช่องเต๋าได้ เช่น !r 4d6kh3, !c perception adv -b 1d4, !s dex -dc 15\n• GM สามารถกด Pause เกมเพื่อหยุดผู้เล่นทั้งหมดชั่วคราวได้เหมือน Foundry VTT',
+            '• Open the Book Shelf tab to install the Full SRD 5.1 (322 monsters / 319 spells / 292 items) + 16 more Open5e books in 1 click\n• Press "Re-Parse Installed Books" to upgrade automation for older Species/Feats/Magic Items without downloading them again\n• You can use Avrae commands in the dice box, such as !r 4d6kh3, !c perception adv -b 1d4, !s dex -dc 15\n• The GM can press Pause to freeze all players temporarily, just like Foundry VTT',
         },
       ]);
     }
@@ -361,7 +361,7 @@ export async function importCampaignBackup(
   settings?: Partial<RoomSettings>;
 }> {
   if (!file || typeof file !== 'object') {
-    throw new Error('ไฟล์ Campaign Backup ไม่ถูกต้อง');
+    throw new Error('Invalid Campaign Backup file');
   }
   const vault = Array.isArray(file.vault) ? file.vault : [];
   const encounters = Array.isArray(file.encounters) ? file.encounters : [];

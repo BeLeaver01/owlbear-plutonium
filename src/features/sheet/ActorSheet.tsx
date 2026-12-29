@@ -235,13 +235,13 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
     if (it?.consumableEffect?.healDice) {
       const r = rollAvrae(`!r ${it.consumableEffect.healDice}`, tok.id);
       if (r) adjustTokenHp(tok.id, r.total);
-      notify(`ดื่ม ${it.name} แล้วฟื้น ${r?.total ?? 0} HP`);
+      notify(`Drank ${it.name} and regained ${r?.total ?? 0} HP`);
     } else if (it?.linkedSpell) {
       const spDef = compendiumSpells.find((s) => s.name.toLowerCase() === it.linkedSpell?.toLowerCase());
       if (spDef) castTokenSpell(tok.id, spellToActorEntry(spDef, { freeUsesMax: 1 }), spDef.level);
-      notify(`ใช้ ${it.name} ร่าย ${it.linkedSpell}!`);
+      notify(`Used ${it.name} to cast ${it.linkedSpell}!`);
     } else {
-      notify(`ใช้ ${it?.name} แล้ว`);
+      notify(`Used ${it?.name}`);
     }
   };
 
@@ -251,21 +251,21 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
         <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950 px-4 py-3">
           <div className="flex items-center gap-2 font-bold text-sm text-white">
             <Lock className="h-4 w-4 text-rose-400" />
-            <span>{actor.name} — ข้อมูลถูกจำกัดสิทธิ์</span>
+            <span>{actor.name} — restricted information</span>
           </div>
           <button
             onClick={() => closePlutoniumSheet(setActiveSheetTokenId)}
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
-            aria-label="ปิด Sheet"
+            aria-label="Close Sheet"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
         <div className="p-5 text-center space-y-2 text-xs text-slate-300">
           <img src={tok.imageUrl} alt={actor.name} className="mx-auto h-16 w-16 rounded-full border-2 border-rose-500/60" />
-          <div className="text-sm font-bold text-rose-300">สิทธิ์เฉพาะ GM เท่านั้น (Protected Statblock)</div>
+          <div className="text-sm font-bold text-rose-300">GM only (Protected Statblock)</div>
           <p className="text-slate-400">
-            ผู้เล่นไม่สามารถเปิดดูหรือแก้ไข Statblock, AC, HP ลับ หรือ Actions ของมอนสเตอร์ได้
+            Players cannot view or edit a monster's Statblock, AC, hidden HP or Actions
           </p>
         </div>
       </div>
@@ -288,7 +288,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                 setShowSummonMenu(false);
               }}
               className="relative group shrink-0 cursor-pointer disabled:cursor-default"
-              title="คลิกเพื่อเปลี่ยนรูป Token Artwork (HTTPS URL / 11 PNG Presets)"
+              title="Click to change the Token Artwork (HTTPS URL / 11 PNG Presets)"
             >
               <img
                 src={tok.imageUrl}
@@ -347,17 +347,17 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
             <button
               onClick={async () => {
                 await saveActorToVault(actor);
-                notify(`บันทึก ${actor.name} ลง Character Vault แล้ว`);
+                notify(`Saved ${actor.name} to the Character Vault`);
               }}
               className="rounded-lg bg-slate-800 p-1.5 text-emerald-300 hover:bg-slate-700 cursor-pointer"
-              title="บันทึกตัวละครลงคลังใน Owlbear (Character Vault)"
+              title="Save this character to the Owlbear Character Vault"
             >
               <Save className="h-4 w-4" />
             </button>
             <button
               onClick={() => window.open(`#/sheet?tokenId=${encodeURIComponent(tok.id)}`, '_blank', 'width=560,height=740')}
               className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700 cursor-pointer"
-              title="Popout หน้าต่างใหม่"
+              title="Pop out to a new window"
             >
               <ExternalLink className="h-4 w-4" />
             </button>
@@ -405,7 +405,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                     disabled={isFrozenForUser}
                     onClick={() => {
                       setActorCover(actor.id, opt.id);
-                      notify(`ตั้งค่า Cover: ${opt.label}`);
+                      notify(`Set Cover: ${opt.label}`);
                     }}
                     className={`px-2 py-0.5 font-semibold cursor-pointer disabled:opacity-40 ${
                       active ? 'bg-sky-600 text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
@@ -451,16 +451,16 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                 onClick={() => {
                   const u = artUrlDraft.trim();
                   if (!u) return;
-                  setArtCorsStatus('กำลังทดสอบ...');
+                  setArtCorsStatus('Testing...');
                   const probe = new Image();
                   probe.crossOrigin = 'anonymous';
-                  probe.onload = () => setArtCorsStatus(`✅ โหลดสำเร็จ (${probe.naturalWidth}×${probe.naturalHeight})`);
-                  probe.onerror = () => setArtCorsStatus('❌ โหลดไม่ได้ / ติด CORS');
+                  probe.onload = () => setArtCorsStatus(`✅ Loaded (${probe.naturalWidth}×${probe.naturalHeight})`);
+                  probe.onerror = () => setArtCorsStatus('❌ Could not load / blocked by CORS');
                   probe.src = u;
                 }}
                 className="rounded-lg bg-slate-800 border border-slate-600 px-2 py-1 text-[10px] font-semibold hover:bg-slate-700 cursor-pointer shrink-0"
               >
-                ทดสอบ CORS
+                Test CORS
               </button>
             </div>
             {artCorsStatus && <div className="text-[10px] text-amber-200">{artCorsStatus}</div>}
@@ -472,7 +472,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                 }}
                 className="rounded-lg bg-sky-600 px-3 py-1 text-[10px] font-bold text-white hover:bg-sky-500 cursor-pointer"
               >
-                บันทึกรูป
+                Save image
               </button>
               <button
                 onClick={async () => {
@@ -482,7 +482,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                 }}
                 className="rounded-lg bg-slate-800 px-3 py-1 text-[10px] text-slate-300 hover:bg-slate-700 cursor-pointer"
               >
-                รีเซ็ตค่าเริ่มต้น
+                Reset to default
               </button>
             </div>
             <div>
@@ -496,7 +496,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                       onClick={async () => {
                         setArtUrlDraft(presetUrl);
                         await updateTokenArtwork(tok.id, presetUrl);
-                        notify(`เปลี่ยนรูปเป็น ${key}.png แล้ว`);
+                        notify(`Changed the image to ${key}.png`);
                       }}
                       className="flex flex-col items-center gap-0.5 rounded-lg border border-slate-700 bg-slate-950 p-1 hover:border-sky-400 cursor-pointer"
                     >
@@ -525,7 +525,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                   key={preset.id}
                   onClick={async () => {
                     const res = await spawnSummonForToken(tok.id, preset.id);
-                    if (res.ok) notify(`อัญเชิญ ${preset.name} แล้ว!`);
+                    if (res.ok) notify(`Summoned ${preset.name}!`);
                     else notify(`⚠️ ${res.error}`);
                     setShowSummonMenu(false);
                   }}
@@ -616,7 +616,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                       disabled={isFrozenForUser}
                       onClick={() => rollAvrae(`!r 1d20${formatSigned(mod)}`, tok.id)}
                       className="block w-full rounded bg-slate-900 py-0.5 text-base font-black text-sky-300 hover:bg-slate-800 cursor-pointer"
-                      title={`ทอย ${ABILITY_LABELS[ab]} Check`}
+                      title={`Roll ${ABILITY_LABELS[ab]} Check`}
                     >
                       {formatSigned(mod)}
                     </button>
@@ -634,7 +634,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
             </div>
 
             <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-              <div className="mb-2 font-bold text-slate-200">Skills (คลิกเพื่อทอย Avrae Virtual Dice)</div>
+              <div className="mb-2 font-bold text-slate-200">Skills (click to roll Avrae Virtual Dice)</div>
               <div className="grid grid-cols-2 gap-1.5">
                 {(Object.keys(SKILL_TO_ABILITY) as SkillKey[]).map((sk) => {
                   const mod = getSkillModifier(actor, sk);
@@ -665,12 +665,12 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
           <div className="space-y-2.5">
             {actor.concentratingOn && (
               <div className="flex items-center justify-between rounded-lg border border-indigo-500/50 bg-indigo-500/15 px-3 py-2 text-xs">
-                <span>🎯 กำลัง Concentration: <strong>{actor.concentratingOn.spellName}</strong></span>
+                <span>🎯 Concentrating on: <strong>{actor.concentratingOn.spellName}</strong></span>
                 <button
                   onClick={() => clearActorConcentration(actor.id)}
                   className="text-indigo-200 hover:text-white underline cursor-pointer"
                 >
-                  เลิกใช้
+                  Stop
                 </button>
               </div>
             )}
@@ -690,7 +690,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                     onClick={() => spendLegendaryAction(actor.id, 1)}
                     className="rounded bg-purple-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-purple-500 cursor-pointer disabled:opacity-35"
                   >
-                    ใช้ LA (-1)
+                    Use LA (-1)
                   </button>
                   <button
                     disabled={isFrozenForUser}
@@ -729,7 +729,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                   <input
                     value={ctrName}
                     onChange={(e) => setCtrName(e.target.value)}
-                    placeholder="ชื่อ เช่น Ki Points"
+                    placeholder="Name, e.g. Ki Points"
                     className="min-w-[110px] flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
                   />
                   <input
@@ -774,11 +774,11 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                       });
                       setCtrName('');
                       setShowAddCounter(false);
-                      notify(`เพิ่ม Counter "${clean}" แล้ว`);
+                      notify(`Added Counter "${clean}"`);
                     }}
                     className="rounded bg-emerald-600 px-2 py-1 font-bold text-white hover:bg-emerald-500 cursor-pointer"
                   >
-                    บันทึก
+                    Save
                   </button>
                 </div>
               )}
@@ -798,7 +798,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         disabled={isFrozenForUser || res.current <= 0}
                         onClick={() => adjustActorResource(actor.id, res.id, -1)}
                         className="h-4 w-4 rounded bg-slate-800 text-center font-bold text-slate-200 hover:bg-slate-700 cursor-pointer disabled:opacity-30"
-                        aria-label={`ลด ${res.name}`}
+                        aria-label={`Decrease ${res.name}`}
                       >
                         -
                       </button>
@@ -809,7 +809,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         disabled={isFrozenForUser || res.current >= res.max}
                         onClick={() => adjustActorResource(actor.id, res.id, 1)}
                         className="h-4 w-4 rounded bg-slate-800 text-center font-bold text-slate-200 hover:bg-slate-700 cursor-pointer disabled:opacity-30"
-                        aria-label={`เพิ่ม ${res.name}`}
+                        aria-label={`Increase ${res.name}`}
                       >
                         +
                       </button>
@@ -817,8 +817,8 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         disabled={isFrozenForUser}
                         onClick={() => removeActorResource(actor.id, res.id)}
                         className="ml-0.5 text-slate-500 hover:text-rose-400 cursor-pointer disabled:opacity-30"
-                        title={`ลบ ${res.name}`}
-                        aria-label={`ลบ ${res.name}`}
+                        title={`Remove ${res.name}`}
+                        aria-label={`Remove ${res.name}`}
                       >
                         ×
                       </button>
@@ -826,7 +826,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                   ))}
                 </div>
               ) : (
-                <div className="text-[10px] text-slate-500">ยังไม่มี Counter — กด + Counter เพื่อเพิ่มแต้มทรัพยากรจากเล่มเสริมได้ทันที</div>
+                <div className="text-[10px] text-slate-500">No Counters yet — press + Counter to add resource points from supplement books</div>
               )}
             </div>
 
@@ -851,13 +851,13 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                     <input
                       value={togLabel}
                       onChange={(e) => setTogLabel(e.target.value)}
-                      placeholder="ชื่อ เช่น Smite +2d8"
+                      placeholder="Name, e.g. Smite +2d8"
                       className="min-w-[120px] flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
                     />
                     <input
                       value={togDice}
                       onChange={(e) => setTogDice(e.target.value)}
-                      placeholder="เต๋า เช่น 2d8"
+                      placeholder="Dice, e.g. 2d8"
                       className="w-20 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-amber-200"
                     />
                     <select
@@ -910,11 +910,11 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         setTogAtk('0');
                         setTogDmg('0');
                         setShowAddToggle(false);
-                        notify(`เพิ่ม Toggle "${clean}" แล้ว`);
+                        notify(`Added Toggle "${clean}"`);
                       }}
                       className="ml-auto rounded bg-emerald-600 px-2.5 py-1 font-bold text-white hover:bg-emerald-500 cursor-pointer"
                     >
-                      บันทึก
+                      Save
                     </button>
                   </div>
                 </div>
@@ -948,8 +948,8 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         disabled={isFrozenForUser}
                         onClick={() => removeCombatToggle(actor.id, tog.id)}
                         className="px-1 text-slate-500 hover:text-rose-400 cursor-pointer disabled:opacity-30"
-                        title={`ลบ ${tog.label}`}
-                        aria-label={`ลบ ${tog.label}`}
+                        title={`Remove ${tog.label}`}
+                        aria-label={`Remove ${tog.label}`}
                       >
                         ×
                       </button>
@@ -957,7 +957,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                   ))}
                 </div>
               ) : (
-                <div className="text-[10px] text-slate-500">ยังไม่มี Toggle — กด + Dice Toggle เพื่อเพิ่มเต๋าดาเมจเสริม (เช่น Sneak Attack, Divine Smite)</div>
+                <div className="text-[10px] text-slate-500">No Toggles yet — press + Dice Toggle to add bonus damage dice (e.g. Sneak Attack, Divine Smite)</div>
               )}
             </div>
 
@@ -1004,8 +1004,8 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                       className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-400 cursor-pointer disabled:opacity-40 shrink-0"
                     >
                       {act.saveAbility
-                        ? `ใช้ (DC ${act.saveDc})${linkedRes ? ` [${linkedRes.current}/${linkedRes.max}]` : ''}`
-                        : `ใช้สกิล${linkedRes ? ` [${linkedRes.current}/${linkedRes.max}]` : ''}`}
+                        ? `Use (DC ${act.saveDc})${linkedRes ? ` [${linkedRes.current}/${linkedRes.max}]` : ''}`
+                        : `Use Ability${linkedRes ? ` [${linkedRes.current}/${linkedRes.max}]` : ''}`}
                     </button>
                   ) : (act.attackBonus !== undefined || act.multiattackRefs || act.saveAbility) && (
                     <div className="flex gap-1 shrink-0">
@@ -1030,7 +1030,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                 </div>
                 {act.autoTriggers && act.autoTriggers.length > 0 && (
                   <div className="text-[10px] font-semibold text-amber-300">
-                    ⚡ Auto-Trigger หลังโดน: {act.autoTriggers.map((t) => `${t.name} (DC ${t.dc} ${t.ability.toUpperCase()} ${t.checkType === 'save' ? 'Save' : 'Check'})`).join(', ')}
+                    ⚡ Auto-Trigger on hit: {act.autoTriggers.map((t) => `${t.name} (DC ${t.dc} ${t.ability.toUpperCase()} ${t.checkType === 'save' ? 'Save' : 'Check'})`).join(', ')}
                   </div>
                 )}
               </div>
@@ -1098,7 +1098,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                 onClick={() => setShowSpellBrowser((v) => !v)}
                 className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-500 cursor-pointer"
               >
-                <Plus className="h-3.5 w-3.5" /> เพิ่มคาถา (แยกตามคลาส)
+                <Plus className="h-3.5 w-3.5" /> Add Spell (by class)
               </button>
               <button
                 onClick={() => setShowMassPrepare((v) => !v)}
@@ -1110,7 +1110,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
 
             {showMassPrepare && (
               <div className="rounded-xl border border-indigo-500/40 bg-indigo-950/30 p-3 space-y-1.5">
-                <div className="font-bold text-indigo-200 text-[11px]">เลือกเตรียมเวทแบบกลุ่ม (Mass Spell Toggler)</div>
+                <div className="font-bold text-indigo-200 text-[11px]">Prepare spells in bulk (Mass Spell Toggler)</div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {actor.spells.map((sp) => (
                     <label key={sp.spellId} className="flex items-center gap-1.5 rounded bg-slate-950/80 px-2 py-1 cursor-pointer">
@@ -1134,20 +1134,20 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
             {showSpellBrowser && (
               <div className="rounded-xl border border-slate-700 bg-slate-950 p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-sky-300">คลังเวทมนตร์ ({actor.classes.map((c) => c.className).join('/') || 'No Class'}) • {compendiumSpells.length}</span>
+                  <span className="font-bold text-sky-300">Spell library ({actor.classes.map((c) => c.className).join('/') || 'No Class'}) • {compendiumSpells.length}</span>
                   <label className="flex items-center gap-1 text-[10px] text-slate-300 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={showOnlyEligibleSpells}
                       onChange={(e) => setShowOnlyEligibleSpells(e.target.checked)}
                     />
-                    แสดงเฉพาะคลาสที่มีสิทธิ์
+                    Only show classes with access
                   </label>
                 </div>
                 <input
                   value={spellSearch}
                   onChange={(e) => setSpellSearch(e.target.value)}
-                  placeholder="ค้นหาชื่อคาถา..."
+                  placeholder="Search spells..."
                   className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] focus:border-sky-500 focus:outline-none"
                 />
                 <div className="max-h-56 overflow-y-auto space-y-1.5">
@@ -1164,28 +1164,28 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                               {spell.name} <span className="text-[10px] font-normal text-slate-400">Lv{spell.level} • {spell.school}</span>
                             </div>
                             <div className="text-[10px] text-slate-400 truncate">
-                              คลาส: {spell.classes.join(', ')}
+                              Classes: {spell.classes.join(', ')}
                               {!eligible && <span className="ml-1 text-amber-300">• {reason}</span>}
                             </div>
                           </div>
                           {owned ? (
-                            <span className="text-[10px] font-bold text-emerald-400 shrink-0"><Check className="inline h-3 w-3" /> มีแล้ว</span>
+                            <span className="text-[10px] font-bold text-emerald-400 shrink-0"><Check className="inline h-3 w-3" /> Known</span>
                           ) : eligible ? (
                             <button
                               disabled={isFrozenForUser}
                               onClick={() => {
                                 updateActor(actor.id, (a) => ({ ...a, spells: [...a.spells, spellToActorEntry(spell)] }));
-                                notify(`เพิ่มคาถา ${spell.name} เรียบร้อย`);
+                                notify(`Added the spell ${spell.name}`);
                               }}
                               className="rounded bg-sky-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-sky-500 shrink-0 cursor-pointer"
                             >
-                              + เรียนรู้
+                              + Learn
                             </button>
                           ) : isGm ? (
                             <button
                               onClick={() => {
                                 grantSpellToActor(actor.id, spell);
-                                notify(`DM มอบคาถา ${spell.name} (ไม่สนคลาส) แล้ว!`);
+                                notify(`DM granted the spell ${spell.name} (any class)!`);
                               }}
                               className="rounded bg-amber-500 px-2 py-1 text-[10px] font-bold text-slate-950 hover:bg-amber-400 shrink-0 cursor-pointer"
                             >
@@ -1204,7 +1204,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
             <div className="space-y-1.5">
               {actor.spells.length === 0 && (
                 <div className="rounded-lg border border-dashed border-slate-700 p-4 text-center text-slate-400">
-                  ยังไม่มีคาถา (กด &ldquo;+ เพิ่มคาถา&rdquo; ด้านบน)
+                  No spells yet (press &ldquo;+ Add Spell&rdquo; above)
                 </div>
               )}
               {actor.spells.map((sp) => (
@@ -1217,7 +1217,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                       </span>
                       {sp.concentration && <span className="rounded bg-indigo-500/30 px-1 text-[10px] text-indigo-200">C</span>}
                       {sp.grantedByDm && <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[10px] text-amber-300">DM Grant</span>}
-                      {!sp.prepared && <span className="text-[10px] text-slate-500">(ยังไม่เตรียม)</span>}
+                      {!sp.prepared && <span className="text-[10px] text-slate-500">(not prepared)</span>}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       {(sp.aoe || sp.grantsAuraOrZone) && (
@@ -1237,9 +1237,9 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                             closePlutoniumSheet(setActiveSheetTokenId);
                           }}
                           className="inline-flex items-center gap-0.5 rounded-lg border border-amber-500/50 bg-amber-500/15 px-2 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/30 cursor-pointer disabled:opacity-40"
-                          title="คลิกจุดวาง AoE / Zone บนแมพ"
+                          title="Click a point on the map to place the AoE / Zone"
                         >
-                          <MapPin className="h-3 w-3" /> ปักจุด
+                          <MapPin className="h-3 w-3" /> Place
                         </button>
                       )}
                       <button
@@ -1265,7 +1265,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
               onClick={() => setShowFeatBrowser((v) => !v)}
               className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-amber-500 cursor-pointer"
             >
-              <Plus className="h-3.5 w-3.5" /> เพิ่ม Feat (เช็ค Prerequisite อัตโนมัติ)
+              <Plus className="h-3.5 w-3.5" /> Add Feat (Prerequisites checked automatically)
             </button>
 
             {showFeatBrowser && (
@@ -1273,7 +1273,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                 <input
                   value={featSearch}
                   onChange={(e) => setFeatSearch(e.target.value)}
-                  placeholder={`ค้นหา Feat (${compendiumFeats.length})...`}
+                  placeholder={`Search Feats (${compendiumFeats.length})...`}
                   className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] focus:border-sky-500 focus:outline-none"
                 />
                 {compendiumFeats
@@ -1288,7 +1288,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         <div className="font-bold">
                           {feat.name} <span className="text-[10px] font-normal text-slate-400">({feat.featCategory} • {feat.source})</span>
                         </div>
-                        <div className="text-[10px] text-slate-400">{feat.prerequisite?.text || 'ไม่มี Prerequisite'}</div>
+                        <div className="text-[10px] text-slate-400">{feat.prerequisite?.text || 'No Prerequisite'}</div>
                         {!res.eligible && (
                           <div className="mt-0.5 flex items-center gap-1 text-[10px] text-rose-300">
                             <AlertCircle className="h-3 w-3 shrink-0" />
@@ -1297,30 +1297,30 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         )}
                       </div>
                       {owned ? (
-                        <span className="text-[10px] font-bold text-emerald-400 shrink-0">มีแล้ว</span>
+                        <span className="text-[10px] font-bold text-emerald-400 shrink-0">Known</span>
                       ) : res.eligible ? (
                         <button
                           disabled={isFrozenForUser}
                           onClick={() => {
                             updateActor(actor.id, (a) => applyFeatToActor(a, feat));
-                            notify(`เพิ่ม Feat ${feat.name} แล้ว`);
+                            notify(`Added the Feat ${feat.name}`);
                           }}
                           className="rounded bg-emerald-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-emerald-500 shrink-0 cursor-pointer"
                         >
-                          เลือก
+                          Choose
                         </button>
                       ) : isGm ? (
                         <button
                           onClick={() => {
                             grantFeatToActor(actor.id, feat);
-                            notify(`DM มอบ Feat ${feat.name} (ข้าม Prerequisite) แล้ว!`);
+                            notify(`DM granted the Feat ${feat.name} (Prerequisite skipped)!`);
                           }}
                           className="rounded bg-amber-500 px-2 py-1 text-[10px] font-bold text-slate-950 hover:bg-amber-400 shrink-0 cursor-pointer"
                         >
                           DM Grant
                         </button>
                       ) : (
-                        <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-500 shrink-0">ไม่ผ่านเงื่อนไข</span>
+                        <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-500 shrink-0">Requirements not met</span>
                       )}
                     </div>
                   );
@@ -1331,7 +1331,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
             <div className="space-y-1.5">
               {actor.feats.length === 0 && (
                 <div className="rounded-lg border border-dashed border-slate-700 p-4 text-center text-slate-400">
-                  ยังไม่มี Feat
+                  No Feats yet
                 </div>
               )}
               {actor.feats.map((f) => (
@@ -1372,10 +1372,10 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         disabled={isFrozenForUser}
                         onClick={() => {
                           unequipOptionalFeature(actor.id, opt.featureId);
-                          notify(`ถอด ${opt.name} แล้ว`);
+                          notify(`Removed ${opt.name}`);
                         }}
                         className="rounded p-1 text-slate-400 hover:text-rose-400 cursor-pointer shrink-0 disabled:opacity-30"
-                        title={`ลบ ${opt.name}`}
+                        title={`Remove ${opt.name}`}
                       >
                         ×
                       </button>
@@ -1402,7 +1402,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                   <input
                     value={optSearch}
                     onChange={(e) => setOptSearch(e.target.value)}
-                    placeholder={`ค้นหา (${compendiumOptFeatures.length})...`}
+                    placeholder={`Search (${compendiumOptFeatures.length})...`}
                     className="ml-auto w-36 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] focus:border-purple-400 focus:outline-none"
                   />
                 </div>
@@ -1425,17 +1425,17 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                             <div className="text-[10px] text-slate-400 truncate">{opt.description}</div>
                           </div>
                           {owned ? (
-                            <span className="text-[10px] font-bold text-emerald-400 shrink-0">มีแล้ว</span>
+                            <span className="text-[10px] font-bold text-emerald-400 shrink-0">Known</span>
                           ) : (
                             <button
                               disabled={isFrozenForUser}
                               onClick={() => {
                                 equipOptionalFeature(actor.id, opt);
-                                notify(`เพิ่ม ${opt.name} เรียบร้อย`);
+                                notify(`Added ${opt.name}`);
                               }}
                               className="rounded bg-purple-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-purple-500 shrink-0 cursor-pointer disabled:opacity-40"
                             >
-                              + เลือก
+                              + Choose
                             </button>
                           )}
                         </div>
@@ -1470,11 +1470,11 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
 
             {showShop && (
               <div className="max-h-56 overflow-y-auto rounded-xl border border-emerald-500/40 bg-slate-950 p-2.5 space-y-1.5">
-                <div className="font-bold text-emerald-300 text-[11px]">ร้านค้าไอเท็ม &amp; Magic Items ({compendiumItems.length} • หักเงินอัตโนมัติ)</div>
+                <div className="font-bold text-emerald-300 text-[11px]">Item &amp; Magic Item Shop ({compendiumItems.length} • cost deducted automatically)</div>
                 <input
                   value={shopSearch}
                   onChange={(e) => setShopSearch(e.target.value)}
-                  placeholder="ค้นหาชื่อไอเท็ม / Magic Item..."
+                  placeholder="Search items / Magic Items..."
                   className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] focus:border-emerald-500 focus:outline-none"
                 />
                 {compendiumItems
@@ -1496,12 +1496,12 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                           if (res.error) notify(res.error);
                           else {
                             updateActor(actor.id, () => res.actor);
-                            notify(`ซื้อ ${item.name} สำเร็จ!`);
+                            notify(`Bought ${item.name}!`);
                           }
                         }}
                         className="rounded bg-emerald-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-emerald-500 cursor-pointer"
                       >
-                        ซื้อ
+                        Buy
                       </button>
                       {isGm && (
                         <button
@@ -1510,11 +1510,11 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                               ...a,
                               inventory: [...a.inventory, item5eToInventory(item, 1, { grantedByDm: true })],
                             }));
-                            notify(`DM มอบ ${item.name} ฟรี!`);
+                            notify(`DM granted ${item.name} for free!`);
                           }}
                           className="rounded bg-amber-500 px-2 py-1 text-[10px] font-bold text-slate-950 cursor-pointer"
                         >
-                          DM มอบ
+                          DM Grant
                         </button>
                       )}
                     </div>
@@ -1553,7 +1553,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                           item.equipped ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-300'
                         }`}
                       >
-                        {item.equipped ? 'สวมใส่อยู่' : 'Equip'}
+                        {item.equipped ? 'Equipped' : 'Equip'}
                       </button>
                     )}
                     {item.weapon?.mastery && (
@@ -1563,8 +1563,8 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                           toggleWeaponMastery(actor.id, item.instanceId);
                           notify(
                             item.mastered
-                              ? `ปิด Mastery (${item.weapon!.mastery}) บน ${item.name}`
-                              : `เปิด Mastery (${item.weapon!.mastery}) บน ${item.name}`
+                              ? `Turned off Mastery (${item.weapon!.mastery}) on ${item.name}`
+                              : `Turned on Mastery (${item.weapon!.mastery}) on ${item.name}`
                           );
                         }}
                         className={`rounded px-2 py-1 text-[10px] font-bold uppercase cursor-pointer ${
@@ -1572,7 +1572,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                             ? 'bg-emerald-600 text-white'
                             : 'bg-slate-800 text-emerald-300 border border-emerald-500/35'
                         }`}
-                        title="สลับสถานะ Weapon Mastery (2024)"
+                        title="Toggle Weapon Mastery (2024)"
                       >
                         {item.mastered ? '★ ' : ''}{item.weapon.mastery}
                       </button>
@@ -1585,7 +1585,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                           if (res.error) notify(res.error);
                           else {
                             updateActor(actor.id, () => res.actor);
-                            notify(item.attuned ? `Unattune ${item.name}` : `Attune ${item.name} แล้ว (อัปเดต AC/Stats)`);
+                            notify(item.attuned ? `Unattune ${item.name}` : `Attuned ${item.name} (AC/Stats updated)`);
                           }
                         }}
                         className={`rounded px-2 py-1 text-[10px] font-bold cursor-pointer ${
@@ -1601,7 +1601,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         onClick={() => handleUseItem(item.instanceId)}
                         className="rounded bg-emerald-600 px-2 py-1 text-[10px] font-bold text-white cursor-pointer"
                       >
-                        ใช้
+                        Use
                       </button>
                     )}
                     <button
@@ -1626,7 +1626,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
         {/* === CONDITIONS & BUFFS === */}
         {tab === 'effects' && (
           <div className="space-y-3">
-            <div className="font-bold text-slate-200">Conditions (คลิกเพื่อเปิด/ปิดบน Token แมพ)</div>
+            <div className="font-bold text-slate-200">Conditions (click to turn on/off on the map Token)</div>
             <div className="grid grid-cols-3 gap-1.5">
               {compendiumConditions.map((cond) => {
                 const active = actor.conditions.some((c) => c.name === cond.name);
@@ -1720,7 +1720,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         enabled: true,
                         modifiers: preset.modifiers,
                       });
-                      notify(`ใส่บัฟ "${preset.name}" แล้ว!`);
+                      notify(`Applied the buff "${preset.name}"!`);
                     }}
                     className="rounded-lg border border-sky-500/35 bg-sky-500/15 px-2 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-500/30 cursor-pointer disabled:opacity-40"
                   >
@@ -1735,7 +1735,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                     <input
                       value={buffName}
                       onChange={(e) => setBuffName(e.target.value)}
-                      placeholder="ชื่อบัฟ เช่น Bardic Aura"
+                      placeholder="Buff name, e.g. Bardic Aura"
                       className="min-w-[120px] flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100"
                     />
                     <select
@@ -1746,7 +1746,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                       <option value="ac">AC</option>
                       <option value="ac_set">AC Set (13+dex / 16)</option>
                       <option value="attack_bonus">Attack Bonus</option>
-                      <option value="damage_bonus">Damage Bonus (เลข หรือ +1d6)</option>
+                      <option value="damage_bonus">Damage Bonus (number or +1d6)</option>
                       <option value="save_bonus">Save Bonus</option>
                       <option value="check_bonus">Check Bonus</option>
                       <option value="spell_dc_bonus">Spell DC Bonus</option>
@@ -1760,7 +1760,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                     <input
                       value={buffValue}
                       onChange={(e) => setBuffValue(e.target.value)}
-                      placeholder="ค่า เช่น 2 หรือ +1d4 หรือ fire"
+                      placeholder="Value, e.g. 2 or +1d4 or fire"
                       className="w-36 rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-emerald-200"
                     />
                     <label className="inline-flex items-center gap-1 text-slate-300">
@@ -1788,11 +1788,11 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         });
                         setBuffName('');
                         setShowAddBuff(false);
-                        notify(`เพิ่มบัฟ "${clean}" แล้ว!`);
+                        notify(`Added the buff "${clean}"!`);
                       }}
                       className="ml-auto rounded bg-emerald-600 px-2.5 py-1 font-bold text-white hover:bg-emerald-500 cursor-pointer"
                     >
-                      บันทึก
+                      Save
                     </button>
                   </div>
                 </div>
@@ -1853,8 +1853,8 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                         disabled={isFrozenForUser}
                         onClick={() => removeActorBuff(actor.id, eff.id)}
                         className="rounded p-1 text-slate-500 hover:text-rose-400 cursor-pointer disabled:opacity-30 shrink-0"
-                        title={`ลบ ${eff.name}`}
-                        aria-label={`ลบ ${eff.name}`}
+                        title={`Remove ${eff.name}`}
+                        aria-label={`Remove ${eff.name}`}
                       >
                         ×
                       </button>
@@ -1862,7 +1862,7 @@ export const ActorSheet: React.FC<{ fullPage?: boolean }> = ({ fullPage = false 
                   ))}
                 </div>
               ) : (
-                <div className="text-[10px] text-slate-500">ยังไม่มี Active Effect — คลิก Quick Preset หรือ + Custom Buff ด้านบนได้ทันที</div>
+                <div className="text-[10px] text-slate-500">No Active Effects yet — click a Quick Preset or + Custom Buff above</div>
               )}
             </div>
           </div>

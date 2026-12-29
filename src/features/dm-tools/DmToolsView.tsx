@@ -42,7 +42,7 @@ export const DmToolsView: React.FC = () => {
   const [dedupResult, setDedupResult] = useState<string | null>(null);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState('');
-  const [newBody, setNewBody] = useState('พบ {@creature Mimic} เฝ้า {@item Bag of Holding} — ระวัง {@dc 15} DEX Save!');
+  const [newBody, setNewBody] = useState('Found a {@creature Mimic} guarding a {@item Bag of Holding} — beware the {@dc 15} DEX Save!');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const rollTable = (tableId: string) => {
@@ -51,7 +51,7 @@ export const DmToolsView: React.FC = () => {
     const r = rollAvrae(`!r ${tbl.dice}`);
     const val = r?.total ?? 1;
     const row = tbl.rows.find((rw) => val >= rw.min && val <= rw.max) || tbl.rows[0];
-    setLootResult(`[${tbl.name}] ทอยได้ ${val} → ${row.result}`);
+    setLootResult(`[${tbl.name}] rolled ${val} → ${row.result}`);
   };
 
   const handleExportBackup = async () => {
@@ -64,7 +64,7 @@ export const DmToolsView: React.FC = () => {
     a.click();
     URL.revokeObjectURL(url);
     setBackupStatus(
-      `Export สำเร็จ: Vault ${data.vault.length} ตัว • Encounters ${data.encounters.length} • Journals ${data.journals.length}`
+      `Export complete: Vault ${data.vault.length} • Encounters ${data.encounters.length} • Journals ${data.journals.length}`
     );
   };
 
@@ -76,10 +76,10 @@ export const DmToolsView: React.FC = () => {
       if (res.settings) updateSettings(res.settings);
       await refreshPersistedData();
       setBackupStatus(
-        `Restore สำเร็จ: Vault ${res.vaultCount} • Encounters ${res.encounterCount} • Journals ${res.journalCount}`
+        `Restore complete: Vault ${res.vaultCount} • Encounters ${res.encounterCount} • Journals ${res.journalCount}`
       );
     } catch (err) {
-      setBackupStatus(`Import ไม่สำเร็จ: ${err instanceof Error ? err.message : String(err)}`);
+      setBackupStatus(`Import failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -149,13 +149,13 @@ export const DmToolsView: React.FC = () => {
             {/* Journals with Clickable 5e.tools Tags */}
             <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-3">
               <div className="flex items-center gap-1.5 font-bold text-sm text-indigo-300">
-                <BookOpen className="h-4 w-4" /> Journal / Handouts (รองรับแท็ก @creature, @spell, @item, @dc, @damage)
+                <BookOpen className="h-4 w-4" /> Journal / Handouts (supports @creature, @spell, @item, @dc, @damage tags)
               </div>
               <div className="space-y-1.5">
                 <input
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder="ชื่อบันทึก / Handout ใหม่..."
+                  placeholder="New journal / handout title..."
                   className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5"
                 />
                 <textarea
@@ -179,7 +179,7 @@ export const DmToolsView: React.FC = () => {
                   }}
                   className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 font-bold text-white cursor-pointer"
                 >
-                  <Plus className="h-3.5 w-3.5" /> บันทึก Journal
+                  <Plus className="h-3.5 w-3.5" /> Save Journal
                 </button>
               </div>
 
@@ -239,7 +239,7 @@ export const DmToolsView: React.FC = () => {
                     }}
                     className="px-2 py-0.5 rounded bg-slate-800 text-[10px] hover:bg-slate-700"
                   >
-                    ทดสอบเสียง
+                    Test sound
                   </button>
                   <input
                     type="checkbox"
@@ -271,7 +271,7 @@ export const DmToolsView: React.FC = () => {
                     }}
                     className="px-2 py-0.5 rounded bg-slate-800 text-[10px] hover:bg-slate-700"
                   >
-                    ทดสอบเสียง
+                    Test sound
                   </button>
                   <input
                     type="checkbox"
@@ -283,7 +283,7 @@ export const DmToolsView: React.FC = () => {
               <button
                 onClick={async () => {
                   const removed = await deduplicateEntities();
-                  setDedupResult(`ล้างข้อมูลซ้ำเรียบร้อยแล้ว (${removed} รายการ)`);
+                  setDedupResult(`Duplicates removed (${removed} entries)`);
                 }}
                 className="flex items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3 font-bold hover:bg-slate-800 cursor-pointer"
               >
@@ -304,7 +304,7 @@ export const DmToolsView: React.FC = () => {
                   Full Campaign Backup &amp; Restore (JSON)
                 </div>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  สำรองและกู้คืนข้อมูลทั้งหมด: Character Vault + Saved Encounters + Journals + Room Settings (ไม่รวมหนังสือที่ติดตั้ง)
+                  Back up and restore all data: Character Vault + Saved Encounters + Journals + Room Settings (installed books not included)
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">

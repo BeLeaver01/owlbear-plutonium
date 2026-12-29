@@ -12,7 +12,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 15,
     weightLb: 3,
-    description: 'ดาบยาว Versatile (1d8 / 1d10 slashing)',
+    description: 'Longsword, Versatile (1d8 / 1d10 slashing)',
     weapon: { kind: 'martial', range: 'melee', damageDice: '1d8', damageType: 'slashing', properties: ['Versatile (1d10)'] },
   },
   {
@@ -25,7 +25,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 500,
     weightLb: 3,
-    description: 'อาวุธเวทมนตร์ +1 ต่อการทอย Attack และ Damage',
+    description: 'Magic weapon with +1 to Attack and Damage rolls',
     weapon: { kind: 'martial', range: 'melee', damageDice: '1d8', damageType: 'slashing', properties: ['Versatile (1d10)', 'Magic'], magicBonus: 1 },
   },
   {
@@ -39,7 +39,7 @@ export const SRD_ITEMS: Item5e[] = [
     costGp: 2500,
     weightLb: 3,
     reqAttune: true,
-    description: 'Bonus Action จุดเปลวเพลิง เพิ่มดาเมจ 2d6 Fire เมื่อโจมตีโดน และสว่าง 40 ft',
+    description: 'Bonus Action to ignite: hits deal an extra 2d6 Fire damage and it sheds light for 40 ft',
     weapon: { kind: 'martial', range: 'melee', damageDice: '1d8', damageType: 'slashing', properties: ['Versatile (1d10)', 'Magic'], extraDamageDice: '2d6', extraDamageType: 'fire' },
   },
   {
@@ -52,7 +52,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 30,
     weightLb: 7,
-    description: 'ขวานยักษ์สองมือ Heavy, Two-Handed (1d12 slashing)',
+    description: 'Greataxe, Heavy, Two-Handed (1d12 slashing)',
     weapon: { kind: 'martial', range: 'melee', damageDice: '1d12', damageType: 'slashing', properties: ['Heavy', 'Two-Handed'] },
   },
   {
@@ -65,7 +65,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2024',
     costGp: 50,
     weightLb: 6,
-    description: 'ดาบใหญ่สองมือ Heavy, Two-Handed (2d6 slashing)',
+    description: 'Greatsword, Heavy, Two-Handed (2d6 slashing)',
     weapon: { kind: 'martial', range: 'melee', damageDice: '2d6', damageType: 'slashing', properties: ['Heavy', 'Two-Handed', 'Graze'] },
   },
   {
@@ -78,7 +78,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2024',
     costGp: 25,
     weightLb: 2,
-    description: 'ดาบเรเปียร์ Finesse (1d8 piercing)',
+    description: 'Rapier, Finesse (1d8 piercing)',
     weapon: { kind: 'martial', range: 'melee', damageDice: '1d8', damageType: 'piercing', properties: ['Finesse', 'Vex'] },
   },
   {
@@ -91,7 +91,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 10,
     weightLb: 2,
-    description: 'ดาบสั้น Finesse, Light (1d6 piercing)',
+    description: 'Shortsword, Finesse, Light (1d6 piercing)',
     weapon: { kind: 'martial', range: 'melee', damageDice: '1d6', damageType: 'piercing', properties: ['Finesse', 'Light'] },
   },
   {
@@ -104,7 +104,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 2,
     weightLb: 1,
-    description: 'มีดสั้น Finesse, Light, Thrown 20/60',
+    description: 'Dagger, Finesse, Light, Thrown 20/60',
     weapon: { kind: 'simple', range: 'melee', damageDice: '1d4', damageType: 'piercing', properties: ['Finesse', 'Light', 'Thrown'] },
   },
   {
@@ -117,7 +117,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 0.2,
     weightLb: 4,
-    description: 'ไม้พลอง Versatile (1d6 / 1d8 bludgeoning)',
+    description: 'Quarterstaff, Versatile (1d6 / 1d8 bludgeoning)',
     weapon: { kind: 'simple', range: 'melee', damageDice: '1d6', damageType: 'bludgeoning', properties: ['Versatile (1d8)'] },
   },
   {
@@ -130,7 +130,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 5,
     weightLb: 4,
-    description: 'กระบองเหล็ก (1d6 bludgeoning)',
+    description: 'Mace (1d6 bludgeoning)',
     weapon: { kind: 'simple', range: 'melee', damageDice: '1d6', damageType: 'bludgeoning', properties: [] },
   },
   {
@@ -143,7 +143,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 5,
     weightLb: 2,
-    description: 'ขวานขว้าง Light, Thrown 20/60',
+    description: 'Handaxe, Light, Thrown 20/60',
     weapon: { kind: 'simple', range: 'melee', damageDice: '1d6', damageType: 'slashing', properties: ['Light', 'Thrown'] },
   },
   {
@@ -156,7 +156,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 50,
     weightLb: 2,
-    description: 'ธนูยาว Heavy, Range 150/600, Two-Handed',
+    description: 'Longbow, Heavy, Range 150/600, Two-Handed',
     weapon: { kind: 'martial', range: 'ranged', damageDice: '1d8', damageType: 'piercing', properties: ['Heavy', 'Ammunition', 'Two-Handed'] },
   },
   {
@@ -169,7 +169,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 25,
     weightLb: 2,
-    description: 'ธนูสั้น Range 80/320, Two-Handed',
+    description: 'Shortbow, Range 80/320, Two-Handed',
     weapon: { kind: 'simple', range: 'ranged', damageDice: '1d6', damageType: 'piercing', properties: ['Ammunition', 'Two-Handed'] },
   },
   {
@@ -182,7 +182,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 1,
     weightLb: 3,
-    description: 'หอก Thrown 20/60, Versatile (1d8)',
+    description: 'Spear, Thrown 20/60, Versatile (1d8)',
     weapon: { kind: 'simple', range: 'melee', damageDice: '1d6', damageType: 'piercing', properties: ['Thrown', 'Versatile (1d8)'] },
   },
   // === Armor & Shields ===
@@ -196,7 +196,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 10,
     weightLb: 10,
-    description: 'เกราะหนัง (Light Armor): AC 11 + DEX mod',
+    description: 'Leather (Light Armor): AC 11 + DEX mod',
     armor: { kind: 'light', baseAc: 11 },
   },
   {
@@ -209,7 +209,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2024',
     costGp: 45,
     weightLb: 13,
-    description: 'เกราะหนังตอกหมุด (Light Armor): AC 12 + DEX mod',
+    description: 'Studded Leather (Light Armor): AC 12 + DEX mod',
     armor: { kind: 'light', baseAc: 12 },
   },
   {
@@ -222,7 +222,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 50,
     weightLb: 20,
-    description: 'เสื้อเกราะโซ่ (Medium Armor): AC 13 + DEX mod (max +2)',
+    description: 'Chain Shirt (Medium Armor): AC 13 + DEX mod (max +2)',
     armor: { kind: 'medium', baseAc: 13, dexCap: 2 },
   },
   {
@@ -235,7 +235,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 750,
     weightLb: 40,
-    description: 'เกราะครึ่งแผ่น (Medium Armor): AC 15 + DEX mod (max +2), Stealth Disadv',
+    description: 'Half Plate (Medium Armor): AC 15 + DEX mod (max +2), Stealth Disadv',
     armor: { kind: 'medium', baseAc: 15, dexCap: 2, stealthDisadv: true },
   },
   {
@@ -248,7 +248,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 75,
     weightLb: 55,
-    description: 'เกราะโซ่เต็มตัว (Heavy Armor): AC 16 (STR 13+, Stealth Disadv)',
+    description: 'Chain Mail (Heavy Armor): AC 16 (STR 13+, Stealth Disadv)',
     armor: { kind: 'heavy', baseAc: 16, dexCap: 0, strReq: 13, stealthDisadv: true },
   },
   {
@@ -261,7 +261,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2024',
     costGp: 1500,
     weightLb: 65,
-    description: 'เกราะแผ่นเหล็ก (Heavy Armor): AC 18 (STR 15+, Stealth Disadv)',
+    description: 'Plate (Heavy Armor): AC 18 (STR 15+, Stealth Disadv)',
     armor: { kind: 'heavy', baseAc: 18, dexCap: 0, strReq: 15, stealthDisadv: true },
   },
   {
@@ -274,7 +274,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 10,
     weightLb: 6,
-    description: 'โล่ป้องกัน: AC +2',
+    description: 'Shield: AC +2',
     armor: { kind: 'shield', baseAc: 2 },
   },
   {
@@ -287,7 +287,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 600,
     weightLb: 6,
-    description: 'โล่เวทมนตร์: AC +3',
+    description: 'Magic Shield: AC +3',
     armor: { kind: 'shield', baseAc: 2, magicBonus: 1 },
   },
   // === Magic Items & Attunement ===
@@ -302,7 +302,7 @@ export const SRD_ITEMS: Item5e[] = [
     costGp: 750,
     weightLb: 1,
     reqAttune: true,
-    description: 'เมื่อ Attune จะได้รับ +1 AC และ +1 Saving Throws ทุกชนิด',
+    description: 'While Attuned, gain +1 AC and +1 to all Saving Throws',
     modifiers: [
       { target: 'ac', value: 1 },
       { target: 'save_bonus', value: 1 },
@@ -319,7 +319,7 @@ export const SRD_ITEMS: Item5e[] = [
     costGp: 2000,
     weightLb: 0,
     reqAttune: true,
-    description: 'เมื่อ Attune จะได้รับ +1 AC และ +1 Saving Throws ทุกชนิด',
+    description: 'While Attuned, gain +1 AC and +1 to all Saving Throws',
     modifiers: [
       { target: 'ac', value: 1 },
       { target: 'save_bonus', value: 1 },
@@ -336,7 +336,7 @@ export const SRD_ITEMS: Item5e[] = [
     costGp: 800,
     weightLb: 2,
     reqAttune: true,
-    description: 'เมื่อ Attune ค่า STR ของคุณจะกลายเป็น 19 (หากเดิมน้อยกว่า 19)',
+    description: 'While Attuned, your STR becomes 19 (if it was lower than 19)',
     modifiers: [{ target: 'str_set', value: 19 }],
   },
   {
@@ -350,7 +350,7 @@ export const SRD_ITEMS: Item5e[] = [
     costGp: 2500,
     weightLb: 0.5,
     reqAttune: true,
-    description: 'เมื่อ Attune ค่า CON ของคุณจะกลายเป็น 19',
+    description: 'While Attuned, your CON becomes 19',
     modifiers: [{ target: 'con_set', value: 19 }],
   },
   {
@@ -363,7 +363,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 500,
     weightLb: 15,
-    description: 'กระเป๋ามิติที่เก็บของได้สูงสุด 500 lb แต่น้ำหนักจริงคงที่ 15 lb',
+    description: 'A dimensional bag that holds up to 500 lb but always weighs 15 lb',
   },
   {
     id: 'item-boots-elvenkind',
@@ -375,7 +375,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2024',
     costGp: 450,
     weightLb: 1,
-    description: 'ย่างก้าวไร้เสียง ได้ Advantage ในการทอย Stealth (move silently)',
+    description: 'Silent steps: Advantage on Stealth rolls (move silently)',
   },
   {
     id: 'item-wand-magic-missiles',
@@ -387,7 +387,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 650,
     weightLb: 1,
-    description: 'มี 7 Charges (ฟื้น 1d6+1 ตอนรุ่งเช้า) ใช้ 1 Charge เพื่อร่าย Magic Missile Lv1 (เพิ่ม 1 Charge ต่อ +1 Level)',
+    description: 'Has 7 Charges (regains 1d6+1 at dawn). Spend 1 Charge to cast Magic Missile Lv1 (+1 Charge per +1 Level)',
     charges: { max: 7, recharge: '1d6+1 dawn', linkedSpell: 'Magic Missile', costPerUse: 1 },
   },
   {
@@ -401,7 +401,7 @@ export const SRD_ITEMS: Item5e[] = [
     costGp: 8000,
     weightLb: 4,
     reqAttune: true,
-    description: 'มี 10 Charges (ฟื้น 1d6+4 ตอนรุ่งเช้า) ใช้ 3 Charges เพื่อร่าย Fireball หรือ 1 Charge ร่าย Burning Hands',
+    description: 'Has 10 Charges (regains 1d6+4 at dawn). Spend 3 Charges to cast Fireball or 1 Charge to cast Burning Hands',
     charges: { max: 10, recharge: '1d6+4 dawn', linkedSpell: 'Fireball', costPerUse: 3 },
   },
   // === Consumables ===
@@ -415,7 +415,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 50,
     weightLb: 0.5,
-    description: 'ดื่ม (2024: Bonus Action) ฟื้นฟู {@dice 2d4+2} HP',
+    description: 'Drink (2024: Bonus Action) to regain {@dice 2d4+2} HP',
     consumableEffect: { healDice: '2d4+2' },
   },
   {
@@ -428,7 +428,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2024',
     costGp: 150,
     weightLb: 0.5,
-    description: 'ดื่มฟื้นฟู {@dice 4d4+4} HP',
+    description: 'Drink to regain {@dice 4d4+4} HP',
     consumableEffect: { healDice: '4d4+4' },
   },
   {
@@ -441,7 +441,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 500,
     weightLb: 0.5,
-    description: 'ดื่มฟื้นฟู {@dice 8d4+8} HP',
+    description: 'Drink to regain {@dice 8d4+8} HP',
     consumableEffect: { healDice: '8d4+8' },
   },
   {
@@ -454,7 +454,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 200,
     weightLb: 0.1,
-    description: 'ม้วนคาถาร่าย Fireball (DC 15 DEX Save, 8d6 Fire)',
+    description: 'A scroll that casts Fireball (DC 15 DEX Save, 8d6 Fire)',
     consumableEffect: { linkedSpell: 'Fireball', damageDice: '8d6', damageType: 'fire' },
   },
   {
@@ -467,7 +467,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 50,
     weightLb: 1,
-    description: 'ขวดเพลิงขว้างโดนเป้าหมายสร้าง {@damage 1d4} fire ต่อเทิร์นจนกว่าจะดับไฟ',
+    description: 'A thrown flask of fire that deals {@damage 1d4} fire to the target each turn until the fire is put out',
     consumableEffect: { damageDice: '1d4', damageType: 'fire' },
   },
   // === Gear & Tools ===
@@ -481,7 +481,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 10,
     weightLb: 59,
-    description: 'กระเป๋าเป้, ถุงนอน, เสบียง 10 วัน, คบเพลิง 10 อัน, เชือก 50 ft',
+    description: 'Backpack, bedroll, 10 days of rations, 10 torches, 50 ft of rope',
   },
   {
     id: 'item-healers-kit',
@@ -493,7 +493,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 5,
     weightLb: 3,
-    description: '10 Uses — ประคองอาการสิ่งมีชีวิตที่ 0 HP ให้ Stable โดยไม่ต้องทอย Medicine',
+    description: '10 Uses — make a creature at 0 HP Stable without a Medicine roll',
     charges: { max: 10, recharge: 'manual', costPerUse: 1 },
   },
   {
@@ -506,7 +506,7 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 25,
     weightLb: 1,
-    description: 'ชุดเครื่องมือสะเดาะกลอนและปลดกับดัก',
+    description: 'Tools for picking locks and disarming traps',
   },
   {
     id: 'item-arrows-20',
@@ -518,6 +518,6 @@ export const SRD_ITEMS: Item5e[] = [
     edition: '2014',
     costGp: 1,
     weightLb: 1,
-    description: 'ลูกธนู 20 ดอก',
+    description: '20 arrows',
   },
 ];

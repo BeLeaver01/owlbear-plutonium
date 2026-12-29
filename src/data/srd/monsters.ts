@@ -21,7 +21,7 @@ export const SRD_MONSTERS: Monster5e[] = [
     languages: 'Common, Goblin',
     cr: '1/4',
     xp: 50,
-    traits: [{ id: 'tr-nimble', name: 'Nimble Escape', category: 'trait', description: 'ใช้ Bonus Action เพื่อ Disengage หรือ Hide ได้ทุกเทิร์น' }],
+    traits: [{ id: 'tr-nimble', name: 'Nimble Escape', category: 'trait', description: 'Use a Bonus Action to Disengage or Hide every turn' }],
     actions: [
       { id: 'act-gob-scim', name: 'Scimitar', category: 'action', attackBonus: 4, attackType: 'melee', reachOrRange: '5 ft', damageDice: '1d6+2', damageType: 'slashing', description: '{@atk mw} {@hit 4} to hit, {@damage 1d6+2} slashing.' },
       { id: 'act-gob-bow', name: 'Shortbow', category: 'action', attackBonus: 4, attackType: 'ranged', reachOrRange: '80/320 ft', damageDice: '1d6+2', damageType: 'piercing', description: '{@atk rw} {@hit 4} to hit, {@damage 1d6+2} piercing.' },
@@ -47,13 +47,13 @@ export const SRD_MONSTERS: Monster5e[] = [
     languages: 'Common, Goblin',
     cr: '1',
     xp: 200,
-    traits: [{ id: 'tr-gb-nimble', name: 'Nimble Escape', category: 'trait', description: 'Bonus Action: Disengage หรือ Hide' }],
+    traits: [{ id: 'tr-gb-nimble', name: 'Nimble Escape', category: 'trait', description: 'Bonus Action: Disengage or Hide' }],
     actions: [
-      { id: 'act-gb-multi', name: 'Multiattack', category: 'action', multiattackRefs: ['Scimitar', 'Scimitar'], description: 'โจมตีด้วย Scimitar 2 ครั้ง (Auto-Roll Multiattack!)' },
+      { id: 'act-gb-multi', name: 'Multiattack', category: 'action', multiattackRefs: ['Scimitar', 'Scimitar'], description: 'Makes 2 Scimitar attacks (Auto-Roll Multiattack!)' },
       { id: 'act-gb-scim', name: 'Scimitar', category: 'action', attackBonus: 4, attackType: 'melee', reachOrRange: '5 ft', damageDice: '1d6+2', damageType: 'slashing', description: '{@hit 4} to hit, {@damage 1d6+2} slashing.' },
     ],
     reactions: [
-      { id: 'act-gb-redirect', name: 'Redirect Attack', category: 'reaction', description: 'สลับตำแหน่งกับก็อบลินที่อยู่ห่างไม่เกิน 5 ft เพื่อให้รับการโจมตีแทน' },
+      { id: 'act-gb-redirect', name: 'Redirect Attack', category: 'reaction', description: 'Swap places with a goblin within 5 ft so it takes the attack instead' },
     ],
   },
   {
@@ -75,7 +75,7 @@ export const SRD_MONSTERS: Monster5e[] = [
     senses: 'Passive Perception 13',
     cr: '1',
     xp: 200,
-    traits: [{ id: 'tr-pack', name: 'Pack Tactics', category: 'trait', description: 'ได้ Advantage โจมตีเมื่อมีพันธมิตรประชิดเป้าหมาย' }],
+    traits: [{ id: 'tr-pack', name: 'Pack Tactics', category: 'trait', description: 'Advantage on attacks when an ally is next to the target' }],
     actions: [
       {
         id: 'act-dw-bite',
@@ -86,7 +86,7 @@ export const SRD_MONSTERS: Monster5e[] = [
         reachOrRange: '5 ft',
         damageDice: '2d6+3',
         damageType: 'piercing',
-        description: '{@hit 5} to hit, {@damage 2d6+3} piercing. หากโดนเป้าหมายต้องทอย {@dc 13} STR Save หรือล้ม {@condition Prone}',
+        description: '{@hit 5} to hit, {@damage 2d6+3} piercing. If hit, the target must make a {@dc 13} STR Save or fall {@condition Prone}',
         autoTriggers: [
           {
             id: 'trig-dw-knockdown',
@@ -96,7 +96,7 @@ export const SRD_MONSTERS: Monster5e[] = [
             ability: 'str',
             dc: 13,
             conditionOnFail: 'Prone',
-            notes: 'ล้มลง Prone หาก STR Save ไม่ผ่าน',
+            notes: 'Falls Prone on a failed STR Save',
           },
         ],
       },
@@ -120,7 +120,7 @@ export const SRD_MONSTERS: Monster5e[] = [
     senses: 'Blindsight 10 ft, Darkvision 60 ft',
     cr: '1',
     xp: 200,
-    traits: [{ id: 'tr-spider-climb', name: 'Spider Climb', category: 'trait', description: 'ไต่กำแพงและเพดานได้โดยไม่ต้องทอย Check' }],
+    traits: [{ id: 'tr-spider-climb', name: 'Spider Climb', category: 'trait', description: 'Climbs walls and ceilings without making a Check' }],
     actions: [
       {
         id: 'act-gs-bite',
@@ -130,7 +130,7 @@ export const SRD_MONSTERS: Monster5e[] = [
         attackType: 'melee',
         damageDice: '1d8+3',
         damageType: 'piercing',
-        description: '{@hit 5} to hit, {@damage 1d8+3} piercing + {@dc 11} CON Save หรือโดน {@damage 2d8} poison (ผ่านโดนครึ่งเดียว)',
+        description: '{@hit 5} to hit, {@damage 1d8+3} piercing + {@dc 11} CON Save or take {@damage 2d8} poison (half on a success)',
         autoTriggers: [
           {
             id: 'trig-gs-poison',
@@ -144,7 +144,7 @@ export const SRD_MONSTERS: Monster5e[] = [
             halfOnSuccess: true,
             conditionOnFail: 'Poisoned',
             conditionDuration: 3,
-            notes: 'พิษแมงมุม! ผ่านโดนครึ่งเดียว ไม่ผ่านโดนเต็ม + Poisoned',
+            notes: 'Spider venom! Half on a success; full damage + Poisoned on a failure',
           },
         ],
       },
@@ -156,7 +156,7 @@ export const SRD_MONSTERS: Monster5e[] = [
         attackBonus: 5,
         attackType: 'ranged',
         reachOrRange: '30/60 ft',
-        description: 'ยิงใยแมงมุม เป้าหมายติด Restrained (Escape: DC 12 STR Check)',
+        description: 'Shoots webbing; the target is Restrained (Escape: DC 12 STR Check)',
         autoTriggers: [
           {
             id: 'trig-gs-web-escape',
@@ -202,7 +202,7 @@ export const SRD_MONSTERS: Monster5e[] = [
         attackType: 'melee',
         damageDice: '2d4+2',
         damageType: 'slashing',
-        description: 'โดนเป้าหมายทอย {@dc 10} CON Save หรือติด {@condition Paralyzed}',
+        description: 'A hit target makes a {@dc 10} CON Save or is {@condition Paralyzed}',
         autoTriggers: [
           {
             id: 'trig-ghoul-paralyze',
@@ -262,7 +262,7 @@ export const SRD_MONSTERS: Monster5e[] = [
     immune: ['poison'],
     cr: '1/4',
     xp: 50,
-    traits: [{ id: 'tr-fortitude', name: 'Undead Fortitude', category: 'trait', description: 'เมื่อ HP ลดเหลือ 0 ทอย CON Save (DC 5 + dmg) เพื่อเหลือ 1 HP แทน' }],
+    traits: [{ id: 'tr-fortitude', name: 'Undead Fortitude', category: 'trait', description: 'When reduced to 0 HP, roll a CON Save (DC 5 + dmg) to drop to 1 HP instead' }],
     actions: [{ id: 'act-zb-slam', name: 'Slam', category: 'action', attackBonus: 3, attackType: 'melee', damageDice: '1d6+1', damageType: 'bludgeoning', description: '{@hit 3} to hit, {@damage 1d6+1} bludgeoning.' }],
   },
   {
@@ -282,9 +282,9 @@ export const SRD_MONSTERS: Monster5e[] = [
     skills: { perception: 3 },
     cr: '3',
     xp: 700,
-    traits: [{ id: 'tr-keen', name: 'Keen Sight and Smell', category: 'trait', description: 'Advantage Perception ที่ใช้สายตาหรือกลิ่น' }],
+    traits: [{ id: 'tr-keen', name: 'Keen Sight and Smell', category: 'trait', description: 'Advantage on Perception that uses sight or smell' }],
     actions: [
-      { id: 'act-ob-multi', name: 'Multiattack', category: 'action', multiattackRefs: ['Beak', 'Claws'], description: 'โจมตี Beak 1 ครั้ง + Claws 1 ครั้ง' },
+      { id: 'act-ob-multi', name: 'Multiattack', category: 'action', multiattackRefs: ['Beak', 'Claws'], description: '1 Beak attack + 1 Claws attack' },
       { id: 'act-ob-beak', name: 'Beak', category: 'action', attackBonus: 7, attackType: 'melee', damageDice: '1d10+5', damageType: 'piercing', description: '{@hit 7} to hit, {@damage 1d10+5} piercing.' },
       { id: 'act-ob-claws', name: 'Claws', category: 'action', attackBonus: 7, attackType: 'melee', damageDice: '2d8+5', damageType: 'slashing', description: '{@hit 7} to hit, {@damage 2d8+5} slashing.' },
     ],
@@ -408,7 +408,7 @@ export const SRD_MONSTERS: Monster5e[] = [
     xp: 5900,
     traits: [],
     actions: [
-      { id: 'act-yrd-multi', name: 'Multiattack', category: 'action', multiattackRefs: ['Rend', 'Rend', 'Rend'], description: 'โจมตี Rend 3 ครั้ง' },
+      { id: 'act-yrd-multi', name: 'Multiattack', category: 'action', multiattackRefs: ['Rend', 'Rend', 'Rend'], description: '3 Rend attacks' },
       { id: 'act-yrd-rend', name: 'Rend', category: 'action', attackBonus: 10, attackType: 'melee', reachOrRange: '10 ft', damageDice: '2d6+6', damageType: 'slashing', secondaryDamageDice: '1d6', secondaryDamageType: 'fire', description: '{@hit 10} to hit, {@damage 2d6+6} slashing + {@damage 1d6} fire.' },
       {
         id: 'act-yrd-breath',
@@ -422,7 +422,7 @@ export const SRD_MONSTERS: Monster5e[] = [
         damageType: 'fire',
         aoe: { shape: 'cone', sizeFt: 30 },
         uses: { current: 1, max: 1, reset: 'recharge' },
-        description: 'พ่นไฟรูปกรวย 30 ft ทุกตัวทอย {@dc 17} DEX Save โดน {@damage 16d6} fire (ผ่านครึ่งเดียว)',
+        description: 'Breathes fire in a 30 ft cone. Everyone makes a {@dc 17} DEX Save or takes {@damage 16d6} fire (half on a success)',
       },
     ],
   },
@@ -445,7 +445,7 @@ export const SRD_MONSTERS: Monster5e[] = [
     legendaryMax: 3,
     cr: '17',
     xp: 18000,
-    traits: [{ id: 'tr-ard-lr', name: 'Legendary Resistance (3/Day)', category: 'trait', description: 'เปลี่ยน Fail Save เป็น Success ได้ 3 ครั้ง/วัน', uses: { current: 3, max: 3, reset: 'long' } }],
+    traits: [{ id: 'tr-ard-lr', name: 'Legendary Resistance (3/Day)', category: 'trait', description: 'Turn a Failed Save into a Success 3 times/day', uses: { current: 3, max: 3, reset: 'long' } }],
     actions: [
       { id: 'act-ard-multi', name: 'Multiattack', category: 'action', multiattackRefs: ['Bite', 'Claw', 'Claw'], description: 'Bite + Claw × 2' },
       { id: 'act-ard-bite', name: 'Bite', category: 'action', attackBonus: 14, attackType: 'melee', damageDice: '2d10+8', damageType: 'piercing', secondaryDamageDice: '2d6', secondaryDamageType: 'fire', description: '{@damage 2d10+8} piercing + {@damage 2d6} fire.' },
@@ -470,7 +470,7 @@ export const SRD_MONSTERS: Monster5e[] = [
             repeatSaveEndOfTurn: true,
           },
         ],
-        description: 'ทุกตัวในระยะ 120 ft ทอย {@dc 19} WIS Save หรือติด {@condition Frightened}',
+        description: 'Everyone within 120 ft makes a {@dc 19} WIS Save or is {@condition Frightened}',
       },
       {
         id: 'act-ard-breath',
@@ -484,7 +484,7 @@ export const SRD_MONSTERS: Monster5e[] = [
         damageType: 'fire',
         aoe: { shape: 'cone', sizeFt: 60 },
         uses: { current: 1, max: 1, reset: 'recharge' },
-        description: 'พ่นไฟรูปกรวย 60 ft {@dc 21} DEX Save โดน {@damage 18d6} fire (ผ่านครึ่งเดียว)',
+        description: 'Breathes fire in a 60 ft cone, {@dc 21} DEX Save or takes {@damage 18d6} fire (half on a success)',
       },
     ],
   },
@@ -504,7 +504,7 @@ export const SRD_MONSTERS: Monster5e[] = [
     abilities: { str: 18, dex: 13, con: 20, int: 7, wis: 9, cha: 7 },
     cr: '5',
     xp: 1800,
-    traits: [{ id: 'tr-regen', name: 'Regeneration', category: 'trait', description: 'ฟื้น 10 HP ทุกต้นเทิร์น (หยุดชั่วคราวถ้าโดน Acid หรือ Fire)' }],
+    traits: [{ id: 'tr-regen', name: 'Regeneration', category: 'trait', description: 'Regains 10 HP at the start of each turn (stops briefly after taking Acid or Fire)' }],
     actions: [
       { id: 'act-troll-multi', name: 'Multiattack', category: 'action', multiattackRefs: ['Bite', 'Claw', 'Claw'], description: 'Bite + Claw × 2' },
       { id: 'act-troll-bite', name: 'Bite', category: 'action', attackBonus: 7, attackType: 'melee', damageDice: '1d6+4', damageType: 'piercing', description: '{@damage 1d6+4} piercing.' },
@@ -562,7 +562,7 @@ export const SRD_MONSTERS: Monster5e[] = [
             conditionOnFail: 'Restrained',
           },
         ],
-        description: 'กลืนกินเป้าหมาย {@dc 12} DEX Save หรือติด Restrained และโดน 3d6 acid',
+        description: 'Engulfs the target: {@dc 12} DEX Save or it is Restrained and takes 3d6 acid',
       },
     ],
   },
@@ -583,9 +583,9 @@ export const SRD_MONSTERS: Monster5e[] = [
     immune: ['acid'],
     cr: '2',
     xp: 450,
-    traits: [{ id: 'tr-adhes', name: 'Adhesive', category: 'trait', description: 'สิ่งใดสัมผัสตัวมันจะติด Grappled ทันที (Escape DC 13)' }],
+    traits: [{ id: 'tr-adhes', name: 'Adhesive', category: 'trait', description: 'Anything that touches it is immediately Grappled (Escape DC 13)' }],
     actions: [
-      { id: 'act-mim-pseudo', name: 'Pseudopod', category: 'action', attackBonus: 5, attackType: 'melee', damageDice: '1d8+3', damageType: 'bludgeoning', autoTriggers: [{ id: 'trig-mim-grab', name: 'Adhesive Grapple', timing: 'on_hit', checkType: 'ability_check', ability: 'str', skill: 'athletics', dc: 13, conditionOnFail: 'Grappled' }], description: 'ตีโดนติด Grappled (Escape DC 13)' },
+      { id: 'act-mim-pseudo', name: 'Pseudopod', category: 'action', attackBonus: 5, attackType: 'melee', damageDice: '1d8+3', damageType: 'bludgeoning', autoTriggers: [{ id: 'trig-mim-grab', name: 'Adhesive Grapple', timing: 'on_hit', checkType: 'ability_check', ability: 'str', skill: 'athletics', dc: 13, conditionOnFail: 'Grappled' }], description: 'A hit target is Grappled (Escape DC 13)' },
       { id: 'act-mim-bite', name: 'Bite', category: 'action', attackBonus: 5, attackType: 'melee', damageDice: '1d8+3', damageType: 'piercing', secondaryDamageDice: '1d8', secondaryDamageType: 'acid', description: '{@damage 1d8+3} piercing + {@damage 1d8} acid.' },
     ],
   },
@@ -605,7 +605,7 @@ export const SRD_MONSTERS: Monster5e[] = [
     abilities: { str: 16, dex: 12, con: 16, int: 7, wis: 11, cha: 10 },
     cr: '1/2',
     xp: 100,
-    traits: [{ id: 'tr-agg', name: 'Aggressive', category: 'trait', description: 'Bonus Action พุ่งเข้าหาศัตรูได้เต็ม Speed' }],
+    traits: [{ id: 'tr-agg', name: 'Aggressive', category: 'trait', description: 'Bonus Action to rush toward an enemy at full Speed' }],
     actions: [{ id: 'act-orc-axe', name: 'Greataxe', category: 'action', attackBonus: 5, attackType: 'melee', damageDice: '1d12+3', damageType: 'slashing', description: '{@damage 1d12+3} slashing.' }],
   },
   {
@@ -648,7 +648,7 @@ export const SRD_MONSTERS: Monster5e[] = [
     traits: [],
     actions: [
       { id: 'act-mg-bolt', name: 'Fire Bolt', category: 'action', attackBonus: 6, attackType: 'spell', damageDice: '2d10', damageType: 'fire', description: '{@damage 2d10} fire.' },
-      { id: 'act-mg-fb', name: 'Fireball (DC 14)', category: 'action', saveAbility: 'dex', saveDc: 14, halfOnSave: true, damageDice: '8d6', damageType: 'fire', aoe: { shape: 'sphere', sizeFt: 20 }, description: '{@dc 14} DEX Save, {@damage 8d6} fire (ผ่านครึ่งเดียว)' },
+      { id: 'act-mg-fb', name: 'Fireball (DC 14)', category: 'action', saveAbility: 'dex', saveDc: 14, halfOnSave: true, damageDice: '8d6', damageType: 'fire', aoe: { shape: 'sphere', sizeFt: 20 }, description: '{@dc 14} DEX Save, {@damage 8d6} fire (half on a success)' },
     ],
   },
   {
@@ -717,7 +717,7 @@ export const SRD_MONSTERS: Monster5e[] = [
             repeatSaveEndOfTurn: true,
           },
         ],
-        description: '{@damage 3d6} cold + {@dc 18} CON Save หรือติด Paralyzed',
+        description: '{@damage 3d6} cold + {@dc 18} CON Save or is Paralyzed',
       },
     ],
   },

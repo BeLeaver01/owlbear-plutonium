@@ -158,7 +158,7 @@ export const PretendRoomApp: React.FC = () => {
               <span className="rounded bg-emerald-500/20 px-1 py-0.5 font-mono text-[10px] text-emerald-300">v2.1.0</span>
             </div>
             <div className="text-[10px] text-slate-400">
-              {settings.streamerMode ? 'SRD Companion' : 'Plutonium OBR'} • จำลอง Multi-Scene &amp; Multi-Iframe
+              {settings.streamerMode ? 'SRD Companion' : 'Plutonium OBR'} • Simulates Multi-Scene &amp; Multi-Iframe
             </div>
           </div>
 
@@ -169,7 +169,7 @@ export const PretendRoomApp: React.FC = () => {
             title="OBR Action Dock (440×600)"
           >
             {popoverOpen ? <PanelLeftClose className="h-3.5 w-3.5" /> : <PanelLeftOpen className="h-3.5 w-3.5" />}
-            <span>{popoverOpen ? 'ซ่อน Dock' : 'เปิด Dock'}</span>
+            <span>{popoverOpen ? 'Hide Dock' : 'Show Dock'}</span>
             {actionBadgeText && (
               <span
                 className={`absolute -top-1.5 -right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-black shadow ${
@@ -187,7 +187,7 @@ export const PretendRoomApp: React.FC = () => {
             <select
               value={activeSceneId}
               onChange={(e) => switchScene(e.target.value as SceneId)}
-              aria-label="เลือก Scene"
+              aria-label="Choose Scene"
               className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none cursor-pointer"
             >
               {(Object.keys(scenes) as SceneId[]).map((sid) => (
@@ -227,7 +227,7 @@ export const PretendRoomApp: React.FC = () => {
               value={settings.playerVisibilityMode}
               onChange={(e) => updateSettings({ playerVisibilityMode: e.target.value as PlayerVisibilityMode })}
               className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none cursor-pointer"
-              title="มุมมอง HP ศัตรูฝั่ง Player"
+              title="Enemy HP as seen by Players"
             >
               <option value="bar_only" className="bg-slate-900">Mode A: Bar Only</option>
               <option value="missing_health" className="bg-slate-900">Mode B: Missing Health (-X)</option>
@@ -244,7 +244,7 @@ export const PretendRoomApp: React.FC = () => {
                   ? 'bg-amber-500 text-slate-950 hover:bg-amber-400 animate-pulse'
                   : 'bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700'
               }`}
-              title="คีย์ลัด: Spacebar"
+              title="Shortcut: Spacebar"
             >
               {settings.paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
               {settings.paused ? 'Resume' : 'Pause'}
@@ -274,13 +274,13 @@ export const PretendRoomApp: React.FC = () => {
               <MapPinOff className="mx-auto h-10 w-10 text-amber-400" />
               <h2 className="mt-2 text-base font-black text-white">No Scene Loaded</h2>
               <p className="mt-1 text-xs text-slate-400">
-                จำลองสถานะ <code className="text-amber-300">OBR.scene.isReady() === false</code> — Extension จะไม่ยิงคำสั่งไปหา Items จนกว่า GM จะเปิดแมพ
+                Simulates <code className="text-amber-300">OBR.scene.isReady() === false</code> — the extension sends nothing to Items until the GM opens a map
               </p>
               <button
                 onClick={() => switchScene('scene-dragon-lair')}
                 className="mt-3 rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-sky-500 cursor-pointer"
               >
-                เปิด Scene 1: Red Dragon Lair
+                Open Scene 1: Red Dragon Lair
               </button>
             </div>
           </div>
@@ -297,7 +297,7 @@ export const PretendRoomApp: React.FC = () => {
             {pendingMapPlacement && (
               <>
                 <div className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-[65] rounded-full border border-amber-400/70 bg-slate-950/95 px-4 py-1.5 text-xs font-bold text-amber-200 shadow-2xl">
-                  📍 คลิกบนแมพเพื่อวาง <span className="text-white">{pendingMapPlacement.label}</span> ({pendingMapPlacement.sizeFt} ft) • กด <kbd className="rounded bg-slate-800 px-1 py-0.5 text-[10px]">Esc</kbd> ยกเลิก
+                  📍 Click the map to place <span className="text-white">{pendingMapPlacement.label}</span> ({pendingMapPlacement.sizeFt} ft) • press <kbd className="rounded bg-slate-800 px-1 py-0.5 text-[10px]">Esc</kbd> Cancel
                 </div>
                 {cursorPos && (() => {
                   const ghostRadius = Math.max(40, (pendingMapPlacement.sizeFt / 5) * sceneGridDpi);
@@ -353,7 +353,7 @@ export const PretendRoomApp: React.FC = () => {
                 }}
                 className="absolute bottom-3 left-[372px] z-30 inline-flex items-center gap-1 rounded-full border border-orange-500/60 bg-slate-950/95 px-3 py-1 text-xs font-bold text-orange-300 shadow-lg hover:bg-slate-800 cursor-pointer"
               >
-                <X className="h-3.5 w-3.5" /> ลบ AoE Template
+                <X className="h-3.5 w-3.5" /> Remove AoE Templates
               </button>
             )}
 
@@ -389,7 +389,7 @@ export const PretendRoomApp: React.FC = () => {
                           removeMapAura(aura.id);
                         }}
                         className="ml-0.5 text-slate-400 hover:text-rose-400 cursor-pointer"
-                        title={`ลบ ${aura.name}`}
+                        title={`Remove ${aura.name}`}
                       >
                         ×
                       </button>
@@ -461,14 +461,14 @@ export const PretendRoomApp: React.FC = () => {
                               setActiveModalTab('compendium');
                             }}
                             className="rounded-full px-1.5 py-0.5 text-cyan-300 hover:bg-cyan-500/20 cursor-pointer"
-                            title="GM: ผูก Statblock เข้า Token นี้ (คงรูปเดิม)"
+                            title="GM: Bind a Statblock to this Token (keeps image)"
                           >
                             Bind
                           </button>
                           <button
                             onClick={() => adjustTokenHp(tok.id, -5)}
                             className="rounded-full px-1.5 py-0.5 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
-                            title="GM: ลดเลือดเร็ว -5"
+                            title="GM: Quick damage -5"
                           >
                             -5
                           </button>
@@ -598,8 +598,8 @@ export const PretendRoomApp: React.FC = () => {
             </div>
             <div className="mt-0.5 text-xs text-slate-300">
               {isGm
-                ? 'คุณอยู่ในโหมด GM — ยังเคลื่อนย้าย/ทอย/แก้ Stat ได้ (ผู้เล่นถูก Freeze ชั่วคราว)'
-                : 'GM ได้หยุดเกมชั่วคราว — ล็อก Token และระงับการทอยเต๋าฝั่งผู้เล่น'}
+                ? 'You are in GM mode — you can still move/roll/edit stats (players are frozen)'
+                : 'The GM has paused the game — player tokens are locked and dice rolls are disabled'}
             </div>
           </div>
         )}
@@ -619,7 +619,7 @@ export const PretendRoomApp: React.FC = () => {
             <button
               type="button"
               onClick={dismissAlertBanner}
-              aria-label="ปิดการแจ้งเตือน"
+              aria-label="Dismiss notification"
               className="ml-1 shrink-0 rounded p-0.5 text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />

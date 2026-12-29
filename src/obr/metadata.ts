@@ -53,7 +53,7 @@ export function validateRoomMetadataBudget(
       quotaBytes: OBR_ROOM_QUOTA_BYTES,
       pct,
       status: 'exceeded',
-      error: `Room Metadata เกินโควต้าปลอดภัย (${(bytes / 1024).toFixed(2)} KB / 12 KB max เพื่อเหลือพื้นที่ให้ Extension อื่นในห้อง 16 KB)`,
+      error: `Room Metadata exceeds the safe quota (${(bytes / 1024).toFixed(2)} KB / 12 KB max, leaving space for other extensions in the 16 KB room limit)`,
     };
   }
   if (bytes > ROOM_META_WARN_BYTES) {

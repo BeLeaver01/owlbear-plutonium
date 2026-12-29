@@ -111,7 +111,7 @@ export const ActionPopover: React.FC = () => {
           <div className="min-w-0">
             <div className="truncate text-xs font-bold leading-tight">{brandLabel}</div>
             <div className="text-[10px] text-slate-400">
-              Round {combat.round} • กฎ {settings.ruleset === 'both' ? '2014+2024' : settings.ruleset}
+              Round {combat.round} • Rules {settings.ruleset === 'both' ? '2014+2024' : settings.ruleset}
             </div>
           </div>
         </div>
@@ -120,10 +120,10 @@ export const ActionPopover: React.FC = () => {
             <button
               onClick={() => setShowRequestRoll(true)}
               className="inline-flex items-center gap-1 rounded-lg bg-amber-500/20 border border-amber-500/50 px-2 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 cursor-pointer"
-              title="DM สั่งทอย Skill / Ability / Save แบบอิสระ"
+              title="Ask for any Skill / Ability / Save roll as the DM"
             >
               <Megaphone className="h-3 w-3" />
-              สั่งทอย
+              Request Roll
             </button>
           )}
           {isGm && (
@@ -134,7 +134,7 @@ export const ActionPopover: React.FC = () => {
                   ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
                   : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
               }`}
-              title="Pause / Freeze เกมแบบ Foundry VTT"
+              title="Pause / Freeze the game, Foundry VTT style"
             >
               {settings.paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
               {settings.paused ? 'Resume' : 'Pause'}
@@ -150,7 +150,7 @@ export const ActionPopover: React.FC = () => {
           className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-cyan-300 cursor-pointer"
         >
           <Library className="h-3.5 w-3.5" />
-          <span>หนังสือ</span>
+          <span>Books</span>
         </button>
         <button
           onClick={() => openPlutoniumModal('compendium', setActiveModalTab)}
@@ -164,14 +164,14 @@ export const ActionPopover: React.FC = () => {
           className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-emerald-300 cursor-pointer"
         >
           <UserPlus className="h-3.5 w-3.5" />
-          <span>สร้าง PC</span>
+          <span>Create PC</span>
         </button>
         <button
           onClick={() => openPlutoniumModal('vault', setActiveModalTab)}
           className="flex flex-col items-center gap-0.5 rounded-md py-1 hover:bg-slate-800 text-purple-300 cursor-pointer"
         >
           <Users className="h-3.5 w-3.5" />
-          <span>คลัง PC</span>
+          <span>PC Vault</span>
         </button>
         <button
           onClick={() => openPlutoniumModal('blocklist', setActiveModalTab)}
@@ -192,22 +192,22 @@ export const ActionPopover: React.FC = () => {
       {missingSyncedSlugs.length > 0 && (
         <div className="mx-2.5 mt-2 flex items-center justify-between gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] text-cyan-200">
           <span className="truncate">
-            GM Sync หนังสือไว้ <strong>{missingSyncedSlugs.length}</strong> เล่มที่ยังไม่ได้ติดตั้ง
+            The GM synced <strong>{missingSyncedSlugs.length}</strong> books you have not installed
           </span>
           <button
             onClick={() => openPlutoniumModal('bookshelf', setActiveModalTab)}
             className="shrink-0 rounded bg-cyan-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-cyan-500 cursor-pointer"
           >
-            ติดตั้งเลย
+            Install now
           </button>
         </div>
       )}
 
       {!sceneReady && (
         <div className="mx-2.5 mt-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-center text-xs text-amber-200">
-          <div className="font-bold">ยังไม่ได้เปิด Scene (แมพ) ในห้อง Owlbear</div>
+          <div className="font-bold">No Scene (map) is open in the Owlbear room</div>
           <div className="mt-1 text-[11px] text-slate-300">
-            กรุณาเปิดแมพก่อนเริ่ม Combat หรือเสก Token (สถานะ <code className="text-amber-300">OBR.scene.isReady() === false</code>)
+            Please open a map before starting combat or placing Tokens (status <code className="text-amber-300">OBR.scene.isReady() === false</code>)
           </div>
         </div>
       )}
@@ -265,13 +265,13 @@ export const ActionPopover: React.FC = () => {
                 onClick={() => resolveReactionPrompt(rxn.id, true)}
                 className="flex-1 rounded-md bg-amber-400 py-1.5 text-[11px] font-black text-slate-950 hover:bg-amber-300 cursor-pointer"
               >
-                ใช้เลย
+                Use
               </button>
               <button
                 onClick={() => resolveReactionPrompt(rxn.id, false)}
                 className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800 cursor-pointer"
               >
-                ข้าม
+                Skip
               </button>
             </div>
           </div>
@@ -306,7 +306,7 @@ export const ActionPopover: React.FC = () => {
                 <button
                   onClick={() => dismissPrompt(prompt.id)}
                   className="text-[10px] text-slate-400 hover:text-white cursor-pointer"
-                  title="GM: ปิด Prompt นี้"
+                  title="GM: Close this Prompt"
                 >
                   ✕
                 </button>
@@ -328,11 +328,11 @@ export const ActionPopover: React.FC = () => {
                     {t.rolled ? (
                       !isGm && prompt.blindRoll ? (
                         <span className="inline-flex items-center gap-1 font-mono font-bold text-purple-200">
-                          🔒 ส่งผลให้ GM แล้ว
+                          🔒 Result sent to the GM
                         </span>
                       ) : !isGm && prompt.hideDc ? (
                         <span className="inline-flex items-center gap-1 font-mono font-bold text-sky-200">
-                          ทอยได้ {t.total}
+                          Rolled {t.total}
                         </span>
                       ) : (
                         <span className={`inline-flex items-center gap-1 font-mono font-bold ${t.passed ? 'text-emerald-300' : 'text-rose-300'}`}>
@@ -352,10 +352,10 @@ export const ActionPopover: React.FC = () => {
                         onClick={() => rollPromptTarget(prompt.id, t.tokenId)}
                         className="rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-sky-500 cursor-pointer"
                       >
-                        ทอย {t.skill ? t.skill : t.ability.toUpperCase()}
+                        Roll {t.skill ? t.skill : t.ability.toUpperCase()}
                       </button>
                     ) : (
-                      <span className="text-[10px] text-slate-400">รอผู้เล่น/GM ทอย...</span>
+                      <span className="text-[10px] text-slate-400">Waiting for player/GM to roll...</span>
                     )}
                   </div>
                 );
@@ -367,13 +367,13 @@ export const ActionPopover: React.FC = () => {
                   onClick={() => rollAllPromptTargets(prompt.id)}
                   className="flex-1 rounded bg-amber-500 py-1 text-[10px] font-bold text-slate-950 hover:bg-amber-400 cursor-pointer"
                 >
-                  ทอยทั้งหมดอัตโนมัติ
+                  Auto-Roll All
                 </button>
                 <button
                   onClick={() => applyPromptResults(prompt.id)}
                   className="flex-1 rounded bg-emerald-600 py-1 text-[10px] font-bold text-white hover:bg-emerald-500 cursor-pointer"
                 >
-                  Apply ผลทั้งหมด
+                  Apply All Results
                 </button>
               </div>
             )}
@@ -389,7 +389,7 @@ export const ActionPopover: React.FC = () => {
                 className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-slate-800 py-1.5 text-[11px] font-semibold hover:bg-slate-700 cursor-pointer"
               >
                 <Dices className="h-3.5 w-3.5 text-sky-400" />
-                Init ทั้งหมด
+                Roll All Init
               </button>
               <button
                 onClick={nextTurn}
@@ -406,7 +406,7 @@ export const ActionPopover: React.FC = () => {
                       ? 'border-purple-400/60 bg-purple-600/25 text-purple-200 hover:bg-purple-600/40'
                       : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
                   }`}
-                  title="เปิด/ปิด Lair Action ที่ Initiative 20"
+                  title="Turn the Lair Action at Initiative 20 on/off"
                 >
                   {combat.order.some((o) => o.isLairAction || o.tokenId === 'lair-action') ? '- Lair (20)' : '+ Lair (20)'}
                 </button>
@@ -497,7 +497,7 @@ export const ActionPopover: React.FC = () => {
                               setEditingInitTokenId(tok.id);
                               setInitDraft(String(entry.initiative));
                             }}
-                            title={isGm ? 'คลิกเพื่อแก้ Initiative' : undefined}
+                            title={isGm ? 'Click to edit Initiative' : undefined}
                             className={`flex h-6 w-6 shrink-0 items-center justify-center rounded bg-slate-800 font-mono text-[11px] font-bold text-sky-300 ${isGm ? 'hover:ring-1 hover:ring-sky-400 cursor-pointer' : ''}`}
                           >
                             {entry.initiative}
@@ -538,7 +538,7 @@ export const ActionPopover: React.FC = () => {
                             disabled={laCur <= 0}
                             onClick={() => spendLegendaryAction(actor.id, 1)}
                             className="rounded bg-purple-600/30 border border-purple-500/40 px-1.5 py-0.5 text-[9px] font-bold text-purple-200 hover:bg-purple-600/50 cursor-pointer disabled:opacity-35"
-                            title="ใช้ Legendary Action -1"
+                            title="Use Legendary Action -1"
                           >
                             -1
                           </button>
@@ -557,7 +557,7 @@ export const ActionPopover: React.FC = () => {
                               ? 'bg-rose-500 text-white'
                               : 'bg-slate-800 text-slate-400 hover:text-white'
                           }`}
-                          title="เล็งเป้า (Target)"
+                          title="Target"
                         >
                           <Crosshair className="h-3.5 w-3.5" />
                         </button>
@@ -565,7 +565,7 @@ export const ActionPopover: React.FC = () => {
                           <button
                             onClick={() => removeFromInitiative(tok.id)}
                             className="rounded px-1 py-0.5 text-[11px] text-slate-500 hover:bg-rose-500/20 hover:text-rose-300 cursor-pointer"
-                            title="นำออกจาก Initiative"
+                            title="Remove from Initiative"
                           >
                             ×
                           </button>
@@ -631,7 +631,7 @@ export const ActionPopover: React.FC = () => {
                 onClick={clearLogs}
                 className="inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-rose-300 cursor-pointer"
               >
-                <Trash2 className="h-3 w-3" /> ล้าง Log
+                <Trash2 className="h-3 w-3" /> Clear Log
               </button>
             </div>
             {visibleLogs.map((log) => (
@@ -655,7 +655,7 @@ export const ActionPopover: React.FC = () => {
                       <button
                         onClick={() => undoCombatLog(log.id)}
                         className="rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[9px] font-bold text-cyan-200 hover:bg-cyan-500/30 cursor-pointer"
-                        title="ย้อนกลับ HP / Temp HP / Conditions ก่อนหน้านี้"
+                        title="Undo to the previous HP / Temp HP / Conditions"
                       >
                         ↩ Undo
                       </button>
@@ -708,7 +708,7 @@ export const ActionPopover: React.FC = () => {
         {tab === 'dice' && (
           <div className="space-y-3">
             <div className="text-[11px] text-slate-400">
-              รองรับคำสั่งสไตล์ <strong className="text-sky-300">Avrae Discord Bot</strong> ในตัว (ไม่ต้องพึ่ง Extension ภายนอก)
+              Supports <strong className="text-sky-300">Avrae Discord Bot</strong> style commands built in (no external extension needed)
             </div>
             {/* Dice Tray Buttons */}
             <div className="grid grid-cols-4 gap-1.5">
@@ -724,13 +724,13 @@ export const ActionPopover: React.FC = () => {
             </div>
             {/* Example Commands */}
             <div className="space-y-1">
-              <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">ตัวอย่างคำสั่ง Avrae</div>
+              <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Avrae command examples</div>
               {[
-                { cmd: '!r 4d6kh3', desc: 'ทอยสเตตัส 4d6 เก็บ 3 ลูกสูง' },
+                { cmd: '!r 4d6kh3', desc: 'Roll stats: 4d6 keep highest 3' },
                 { cmd: '!c perception adv -b 1d4 -dc 14', desc: 'Perception Check + Bless' },
-                { cmd: '!s dex -dc 15', desc: 'DEX Save เทียบ DC 15' },
-                { cmd: '!r 8d6[fire] + 2d6[necrotic]', desc: 'ดาเมจหลายธาตุ' },
-                { cmd: '!r 2d8+4 crit', desc: 'Critical Hit (เบิ้ลเต๋า)' },
+                { cmd: '!s dex -dc 15', desc: 'DEX Save against DC 15' },
+                { cmd: '!r 8d6[fire] + 2d6[necrotic]', desc: 'Damage of several types' },
+                { cmd: '!r 2d8+4 crit', desc: 'Critical Hit (double dice)' },
               ].map((ex) => (
                 <button
                   key={ex.cmd}
@@ -763,7 +763,7 @@ export const ActionPopover: React.FC = () => {
         <button
           type="submit"
           className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-sky-500 cursor-pointer"
-          title="ทอยเต๋าด้วย Avrae Parser"
+          title="Roll dice with the Avrae Parser"
         >
           <Send className="h-3.5 w-3.5" />
         </button>

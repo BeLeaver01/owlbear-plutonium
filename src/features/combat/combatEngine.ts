@@ -195,7 +195,7 @@ export function applyDamageToActor(
         actorId: actor.id,
         actorName: actor.name,
         title: `Relentless Endurance (${actor.name})`,
-        description: `HP ตก 0 — ใช้ ${relentless.name} (${relentless.current}/${relentless.max}) เพื่ออยู่ต่อที่ 1 HP และล้าง Unconscious?`,
+        description: `Dropped to 0 HP — use ${relentless.name} (${relentless.current}/${relentless.max}) to stay at 1 HP and remove Unconscious?`,
         resourceId: relentless.id,
         incomingDamage: calc.final,
         damageType,
@@ -217,7 +217,7 @@ export function applyDamageToActor(
         actorId: actor.id,
         actorName: actor.name,
         title: `Stone's Endurance (${actor.name})`,
-        description: `โดนความเสียหาย ${calc.final} ${damageType} — ใช้ Reaction ทอย 1d12+CON ลดความเสียหาย? (${stones.current}/${stones.max})`,
+        description: `Took ${calc.final} ${damageType} damage — use your Reaction to roll 1d12+CON and reduce it? (${stones.current}/${stones.max})`,
         resourceId: stones.id,
         incomingDamage: calc.final,
         damageType,
@@ -239,7 +239,7 @@ export function applyDamageToActor(
           actorId: actor.id,
           actorName: actor.name,
           title: `Absorb Elements (${actor.name})`,
-          description: `โดน ${calc.final} ${damageType} — ใช้ Reaction & Slot Lv1 เพื่อลดครึ่ง (${Math.floor(calc.final / 2)}) และบวก +1d6 ${damageType} นัดถัดไป?`,
+          description: `Took ${calc.final} ${damageType} — use your Reaction & a Lv1 Slot to halve it (${Math.floor(calc.final / 2)}) and add +1d6 ${damageType} to your next hit?`,
           incomingDamage: calc.final,
           damageType,
           requiredSlotLevel: 1,
@@ -261,7 +261,7 @@ export function applyDamageToActor(
           actorId: actor.id,
           actorName: actor.name,
           title: `Uncanny Dodge (${actor.name})`,
-          description: `โดนโจมตี ${calc.final} ${damageType} — ใช้ Reaction ลดดาเมจครึ่งหนึ่ง (คืน +${Math.floor(calc.final / 2)} HP)?`,
+          description: `Hit for ${calc.final} ${damageType} — use your Reaction to halve the damage (restores +${Math.floor(calc.final / 2)} HP)?`,
           incomingDamage: calc.final,
           damageType,
           createdAt: Date.now(),
@@ -278,7 +278,7 @@ export function applyDamageToActor(
           actorId: actor.id,
           actorName: actor.name,
           title: `Deflect Attacks (${actor.name})`,
-          description: `โดนโจมตี ${calc.final} ${damageType} — ใช้ Reaction ทอย 1d10+DEX+Monk Lv ลดดาเมจ?`,
+          description: `Hit for ${calc.final} ${damageType} — use your Reaction to roll 1d10+DEX+Monk Lv and reduce the damage?`,
           incomingDamage: calc.final,
           damageType,
           createdAt: Date.now(),
@@ -633,7 +633,7 @@ export function resolveAttackAction(
       actorId: attacker.id,
       actorName: attacker.name,
       title: `Halfling Lucky (${attacker.name})`,
-      description: `ทอย ${action.name} ออก 1! ใช้ Halfling Lucky เพื่อ Reroll d20 ใหม่?`,
+      description: `Rolled a 1 on ${action.name}! Use Halfling Lucky to Reroll the d20?`,
       rollContext: {
         expr: atkExpr,
         originalRollTotal: atkRoll.total,
@@ -728,7 +728,7 @@ export function resolveAttackAction(
         actorId: target.id,
         actorName: target.name,
         title: `Shield (+5 AC) (${target.name})`,
-        description: `โดนโจมตี ${atkRoll.total} vs AC ${effectiveTargetAc} — ใช้ Reaction ร่าย Shield (AC เป็น ${effectiveTargetAc + 5}) เพื่อปัดป้องเป็น MISS?`,
+        description: `Attacked with ${atkRoll.total} vs AC ${effectiveTargetAc} — use your Reaction to cast Shield (AC becomes ${effectiveTargetAc + 5}) and turn it into a MISS?`,
         attackLogId: logId,
         attackTotal: atkRoll.total,
         targetAc: effectiveTargetAc,
@@ -756,8 +756,8 @@ export function resolveAttackAction(
       actorName: attacker.name,
       actorTokenId: options.attackerTokenId,
       kind: 'attack',
-      title: `${attacker.name} → ${action.name} ใส่ ${target.name}`,
-      body: `${statusText}${toggleNotes.length ? ` [${toggleNotes.join(', ')}]` : ''}${hit ? ` • ความเสียหาย ${dmgTotal} ${dmgType}${dmgParts.length > 1 ? ` (${dmgParts.join(' ')})` : ''}` : ''}${autoPrompts.length ? ` • ⚠️ Trigger: ${autoPrompts.map((p) => p.title).join(', ')}` : ''}`,
+      title: `${attacker.name} → ${action.name} against ${target.name}`,
+      body: `${statusText}${toggleNotes.length ? ` [${toggleNotes.join(', ')}]` : ''}${hit ? ` • Damage ${dmgTotal} ${dmgType}${dmgParts.length > 1 ? ` (${dmgParts.join(' ')})` : ''}` : ''}${autoPrompts.length ? ` • ⚠️ Trigger: ${autoPrompts.map((p) => p.title).join(', ')}` : ''}`,
       roll: atkRoll,
       attackSummary: {
         targetTokenId,
@@ -868,8 +868,8 @@ export function resolveSpellCast(
       actorName: caster.name,
       actorTokenId: options.casterTokenId,
       kind: 'heal',
-      title: `${caster.name} ร่าย ${spell.name} (Heal)`,
-      body: `ฟื้นฟู ${healRoll.total} HP${targets.length ? ` ให้ ${targets.map((t) => t.actor.name).join(', ')}` : ''}`,
+      title: `${caster.name} casts ${spell.name} (Heal)`,
+      body: `Restored ${healRoll.total} HP${targets.length ? ` to ${targets.map((t) => t.actor.name).join(', ')}` : ''}`,
       roll: healRoll,
     });
     return { logs };
@@ -941,8 +941,8 @@ export function resolveSpellCast(
       actorName: caster.name,
       actorTokenId: options.casterTokenId,
       kind: 'spell',
-      title: `${caster.name} ร่าย ${spell.name}${spell.aoe ? ` (${spell.aoe.shape.toUpperCase()} ${spell.aoe.sizeFt} ft)` : ''}`,
-      body: `DC ${dc} ${spell.saveAbility.toUpperCase()} Save${rolledDamage ? ` • ${rolledDamage} ${spell.damageType} (${spell.halfOnSave ? 'ผ่านโดนครึ่งเดียว' : 'ผ่านไม่โดน'})` : ''}${spell.conditionOnFail ? ` • Fail: ${spell.conditionOnFail}` : ''} • เป้าหมาย ${targets.length} ตัว`,
+      title: `${caster.name} casts ${spell.name}${spell.aoe ? ` (${spell.aoe.shape.toUpperCase()} ${spell.aoe.sizeFt} ft)` : ''}`,
+      body: `DC ${dc} ${spell.saveAbility.toUpperCase()} Save${rolledDamage ? ` • ${rolledDamage} ${spell.damageType} (${spell.halfOnSave ? 'Half on a success' : 'none on a success'})` : ''}${spell.conditionOnFail ? ` • Fail: ${spell.conditionOnFail}` : ''} • ${targets.length} targets`,
       pendingPromptId: pendingPrompt.id,
     });
 
@@ -961,8 +961,8 @@ export function resolveSpellCast(
       timestamp: Date.now(),
       actorName: caster.name,
       kind: 'spell',
-      title: `${caster.name} ร่าย ${spell.name}`,
-      body: `โดนอัตโนมัติ: ${roll.total} ${spell.damageType || 'force'}`,
+      title: `${caster.name} casts ${spell.name}`,
+      body: `Hits automatically: ${roll.total} ${spell.damageType || 'force'}`,
       roll,
     });
     return { logs };
@@ -995,8 +995,8 @@ export function resolveSpellCast(
       actorName: caster.name,
       actorTokenId: options.casterTokenId,
       kind: 'spell',
-      title: `${caster.name} ร่าย ${spell.name} (Buff)`,
-      body: `ใส่ Active Effect "${eff.name}" [${modSummary}]${eff.durationRounds ? ` • ${eff.durationRounds} รอบ` : ''}${spell.concentration ? ' • Concentration' : ''} ให้เป้าหมาย ${targetTokenIds.length} ตัว`,
+      title: `${caster.name} casts ${spell.name} (Buff)`,
+      body: `Applied Active Effect "${eff.name}" [${modSummary}]${eff.durationRounds ? ` • ${eff.durationRounds} rounds` : ''}${spell.concentration ? ' • Concentration' : ''} to ${targetTokenIds.length} targets`,
     });
     return { logs, appliedEffects: [{ targetTokenIds, effect: eff }] };
   }
@@ -1006,8 +1006,8 @@ export function resolveSpellCast(
     timestamp: Date.now(),
     actorName: caster.name,
     kind: 'spell',
-    title: `${caster.name} ร่าย ${spell.name}`,
-    body: spell.concentration ? `เริ่ม Concentration บน ${spell.name}` : spell.description.slice(0, 120),
+    title: `${caster.name} casts ${spell.name}`,
+    body: spell.concentration ? `Started Concentration on ${spell.name}` : spell.description.slice(0, 120),
   });
   return { logs };
 }
@@ -1124,7 +1124,7 @@ export function buildTurnTransitionChecks(
         const minRoll = Number(act.recharge.split('-')[0]) || 5;
         const r = rng(6);
         if (r >= minRoll) {
-          rechargedActions.push(`${act.name} (ทอยได้ ${r})`);
+          rechargedActions.push(`${act.name} (rolled ${r})`);
           return { ...act, uses: { ...act.uses, current: act.uses.max } };
         }
       }
